@@ -1,0 +1,3 @@
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn org.conscrypt.**
+-dontwarn javax.annotation.**

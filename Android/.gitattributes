@@ -1,0 +1,5 @@
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+scripts/*.sh text eol=lf
+app/src/main/assets/*.txt text eol=lf
+app/src/main/assets/*.md text eol=lf

@@ -18,6 +18,7 @@
 - Browse and play your server library in a native window, with lyrics and a play queue.
 - Gapless playback, crossfade and beat-matched AutoMix, a ten-band equalizer and ReplayGain.
 - Winamp-style visualizer: spectrum, oscilloscope and MilkDrop presets, with synced lyrics; imports `.milk` presets.
+- [Android projector receiver](Android/README.md) with local rendering, optional projector audio and playback scripts.
 - Save or share song files, original or converted to MP3 or AAC; share links that allow downloads.
 - Made for You mixes, stations and AutoPlay from a local recommendation engine; listening stats.
 - Smart playlists, podcasts, and offline downloads with smart download rules.

@@ -11,3 +11,10 @@ Windows/**/bin/
 Windows/**/obj/
 Windows/runtime/
 .wix/
+Android/.gradle/
+Android/.idea/
+Android/local.properties
+Android/app/.cxx/
+Android/*.apk
+Renderer/Tests/ProjectorHost/bin/
+Renderer/Tests/ProjectorHost/obj/

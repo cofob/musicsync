@@ -1,0 +1,54 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+android {
+    namespace 'dev.cofob.projector'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    ndkVersion '27.3.13750724'
+    defaultConfig {
+        applicationId 'dev.cofob.projector'
+        minSdk 30
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+        externalNativeBuild {
+            cmake { arguments '-DANDROID_STL=c++_shared', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON' }
+        }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    sourceSets.main.assets.srcDir '../../Sources/MilkDropKit/Resources/Textures'
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'rules.pro'
+        }
+    }
+}
+// The ABI-specific Swift libraries are imported by CMake and packaged by AGP.
+// Windows build hosts can prepare them with the same script in WSL.
+def swiftRenderer = tasks.register("buildSwiftRenderer") {
+    def swiftSources = fileTree('../../Sources/MilkDropKit') {
+        include 'Audio/**', 'EEL/**', 'Preset/**', 'Shader/**', 'Render/**', 'Portable/**'
+    }
+    inputs.files(swiftSources, fileTree('../../Sources/Playback/Visualizer') { include 'Radix2.swift', 'Spectrum.swift' }, fileTree('../../Renderer/ABI'), file('../scripts/build-renderer.sh'))
+    def libraries = ['armeabi-v7a', 'arm64-v8a', 'x86_64'].collect {
+        file("build/swift/${it}/libMilkDropCore.so")
+    }
+    if (System.getenv('SWIFT_ANDROID_SDK')) outputs.files(libraries)
+    else inputs.files(libraries)
+    doLast {
+        if (System.getenv('SWIFT_ANDROID_SDK')) {
+            exec { commandLine 'bash', '../scripts/build-renderer.sh' }
+        } else if (libraries.any { !it.isFile() }) {
+            throw new GradleException('Build MilkDropKit with Android/scripts/build-renderer.sh or set SWIFT_ANDROID_SDK. See Android/README.md.')
+        }
+    }
+}
+tasks.configureEach {
+    if (name.startsWith('buildCMake') || name.startsWith('configureCMake')) dependsOn(swiftRenderer)
+}
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+    testImplementation 'junit:junit:4.13.2'
+}
