@@ -1,0 +1,26 @@
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap rescap">
+  <Identity Name="dev.cofob.MusicSync" Publisher="CN=MusicSync" Version="0.1.1.0" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>MusicSync</DisplayName>
+    <PublisherDisplayName>cofob.dev</PublisherDisplayName>
+    <Logo>icon.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22621.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources><Resource Language="en-US"/></Resources>
+  <Applications>
+    <Application Id="MusicSync" Executable="MusicSync.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="MusicSync" Description="MusicSync for Windows" BackgroundColor="transparent"
+          Square44x44Logo="icon.png" Square150x150Logo="icon.png"/>
+      <Extensions><uap:Extension Category="windows.protocol"><uap:Protocol Name="musicsync"/></uap:Extension></Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+    <DeviceCapability Name="microphone"/>
+  </Capabilities>
+</Package>

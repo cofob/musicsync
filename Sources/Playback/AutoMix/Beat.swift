@@ -1,4 +1,8 @@
+#if canImport(Accelerate)
 import Accelerate
+#else
+import VisualizerDSP
+#endif
 import Foundation
 
 /// Tempo and beat grid of a song from its onset strength (spectral flux of 46 ms frames every 11.6 ms at 11 kHz).
@@ -37,10 +41,12 @@ struct Beat {
     static func onsets(_ samples: [Float]) -> [Float] {
         let count = samples.count >= window ? (samples.count - window) / hop + 1 : 0
         let half = window / 2
-        guard count > 0, let fft = vDSP.FFT(log2n: vDSP_Length(log2(Double(window))), radix: .radix2, ofType: DSPSplitComplex.self)
+        guard count > 0 else { return [] }
+        var flux = [Float](repeating: 0, count: count)
+        #if canImport(Accelerate)
+        guard let fft = vDSP.FFT(log2n: vDSP_Length(log2(Double(window))), radix: .radix2, ofType: DSPSplitComplex.self)
         else { return [] }
         let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: window, isHalfWindow: false)
-        var flux = [Float](repeating: 0, count: count)
         var real = [Float](repeating: 0, count: half), imag = [Float](repeating: 0, count: half)
         var previous = [Float](repeating: 0, count: half), magnitudes = [Float](repeating: 0, count: half)
         var frame = [Float](repeating: 0, count: window)
@@ -67,6 +73,24 @@ struct Beat {
                 }
             }
         }
+        #else
+        let fft = Radix2(size: window)
+        let hann = SignalMath.hann(window)
+        let zeros = [Float](repeating: 0, count: window)
+        var frame = zeros, previous = [Float](repeating: 0, count: half)
+        for m in 0..<count {
+            for i in frame.indices { frame[i] = samples[m * hop + i] * hann[i] }
+            let (re, im) = fft.transform(real: frame, imaginary: zeros)
+            var sum: Float = 0
+            for k in 1..<half {
+                // vDSP's real transform has twice the amplitude of the complex DFT.
+                let value = log1p(200 * (re[k] * re[k] + im[k] * im[k]).squareRoot())
+                sum += max(0, value - previous[k])
+                previous[k] = value
+            }
+            if m > 0 { flux[m] = sum }
+        }
+        #endif
         var sums = [Float(0)]
         for f in flux { sums.append(sums[sums.count - 1] + f) }
         let reach = 43  // about 0.5 s
@@ -82,7 +106,7 @@ struct Beat {
         let n = onsets.count
         let acf: [Double] = onsets.withUnsafeBufferPointer { o in
             lags.map { lag in
-                Double(vDSP.dot(UnsafeBufferPointer(rebasing: o[0..<n - lag]), UnsafeBufferPointer(rebasing: o[lag..<n]))) / Double(n - lag)
+                Double(SignalMath.dot(UnsafeBufferPointer(rebasing: o[0..<n - lag]), UnsafeBufferPointer(rebasing: o[lag..<n]))) / Double(n - lag)
             }
         }
         let weighted = zip(lags, acf).map { lag, value in value * exp(-0.5 * pow(log2(60 / (Double(lag) * step) / 120), 2)) }
@@ -111,13 +135,13 @@ struct Beat {
 
     /// Autocorrelation of the onsets at one beat, 0…1 (pulse clarity): near 0 for noise, near 1 for a click track.
     static func pulse(_ onsets: [Float], lag: Double) -> Double {
-        let mean = vDSP.mean(onsets)
-        let c = vDSP.add(-mean, onsets), n = c.count
-        let energy = Double(vDSP.dot(c, c)) / Double(n)
+        let mean = SignalMath.mean(onsets)
+        let c = SignalMath.add(-mean, onsets), n = c.count
+        let energy = Double(SignalMath.dot(c, c)) / Double(n)
         let base = Int(lag.rounded())
         guard energy > 0, base > 1, base + 1 < n else { return 0 }
         let r = c.withUnsafeBufferPointer { c in
-            (base - 1...base + 1).map { Double(vDSP.dot(UnsafeBufferPointer(rebasing: c[0..<n - $0]), UnsafeBufferPointer(rebasing: c[$0..<n]))) / Double(n - $0) }
+            (base - 1...base + 1).map { Double(SignalMath.dot(UnsafeBufferPointer(rebasing: c[0..<n - $0]), UnsafeBufferPointer(rebasing: c[$0..<n]))) / Double(n - $0) }
         }
         return min(max((r.max() ?? 0) / energy, 0), 1)
     }

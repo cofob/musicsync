@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Subsonic)
 import Subsonic
+#endif
 
 /// Volume shape of a transition.
 public enum FadeCurve: Sendable {
@@ -38,6 +40,7 @@ public struct Transition: Equatable, Sendable {
     }
 }
 
+#if canImport(Subsonic)
 public extension PlaybackSettings {
     /// Crossfade from `song` into `next`, or nil to play them gapless. `duration` is the length of `song`.
     func transition(from song: Song?, to next: Song?, duration: TimeInterval?) -> Transition? {
@@ -46,3 +49,4 @@ public extension PlaybackSettings {
         return Transition(at: duration - fade, duration: fade)
     }
 }
+#endif

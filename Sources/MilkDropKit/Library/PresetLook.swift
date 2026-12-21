@@ -8,7 +8,10 @@ struct LookFrame: Equatable {
     var rgb: [Float]
 
     /// Shrinks BGRA bytes (rows of `bytesPerRow`) to at most `width` × `height`, each pixel the mean of a block.
-    init(bgra bytes: [UInt8], width w: Int, height h: Int, shrunkTo size: SIMD2<Int> = SIMD2(48, 27)) {
+    init<Bytes: RandomAccessCollection>(bgra bytes: Bytes, width w: Int, height h: Int, pitch: Int? = nil,
+                                        shrunkTo size: SIMD2<Int> = SIMD2(48, 27))
+        where Bytes.Index == Int, Bytes.Element == UInt8 {
+        let stride = pitch ?? (w * 4)
         width = min(size.x, w)
         height = min(size.y, h)
         rgb = [Float](repeating: 0, count: width * height * 3)
@@ -19,7 +22,7 @@ struct LookFrame: Equatable {
                 var sum = SIMD3<Float>(repeating: 0)
                 for j in y0..<y1 {
                     for i in x0..<x1 {
-                        let p = (j * w + i) * 4
+                        let p = bytes.startIndex + j * stride + i * 4
                         sum += SIMD3(Float(bytes[p + 2]), Float(bytes[p + 1]), Float(bytes[p]))
                     }
                 }

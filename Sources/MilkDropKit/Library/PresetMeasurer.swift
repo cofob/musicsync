@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Metal)
 import Metal
+#endif
 import Support
 
 /// What is known about a preset from rendering it on the demo track: how it looks and how it flashes.
@@ -18,6 +20,7 @@ enum PresetMeasurer {
     /// as far apart, between kicks. The colors are judged on the last frames.
     static let kick = (207, 213), quiet = (216, 222), shown = [213, 222, 239]
 
+    #if canImport(Metal)
     /// Blocks the calling thread.
     static func measure(_ compiled: CompiledPreset, device: MTLDevice, noise: Noise.Textures?) throws -> PresetMeasure {
         guard let renderer = Renderer(device: device, noise: noise) else { throw CocoaError(.featureUnsupported) }
@@ -40,6 +43,8 @@ enum PresetMeasurer {
         }
         return measure(pictures)
     }
+
+    #endif
 
     /// From the frames of the clip.
     static func measure(_ pictures: [LookFrame]) -> PresetMeasure {

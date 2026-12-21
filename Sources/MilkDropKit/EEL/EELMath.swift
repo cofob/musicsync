@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// EEL math with butterchurn's rules for the edge cases.
 enum EELMath {
@@ -16,7 +20,11 @@ enum EELMath {
     }
 
     @inline(__always) static func pow(_ a: Double, _ b: Double) -> Double {
+        #if os(Android)
+        let p = Android.pow(a, b)
+        #else
         let p = Foundation.pow(a, b)
+        #endif
         return p.isFinite ? p : 0
     }
 

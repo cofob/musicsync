@@ -1,0 +1,282 @@
+using NAudio.Dsp;
+using NAudio.Wave;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace MusicSync;
+
+public sealed class Deck(float[] samples, float gain)
+{
+    public const int Hz = 44100;
+    public double Frame;
+    public double Rate = 1;
+    public int Length => samples.Length / 2;
+    public double Time => Frame / Hz;
+    public double Duration => (double)Length / Hz;
+    readonly double[] fallback = Analyze(samples);
+    readonly object analysisLock = new();
+    volatile TrackAnalysis? track;
+    public double[] Analysis => track?.Mixing ?? fallback;
+
+    // Reuse a decoded deck for automatic mixing and section changes.
+    // Called exclusively on a background worker, never on the audio thread.
+    public TrackAnalysis? AnalyzeTrack(TrackAnalysis? cached = null)
+    {
+        if (Duration > TrackAnalysis.MaxSeconds) return null;
+        lock (analysisLock)
+        {
+            if (track != null) return track;
+            if (cached != null) return track = cached;
+            var mono = new float[Length / 4];
+            for (int i=0; i<mono.Length; i++)
+            {
+                float sum = 0;
+                for (int k=0;k<8;k++) sum += samples[8*i+k];
+                mono[i] = sum*.125f;
+            }
+            return track = TrackAnalysis.FromMono(mono);
+        }
+    }
+
+    public static async Task<Deck> Decode(string file, float gain, CancellationToken token)
+        => new(await ReadAudio(file,2,Hz,256*1024*1024,token).ConfigureAwait(false),gain);
+
+    internal static async Task<float[]> ReadAudio(string file,int channels,int rate,int maxBytes,CancellationToken token)
+    {
+        var info = new ProcessStartInfo(Device.FFmpeg) {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        foreach (var arg in new[] { "-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",file,
+            "-map","0:a:0","-ac",channels.ToString(),"-ar",rate.ToString(),"-f","f32le","pipe:1" })
+            info.ArgumentList.Add(arg);
+        using var process = Process.Start(info)!;
+        try
+        {
+            using var bytes = new MemoryStream();
+            var buffer = new byte[65536];
+            while (true)
+            {
+                int n = await process.StandardOutput.BaseStream.ReadAsync(buffer,token);
+                if (n == 0) break;
+                if (bytes.Length + n > maxBytes) throw new IOException("Track exceeds the audio decoding limit.");
+                bytes.Write(buffer,0,n);
+            }
+            await process.WaitForExitAsync(token);
+            if (process.ExitCode != 0 || bytes.Length < 8) throw new InvalidDataException("Unable to decode audio.");
+            return MemoryMarshal.Cast<byte,float>(bytes.GetBuffer().AsSpan(0,(int)bytes.Length)).ToArray();
+        }
+        finally { if (!process.HasExited) process.Kill(); }
+    }
+
+    // Estimate beat phase from positive energy changes in 10 ms windows.
+    static double[] Analyze(float[] audio)
+    {
+        const int stride = Hz * 2 / 100;
+        var onset = new double[audio.Length / stride];
+        double prev = 0, energy = 0, duration = audio.Length / (Hz * 2.0);
+        int start = -1, end = 0;
+        for (int i = 0; i < onset.Length; i++)
+        {
+            double power = 0;
+            for (int j = i*stride; j < (i+1)*stride; j++) power += audio[j]*audio[j];
+            if (power > .001) { if (start < 0) start = i; end = i+1; }
+            onset[i] = Math.Max(0,Math.Sqrt(power)-prev);
+            energy += onset[i]*onset[i];
+            prev = Math.Sqrt(power);
+        }
+        double best = 0, bpm = 120, phase = 0;
+        for (int lag = 33; lag <= 86 && energy > 0; lag++)
+        {
+            double sum = 0;
+            for (int i = lag; i < onset.Length; i++) sum += onset[i]*onset[i-lag];
+            if (sum <= best) continue;
+            best = sum;
+            bpm = 6000.0/lag;
+            double[] bars = new double[lag*4];
+            for (int i = 0; i < onset.Length; i++) bars[i%bars.Length] += onset[i];
+            phase = Array.IndexOf(bars,bars.Max())*.01;
+        }
+        double first = Math.Max(0,start)*.01, last = end > 0 ? end*.01 : duration;
+        return [duration, first,last,Math.Min(first+8,last),Math.Max(first,last-8),bpm,phase,best/Math.Max(energy,1e-10)];
+    }
+
+    public float Sample(int channel)
+    {
+        int i = (int)Frame;
+        if (i >= Length) return 0;
+        int offset = i*2+channel;
+        var a = samples[offset];
+        return gain * (i+1 == Length ? a : a + (samples[offset+2]-a)*(float)(Frame-i));
+    }
+}
+
+public sealed class Mixer(Deck first) : ISampleProvider
+{
+    [DllImport("MusicSyncCore", EntryPoint="ms_transition_v1", CallingConvention=CallingConvention.Cdecl)]
+    static extern int Plan(double[] input, double rate, [Out] double[] output);
+
+    public static readonly int[] Bands = [31,62,125,250,500,1000,2000,4000,8000,16000];
+    public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Deck.Hz,2);
+    public volatile float Volume = 1;
+    float equalizerGain = 1;
+    double speed = 1;
+    public double Speed
+    {
+        get { lock (gate) return speed; }
+        set { lock (gate) speed = double.IsFinite(value) ? Math.Clamp(value,.5,2) : 1; }
+    }
+    public volatile Projector? Display;
+    public volatile bool ProjectorOnly;
+    readonly float[] packet = new float[1764];
+    int filled;
+    long stamp;
+    public event Action? Advanced;
+    readonly object gate = new();
+    readonly float[] waveform = new float[4096];
+    int head;
+    Deck current = first;
+    Deck? next;
+    double at, fade, offset;
+    BiQuadFilter[][] filters = [[],[]];
+
+    public Deck Active { get { lock (gate) return current; } }
+    public bool IsMixing { get { lock (gate) return next != null && current.Time >= at && fade > 0; } }
+    public double Duration { get { lock (gate) return current.Duration; } }
+    public double Position
+    {
+        get { lock (gate) return current.Time; }
+        set
+        {
+            lock (gate)
+            {
+                current.Frame = Math.Clamp(value*Deck.Hz,0,current.Length);
+                stamp += 48000;
+                filled = 0;
+                if (next != null) next.Frame = offset * Deck.Hz;
+            }
+        }
+    }
+
+    public void Equalize(float[] levels,double preamp = 0)
+    {
+        if (levels.Length != 0 && levels.Length != Bands.Length) throw new ArgumentException("Expected 10 bands.");
+        BiQuadFilter[][] updated = levels.Length == 0 ? [[],[]] : Enumerable.Range(0,2).Select(_ => Bands.Select((hz,i) =>
+            BiQuadFilter.PeakingEQ(Deck.Hz,hz,1.4f,Math.Clamp(levels[i],-12,12))).ToArray()).ToArray();
+        lock (gate)
+        {
+            filters = updated;
+            equalizerGain = (float)Math.Pow(10,Math.Clamp(preamp,-12,12)/20);
+        }
+    }
+
+    public void ClearPrepared()
+    {
+        lock (gate) next = null;
+    }
+
+    public void Prepare(Deck incoming, double seconds, bool autoMix)
+    {
+        var plan = new double[4];
+        if (autoMix && Plan([..current.Analysis, ..incoming.Analysis],current.Rate,plan) == 1)
+        {
+            incoming.Rate = plan[3];
+            incoming.Frame = plan[1]*Deck.Hz;
+        }
+        else
+        {
+            plan[2] = Math.Min(seconds, Math.Min(current.Duration/current.Rate,incoming.Duration)/2);
+            plan[0] = current.Duration - plan[2]*current.Rate;
+        }
+        lock (gate)
+        {
+            at = plan[0];
+            offset = plan[1];
+            fade = plan[2];
+            next = incoming;
+        }
+    }
+
+    public int Read(float[] buffer,int start,int count)
+    {
+        bool advanced = false;
+        int written = 0;
+        lock (gate)
+        {
+            while (written+1 < count)
+            {
+                if (current.Frame >= current.Length || next != null && current.Time >= at+fade*current.Rate)
+                {
+                    if (next == null) break;
+                    current = next;
+                    next = null;
+                    advanced = true;
+                }
+                bool mixing = next != null && current.Time >= at && fade > 0;
+                var angle = mixing ? (current.Time-at)/current.Rate/fade*Math.PI/2 : 0;
+                for (int c = 0; c < 2; c++)
+                {
+                    var x = current.Sample(c);
+                    if (mixing) x = (float)(x*Math.Cos(angle)+next!.Sample(c)*Math.Sin(angle));
+                    foreach (var filter in filters[c]) x = filter.Transform(x);
+                    buffer[start+written++] = Math.Clamp(x*Volume*equalizerGain,-1,1);
+                }
+                waveform[head++ & 4095] = buffer[start+written-2];
+                waveform[head++ & 4095] = buffer[start+written-1];
+                if (Display is { Connected: true } projector)
+                {
+                    packet[filled++] = buffer[start+written-2];
+                    packet[filled++] = buffer[start+written-1];
+                    if (filled == packet.Length)
+                    {
+                        projector.Push(packet,stamp);
+                        stamp += 960;
+                        filled = 0;
+                    }
+                    if (ProjectorOnly && projector.Audible)
+                    {
+                        buffer[start+written-2] = 0;
+                        buffer[start+written-1] = 0;
+                    }
+                }
+                current.Frame += current.Rate*speed;
+                if (mixing) next!.Frame += next.Rate*speed;
+            }
+        }
+        if (advanced) Advanced?.Invoke();
+        return written;
+    }
+
+    public void ReadStereo(float[] samples)
+    {
+        if (samples.Length != waveform.Length) throw new ArgumentException("Expected 2048 stereo frames.");
+        lock (gate)
+        {
+            int first = head & 4095;
+            waveform.AsSpan(first).CopyTo(samples);
+            waveform.AsSpan(0,first).CopyTo(samples.AsSpan(waveform.Length-first));
+        }
+    }
+
+    public float[] Visual(bool spectrum)
+    {
+        var samples = new float[4096];
+        ReadStereo(samples);
+        return Mono(samples,spectrum);
+    }
+
+    public static float[] Mono(float[] samples,bool spectrum)
+    {
+        var block = new float[2048];
+        for (int i=0; i<block.Length; i++) block[i] = (samples[i*2]+samples[i*2+1])*.5f;
+        return spectrum ? Spectrum(block) : block;
+    }
+
+    public static float[] Spectrum(float[] block)
+    {
+        if (block.Length != 2048) throw new ArgumentException("Expected 2048 audio samples.");
+        var fft = new Complex[block.Length];
+        for (int i = 0; i < block.Length; i++)
+            fft[i].X = block[i]*(float)FastFourierTransform.HannWindow(i,block.Length);
+        FastFourierTransform.FFT(true,11,fft);
+        return fft.Take(1024).Select(bin => MathF.Sqrt(bin.X*bin.X+bin.Y*bin.Y)).ToArray();
+    }
+}

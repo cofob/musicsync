@@ -1,0 +1,68 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="MusicSync" Manufacturer="cofob.dev" Version="$(var.Version)" Language="1033"
+           UpgradeCode="ABD914BD-2DCA-4101-B5DF-6E9553B7A43A" Scope="perUser" Codepage="65001">
+    <SummaryInformation Description="MusicSync for Windows x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of MusicSync is already installed."
+                  AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <Icon Id="MusicSync.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="MusicSync.ico" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+    <SetProperty Id="MYHANDLER" Value="&quot;[INSTALLFOLDER]MusicSync.exe&quot; &quot;%1&quot;" After="CostFinalize" />
+    <Property Id="OSBUILD">
+      <RegistrySearch Id="CurrentBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Bitness="always64" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND OSBUILD &gt;= 22621)"
+            Message="MusicSync requires Windows 11 x64, build 22621 or later." />
+    <Property Id="EXEINSTALL">
+      <RegistrySearch Id="ExistingSetup" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\MusicSync"
+                      Name="InstallLocation" Bitness="always64" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR NOT EXEINSTALL"
+            Message="Remove the previous MusicSync EXE installation in Settings before installing the MSI. Your library and settings will be kept." />
+    <Property Id="PROTOCOLHANDLER">
+      <RegistrySearch Id="ExistingProtocol" Root="HKCR" Key="musicsync\shell\open\command" Type="raw" />
+    </Property>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="MusicSync">
+          <Component Id="LinkHandler" Guid="393C39D7-B14B-4C1D-BEED-96376B84F5FB"
+                     Condition="NOT PROTOCOLHANDLER OR PROTOCOLHANDLER ~= MYHANDLER">
+            <RegistryKey Root="HKCU" Key="Software\Classes\musicsync">
+              <RegistryValue Value="URL:MusicSync" Type="string" KeyPath="yes" />
+              <RegistryValue Name="URL Protocol" Value="" Type="string" />
+              <RegistryKey Key="DefaultIcon">
+                <RegistryValue Value="[INSTALLFOLDER]MusicSync.ico" Type="string" />
+              </RegistryKey>
+              <RegistryKey Key="shell\open\command">
+                <RegistryValue Value="&quot;[INSTALLFOLDER]MusicSync.exe&quot; &quot;%1&quot;" Type="string" />
+              </RegistryKey>
+            </RegistryKey>
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MusicSyncMenu" Name="MusicSync">
+        <Component Id="StartMenu" Guid="3F620D60-9905-41D1-B403-F65CE6D931FC">
+          <Shortcut Id="Player" Name="MusicSync" Target="[INSTALLFOLDER]MusicSync.exe"
+                    WorkingDirectory="INSTALLFOLDER" Icon="MusicSync.ico" />
+          <Shortcut Id="Demo" Name="MusicSync – Navidrome Demo" Target="[INSTALLFOLDER]MusicSync.exe"
+                    Arguments="--public-demo" WorkingDirectory="INSTALLFOLDER" Icon="MusicSync.ico" />
+          <RemoveFolder Id="RemoveMenu" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\cofob.dev\MusicSync\Installer"
+                         Name="Shortcuts" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="MusicSync" Title="MusicSync" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="LinkHandler" />
+    </Feature>
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+  </Package>
+</Wix>

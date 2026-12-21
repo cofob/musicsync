@@ -1,4 +1,6 @@
+#if !os(Android)
 import Foundation
+#endif
 
 /// What every equation block sees each frame besides the preset's own variables.
 struct FrameGlobals {
@@ -24,7 +26,7 @@ final class PresetEquations {
     static let qNames = (1...32).map { "q\($0)" }
     let preset: Preset
     let scope: EELScope
-    let memory = EELMemory()
+    let memory: EELMemory
     let pixel: EELProgram
     private let frame: EELProgram
     private let base: [(slot: Int, value: Double)]
@@ -39,6 +41,7 @@ final class PresetEquations {
 
     init(_ preset: Preset, globals: EELGlobals, frame now: FrameGlobals, random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
         self.preset = preset
+        memory = EELMemory(budget: globals.budget)
         let scope = EELScope(memory: memory, globals: globals, random: random)
         self.scope = scope
         let initCode = scope.compileOrSkip(preset.initCode)

@@ -16,7 +16,7 @@ public struct SmartPlan: Equatable, Sendable {
 /// Picks the songs smart downloads keep. Pure and deterministic: the same input gives the same plan.
 public enum SmartPlanner {
     /// Kept free on the disk.
-    public static let reserveBytes: Int64 = 2_000_000_000
+    public static let reserveBytes: Int64 = SmartSelection.reserveBytes
 
     /// `candidates`: the songs each rule wants, best first. Each rule takes its best songs within its own budget; when
     /// they do not fit the global budget (or the free disk space less `reserveBytes`), the least recently played go first.
@@ -30,47 +30,14 @@ public enum SmartPlanner {
             return entry.state == .done ? entry.size : estimate(entry.song)
         }
 
-        var chosen: [SmartRule: [Song]] = [:]
-        var rank: [String: Int] = [:]
-        var songs: [String: Song] = [:]
-        for rule in SmartRule.allCases where settings[rule].isOn {
-            let budget = SmartSettings.bytes(settings[rule].budgetGB)
-            var used: Int64 = 0, seen = Set<String>(), list: [Song] = []
-            for (i, song) in (candidates[rule] ?? []).enumerated() where seen.insert(song.id).inserted {
-                let size = cost(song)
-                guard used + size <= budget else { continue }
-                used += size
-                list.append(song)
-                rank[song.id] = min(rank[song.id] ?? i, i)
-                songs[song.id] = song
-            }
-            chosen[rule] = list
-        }
-
-        // Smart files on disk free their space when they go.
         let onDisk = entries.reduce(Int64(0)) { $0 + (!$1.isUserKept && $1.state == .done ? $1.size : 0) }
-        var room = SmartSettings.bytes(settings.budgetGB)
-        if let freeDisk { room = min(room, max(0, onDisk + freeDisk - reserveBytes)) }
-
-        let order = songs.keys.sorted { a, b in
-            let x = lastPlayed[a] ?? .distantPast, y = lastPlayed[b] ?? .distantPast
-            if x != y { return x > y }
-            if rank[a] != rank[b] { return rank[a] ?? 0 < rank[b] ?? 0 }
-            return a < b
-        }
-        var keep = Set<String>(), used: Int64 = 0
-        for id in order {
-            guard let song = songs[id] else { continue }
-            let size = cost(song)
-            guard used + size <= room else { continue }
-            used += size
-            keep.insert(id)
-        }
-
+        let chosen = SmartSelection.choose(candidates, settings: settings, lastPlayed: lastPlayed, freeDisk: freeDisk,
+                                           onDisk: onDisk, id: \.id, cost: cost)
+        let keep = Set(chosen.songs.values.flatMap { $0.map(\.id) })
         return SmartPlan(
-            songs: chosen.mapValues { $0.filter { keep.contains($0.id) } },
+            songs: chosen.songs,
             added: keep.filter { stored[$0] == nil }.sorted(),
             removed: entries.filter { !$0.isUserKept && !$0.smartRules.isEmpty && !keep.contains($0.id) }.map(\.id).sorted(),
-            bytes: used)
+            bytes: chosen.bytes)
     }
 }

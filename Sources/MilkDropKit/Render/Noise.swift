@@ -1,4 +1,11 @@
+#if canImport(Metal)
 import Metal
+#endif
+#if os(Android)
+import Android
+#else
+import Foundation
+#endif
 
 /// The noise textures shaders sample (`sampler_noise_lq` …), made as butterchurn makes them: random RGBA bytes,
 /// smoothed with cubic interpolation between points `zoom` apart.
@@ -72,6 +79,7 @@ public enum Noise {
         }
     }
 
+    #if canImport(Metal)
     /// noise_lq, noise_mq, noise_hq (256², with mipmaps) and noisevol_lq, noisevol_hq (32³).
     public struct Textures: @unchecked Sendable {
         let lq, mq, hq, volumeLQ, volumeHQ: MTLTexture
@@ -105,4 +113,5 @@ public enum Noise {
         }
         return t
     }
+    #endif
 }

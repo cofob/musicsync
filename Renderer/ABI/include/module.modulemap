@@ -1,0 +1,4 @@
+module MilkDropABI {
+    header "MilkDropABI.h"
+    export *
+}

@@ -1,8 +1,11 @@
+#if canImport(Metal)
 import Metal
+#endif
 
 /// The three blur levels shaders sample with `GetBlur1…3`, as butterchurn makes them: each level a horizontal and a
 /// vertical pass at a smaller size, values stretched to 0…1 between the preset's blur min and max.
 final class Blur {
+    #if canImport(Metal)
     /// Width and height ratios of the horizontal and the vertical texture of each level.
     private static let ratios: [(Double, Double)] = [(0.5, 0.25), (0.125, 0.125), (0.0625, 0.0625)]
     private let horizontal: MTLRenderPipelineState, vertical: MTLRenderPipelineState
@@ -56,6 +59,8 @@ final class Blur {
         encoder.endEncoding()
     }
 
+    #endif
+
     /// Butterchurn's `getScaleAndBias`: each level stretches its range within the range of the level before.
     static func scaleAndBias(mins t: SIMD3<Float>, maxs e: SIMD3<Float>) -> (scale: [Float], bias: [Float]) {
         var r: [Float] = [0, 0, 0], a: [Float] = [0, 0, 0]
@@ -84,6 +89,7 @@ final class Blur {
         return SIMD2(16 * Int((w + 3) / 16), 4 * Int((h + 3) / 4))
     }
 
+    #if canImport(Metal)
     private static func texsize(_ t: MTLTexture) -> SIMD4<Float> {
         SIMD4(Float(t.width), Float(t.height), 1 / Float(t.width), 1 / Float(t.height))
     }
@@ -128,4 +134,5 @@ final class Blur {
         return float4(blur, 1);
     }
     """
+    #endif
 }

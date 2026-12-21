@@ -22,6 +22,20 @@ import Testing
         #expect(names(q, .user) == ["x", "y"] && names(q, .source) == ["c", "d", "e"] && names(q, .autoPlay) == ["z"])
     }
 
+    @Test func restoredShuffleDistinguishesOccurrences() {
+        let list = ["b", "y", "c", "a", "a", "z"]
+        let kinds: [QueueOrigin] = [.source, .user, .source, .source, .source, .autoPlay]
+        var q = PlayQueue(items: list, origins: kinds, index: 0, sourceOrder: [4, 0, 3, 2])
+        q.setShuffle(false)
+        #expect(q.items == ["a", "b", "y", "a", "c", "z"])
+        #expect(q.index == 1 && q.keys == [4, 0, 1, 3, 2, 5])
+        for bad in [[3, 3, 0, 2], [-1, 0, 3, 4], [1, 0, 3, 4], [0, 4]] {
+            var copy = PlayQueue(items: list, origins: kinds, index: 0, sourceOrder: bad)
+            copy.setShuffle(false)
+            #expect(copy.items == list && copy.index == 0)
+        }
+    }
+
     @Test func moveAndRemove() {
         var q = sample()
         q.move(from: [6], to: 4)  // "e" before "c"

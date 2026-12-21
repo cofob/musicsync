@@ -1,0 +1,95 @@
+# MusicSync for Windows
+
+MusicSync for Windows 11 x64 uses WinUI 3 and .NET 10. The shared Swift libraries supply MilkDropKit, recommendations, beat and mood analysis, transition planning, iPod database and artwork support, lyrics parsing and browser remote logic. A native Direct3D 11 renderer drives a resize-aware DXGI swap chain.
+
+## Install
+
+Choose one installer for **Windows 11 x64, build 22621 or later**. Both install MusicSync under `%LOCALAPPDATA%\Programs\MusicSync` for the current user. Use the same format for updates and close the app first. To switch formats, uninstall MusicSync in **Settings → Apps → Installed apps** first. Uninstalling keeps the library, downloads and preferences.
+
+- `MusicSync-Setup-x64.msi` uses Windows Installer and supports repair. For silent installation use `msiexec.exe /i MusicSync-Setup-x64.msi /qn /norestart`.
+- `MusicSync-Setup-x64.exe` offers English and Russian setup screens and an optional desktop shortcut. Use `/S` to install silently. To extract a copy without registration, run `MusicSync-Setup-x64.exe /S /PORTABLE /D=C:\MusicSync-Test`. Supply an empty destination as the last argument.
+- The ZIP can also be extracted into an empty folder. Run `MusicSync.exe` there.
+
+## Try the public demo
+
+Choose **MusicSync – Navidrome Demo** in the Start menu or run `MusicSync.exe --public-demo` from the application folder. It connects to the [public Navidrome demo](https://navidrome.org/demo/) in a separate read-only profile. Downloads, preferences and listening history stay on this computer. `--public-demo --preview` uses another isolated profile for comparing builds. Run without arguments for your own server.
+
+## Player and library
+
+- Select the artwork or title in the floating player to open Now Playing. Escape returns to the library. F11 toggles full screen. Open Lyrics or Up Next alongside the player. The gear menu switches between moving cover colors, a still background, a plain backdrop, blurred MilkDrop and synchronized muted server video.
+- MiniPlayer hides the main window. Move the pointer over the square cover to reveal transport controls. Use the pin to toggle always-on-top, the queue button to expand the list, and Escape to return.
+- Home uses the shared Swift recommendation engine. Open a mix to play, shuffle or save its songs. Choose **New mixes** to refresh the selection. **Not for Me** and its undo action affect suggestions for this account on this PC. Use **Ctrl+F** for search and **Alt+Left** to go back.
+- Click the tray icon for artwork, playback, volume, a seek bar and the next five songs. Right-click for window actions. Record system-wide shortcuts or restore the defaults in **Settings → Shortcuts**.
+- On Songs, select a heading to sort, drag to reorder, or right-click a heading to choose columns. Select multiple rows using Shift or Ctrl. **Ctrl+I** opens song information. Favorite and rating edits require a writable account.
+- Drag songs or albums to Up Next, Downloads, a playlist or iPod. Change an owned playlist's order by dragging rows with its search cleared. Use the playlist menu to rename, edit visibility or delete. Removal and deletion require confirmation.
+- Use **Ctrl+,** to open Settings. Search by page or control. Appearance controls the sidebar, cover size and row spacing. Playback includes equalizer, transition, output and loudness choices.
+- **Library** shows sync progress, the last successful refresh, database size and any skipped items. Background checks run while the app is open on an unmetered connection. Enable thumbnail and lyric downloads separately. **Advanced** controls cache limits, network permissions, diagnostics and the settings reset.
+- **Smart playlists** supports nested rules, sorting, limits, live matching and frozen results. Pin an album or playlist for offline use. **Downloads** includes manual and automatic transfers, pause, retry and storage budgets. Automatic cleanup protects files saved or pinned manually.
+- **Internet radio** plays station streams. **Podcasts** supports episode downloads and resume positions. Editing requires server permissions.
+- Select songs to save originals or convert with FFmpeg. Use the Windows share sheet for files or MusicSync links. Public links require a writable server with sharing support. Review and revoke them in **Settings → Sharing**.
+
+## Visualizer
+
+Click the visualizer icon on the player bar or in Now Playing or MiniPlayer. Move the pointer or tap to reveal playback, seek, mode, lyrics and preset controls. Right-click MilkDrop or open **Presets** to browse the collection, adjust rotation or import presets and textures. Hover over a thumbnail for a live preview. The main preset keeps rendering while you browse.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+T | Open the playback visualizer in its own window |
+| Ctrl+Shift+T | Open the standalone source picker |
+| P | Pin or auto-hide visualizer controls |
+| I | Show or hide resolution and frame rate |
+| B | Browse MilkDrop presets |
+| Left / Right / R | Previous, next or random preset |
+| F or F11 | Toggle full screen in the visualizer window |
+| O | Load one local preset in the separate window |
+| Ctrl+F, arrows, Home, End, Page Up, Page Down | Search and navigate the preset browser |
+| Enter / Escape | Choose a preset or dismiss the browser |
+
+The normal visualizer follows MusicSync through its playback mixer or Windows process loopback. Standalone capture requires choosing system audio or a microphone. The standalone window has its own audio source. **Settings → Visualizer** controls frame rate, scale, blending, preset packs, announcements, synced lyrics and brightness limiting. **Match display** follows the monitor refresh rate when the GPU can keep up.
+
+The Windows renderer caches compiled Direct3D shaders and can precompile imported presets or generate previews from Settings. The preview device runs independently of the player.
+
+Preset rotation supports manual steps, a timer, detected song sections and mood matching. Local analysis of streamed tracks can temporarily download audio over an unmetered connection. The timer provides a fallback when a song cannot be analyzed. Reduce flashing excludes unmeasured presets and those flagged during a test clip. Different music can produce different results. Import only trusted files.
+
+## Comparing the interfaces
+
+Run `dotnet run --file Windows/CompareUI.cs` from the repository root with .NET 10. Open `build/UI-comparison.html` to browse the numbered Swift and WinUI sources side by side. `Windows/UI-map.txt` records the entry points and current differences for each view. The report checks for missing mappings and stale method names. Text matches help find controls with the same label. They cannot establish semantic or visual parity. The report contains source code and stays out of the app package.
+
+## Try the local demo
+
+Run `MusicSync.exe --demo` from the published folder. The app starts a temporary OpenSubsonic test server on a random loopback port. Double-click a song to play. Try Albums, Favorites, Playlists, Up Next and Downloads. The 24 short instrumental tracks, cover art and example lyrics are generated locally. Server changes reset on exit. The demo has separate local storage and never needs real credentials. Share links from the demo work only while the local server is running on this PC. The video fixture runs in the smoke test. Server jukebox playback requires a compatible server.
+
+Run without arguments for a real account. Enter the server base URL, username and password. Prefer HTTPS. The app uses Windows PasswordVault and an account-specific SQLite mirror under LocalAppData.
+
+## Build from a Windows checkout
+
+Use a native Windows filesystem and a fresh PowerShell session with Git, Swift 6.3 or later for Windows, .NET 10 SDK, Visual Studio 2022 C++ x64 Build Tools, Windows 11 SDK, and CMake 3.24 or newer. Ensure Swift's runtime directory is on PATH.
+
+```powershell
+./Windows/build.ps1 -FFmpeg C:/tools/ffmpeg.exe -FFmpegLicense C:/tools/LICENSE -SmokeTest -RendererTest
+```
+
+The script tests the shared Swift package and .NET integration, publishes a portable build and ZIP, and creates `build/MusicSync.msix`. Use the ZIP for direct execution. To distribute an installable MSIX, pass a matching `-Publisher` and `-CertificateThumbprint`. FFmpeg and the license path are optional. Providing them enables conversion tests and includes them with the app.
+
+To create the MSI and EXE, install NSIS 3 with Unicode support and the WiX command line tool with its matching UI extension. Run the following in the repository root with .NET 10. Either compiler option can be omitted. `-CertificateThumbprint` signs all requested installers. Local builds without a signing certificate can trigger an unknown publisher warning.
+
+```powershell
+dotnet tool install wix --version 5.0.2 --tool-path build/wix
+./build/wix/wix.exe extension add WixToolset.UI.wixext/5.0.2
+./Windows/build.ps1 -Wix ./build/wix/wix.exe -MakeNSIS "C:/Program Files (x86)/NSIS/makensis.exe" -FFmpeg C:/tools/ffmpeg.exe -FFmpegLicense C:/tools/LICENSE
+```
+
+Both installers package the same publish folder. If bundling FFmpeg, include its matching license. For a build from a previously published folder, use `dotnet run --file Windows/BuildInstaller.cs -- <folder> <output.msi> <path-to-wix.exe>` or pass an `.exe` destination and `makensis.exe`. The output must be outside the source folder.
+
+Run `-SmokeTest` on an interactive desktop for an isolated test of WinUI, settings, playlists, queue, playback, lyrics and MiniPlayer. FFmpeg enables the generated audio and video fixtures. `-RendererTest` also tests the preset collection, live resizing, full-screen presentation, the preset browser and controls. See [renderer checks](../Renderer/README.md) for cross-platform frame comparisons. Test screenshots and results go under `%TEMP%\MusicSync-smoke-<pid>`. Swift 6.4.4 uses `swift test --build-system native` to discover the Windows tests.
+
+## Playback and remotes
+
+- Select a WASAPI output in **Settings → Playback**. These modes, device conversion and Android projection require FFmpeg beside the executable or on PATH. The mixer decodes tracks into memory, which can be expensive for long recordings.
+- Open **Settings → Projector** on a trusted LAN. Select a local address and pair the [Android receiver](../Android/README.md) using the displayed certificate prefix and code. Pairing during a track hands playback to the mixer. The receiver uses TCP 8687 and receives audio samples even in desktop-only mode. Projector scripts are optional local programs.
+- Browser remote uses unencrypted HTTP on TCP 49807. Use only on a trusted network. Swift is required for pairing.
+- Open **Manage queue → Server queue** to save or restore a queue. Saving replaces the server queue. Automatic queue saving is opt-in. The player can offer to resume a newer server queue and remembers dismissed offers.
+
+## Device testing
+
+Back up the device and close other music managers first. Open iPod to inspect capacity and search a stock iPod database by song, album, artist or playlist selection. Open a collection or drop tracks on iPod to review a transfer. Inspect album art and play tracks directly from a connected device. Choose encoding, conversion workers, lyrics, Sound Check and reserved free space in **Settings → iPod Sync**. Stock firmware needs a Windows-writable disk, an existing supported iTunesDB and a 16-digit FireWire GUID. Use AAC for stock firmware or FLAC/Opus for a device with a .rockbox directory. Transfers are additive. Syncing a named playlist to Rockbox also creates or updates an M3U8 file under Playlists/MusicSync. Verify the files and eject via Windows. Fixture tests cover transfers and backups. Physical device compatibility is unverified.

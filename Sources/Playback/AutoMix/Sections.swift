@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(VisualizerDSP)
+import VisualizerDSP
+#endif
 
 /// Where a song moves to a new part (intro, verse, chorus…): the times where its sound changes most.
 /// Half-second frames get a timbre fingerprint (log band levels and loudness, minus the song's mean); a checkerboard
@@ -73,12 +76,14 @@ enum Sections {
     /// Foote novelty per frame, −1…1: how much the `half` frames before differ from the `half` frames after.
     static func novelty(_ features: [[Float]]) -> [Float] {
         let n = features.count
-        var similarity = [Float](repeating: 0, count: n * n)
+        // The checkerboard uses only pairs within the same 32-frame window.
+        // Store those diagonals so long tracks don't require a square matrix.
+        let width = half * 2
+        var similarity = [Float](repeating: 0, count: n * width)
         for i in 0..<n {
-            for j in i..<n {
+            for j in i..<min(i + width, n) {
                 let s = zip(features[i], features[j]).reduce(Float(0)) { $0 + $1.0 * $1.1 }
-                similarity[i * n + j] = s
-                similarity[j * n + i] = s
+                similarity[i * width + (j - i)] = s
             }
         }
         // Gaussian-tapered checkerboard: + within each side, − across.
@@ -95,9 +100,8 @@ enum Sections {
             guard i >= half, i + half <= n else { return 0 }
             var sum: Float = 0, k = 0
             for a in -half..<half {
-                let row = (i + a) * n
                 for b in -half..<half {
-                    sum += kernel[k] * similarity[row + i + b]
+                    sum += kernel[k] * similarity[(i + min(a, b)) * width + abs(a - b)]
                     k += 1
                 }
             }

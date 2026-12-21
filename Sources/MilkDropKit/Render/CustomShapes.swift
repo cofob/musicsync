@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// One custom shape of a preset (`shapecode_N`), as butterchurn's `drawCustomShape`: per-frame code runs once per
 /// instance, each instance starts again from the file's position, size and colors, and the other variables carry

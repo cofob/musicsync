@@ -67,7 +67,11 @@ public struct SmartSettings: Codable, Equatable, Sendable {
 
     public var isOn: Bool { SmartRule.allCases.contains { self[$0].isOn } }
 
-    static func bytes(_ gb: Double) -> Int64 { Int64(max(0, gb) * 1_000_000_000) }
+    static func bytes(_ gb: Double) -> Int64 {
+        guard gb.isFinite, gb > 0 else { return 0 }
+        let bytes = gb * 1_000_000_000
+        return bytes >= Double(Int64.max) ? .max : Int64(bytes)
+    }
 }
 
 /// What smart downloads depend on right now; the app reads it from the system.

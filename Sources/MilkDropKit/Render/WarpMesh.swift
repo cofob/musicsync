@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// The warp mesh: per vertex, where the last frame is sampled from (zoom, rotation, stretch, warp waves, per-pixel
 /// code), as butterchurn's `runPixelEquations`. Vertices go out as `MDVertex` (12 floats) for the warp shader.
@@ -90,7 +94,7 @@ struct WarpMesh {
                     // As butterchurn's warp shader: from uv_orig, without aspect, GLSL atan(x, y).
                     let x = px * 0.5, y = py * 0.5
                     (out[o], out[o + 1], out[o + 2], out[o + 3]) = (px, -py, uvs[i].x, uvs[i].y)
-                    (out[o + 4], out[o + 5], out[o + 6], out[o + 7]) = (x + 0.5, y + 0.5, (x * x + y * y).squareRoot(), atan2(x, y))
+                    (out[o + 4], out[o + 5], out[o + 6], out[o + 7]) = (x + 0.5, y + 0.5, (x * x + y * y).squareRoot(), atan2f(x, y))
                     (out[o + 8], out[o + 9], out[o + 10], out[o + 11]) = (1, 1, 1, alpha ? alphas[i] : 1)
                 }
             }

@@ -56,7 +56,10 @@ extension MSLGenerator {
                 return Value(code: "\(t.msl)(\(parts.joined(separator: ", ")))", type: t)
             }
             let m = v.type.size
-            if m == 1 { return Value(code: "\(t.msl)(\(cast(v, k).code))", type: t) }
+            if m == 1 {
+                let scalar = cast(v, k).code
+                return Value(code: language == .d3d ? "((\(t.msl))(\(scalar)))" : "\(t.msl)(\(scalar))", type: t)
+            }
             var w = v
             if m > n {
                 w = Value(code: "\(v.code).\(String(Self.xyzw.prefix(n)))", type: .vector(from, n), lvalue: v.lvalue)
@@ -141,7 +144,7 @@ extension MSLGenerator {
         let indices = chars.map { set.firstIndex(of: $0)! }
         guard indices.allSatisfy({ $0 < v.type.size }) else { throw HLSLError("swizzle '.\(name)' out of range for \(v.type.msl)") }
         let type = HType.make(kind, indices.count)
-        if v.type.size == 1 { return indices.count == 1 ? v : Value(code: "\(type.msl)(\(v.code))", type: type) }
+        if v.type.size == 1 { return try convert(v, to: type) }
         let lvalue = v.lvalue && Set(indices).count == indices.count
         return Value(code: "\(v.code).\(String(indices.map { Self.xyzw[$0] }))", type: type, lvalue: lvalue)
     }
@@ -165,6 +168,10 @@ extension MSLGenerator {
             if v.literal { return Value(code: v.code.hasPrefix("-") ? String(v.code.dropFirst()) : "-" + v.code, type: v.type, literal: true) }
             if v.type.isMatrix { return Value(code: "(\(v.code) * -1.0)", type: v.type) }
             return Value(code: "(-\(v.code))", type: v.type.kind == .bool ? v.type.with(.int) : v.type)
+        case "!" where language == .gles:
+            if v.type.size == 1 { return Value(code: "(!\(try condition(v)))", type: .scalar(.bool)) }
+            let t = v.type.with(.bool)
+            return Value(code: "not(\(try convert(v, to: t).code))", type: t)
         case "!": return Value(code: "(!\(v.code))", type: .make(.bool, max(v.type.size, 1)))
         case "~": return Value(code: "(~\(v.code))", type: v.type)
         default:
@@ -180,10 +187,19 @@ extension MSLGenerator {
         switch op {
         case "<", ">", "<=", ">=", "==", "!=":
             let t = HType.make(commonKind([a, b], keepBool: true), size)
+            if language == .gles && size > 1 {
+                let fn = ["<":"lessThan", ">":"greaterThan", "<=":"lessThanEqual", ">=":"greaterThanEqual", "==":"equal", "!=":"notEqual"][op]!
+                return Value(code: "\(fn)(\(try convert(a, to: t).code), \(try convert(b, to: t).code))", type: .make(.bool, size))
+            }
             return Value(code: "(\(try operand(a, t).code) \(op) \(try operand(b, t).code))", type: .make(.bool, size))
         case "&&", "||":
-            if size == 1 { return Value(code: "(\(a.code) \(op) \(b.code))", type: .scalar(.bool)) }
+            if size == 1 { return Value(code: "(\(try condition(a)) \(op) \(try condition(b)))", type: .scalar(.bool)) }
             let t = HType.make(.bool, size)
+            if language == .gles {
+                let lhs = try convert(a, to: t).code, rhs = try convert(b, to: t).code
+                let pairs = Self.xyzw.prefix(size).map { "\(lhs).\($0) \(op) \(rhs).\($0)" }
+                return Value(code: "\(t.msl)(\(pairs.joined(separator: ", ")))", type: t)
+            }
             return Value(code: "(\(try convert(a, to: t).code) \(op) \(try convert(b, to: t).code))", type: t)
         case "&", "|", "^", "<<", ">>":
             let t = HType.make(commonKind([a, b]) == .uint ? .uint : .int, size)
@@ -243,8 +259,10 @@ extension MSLGenerator {
         let (x, y) = (try convert(a, to: t), try convert(b, to: t))
         if c.type.size > 1 {
             let cond = try convert(c, to: .make(.bool, t.size))
+            if language == .gles { return Value(code: "mix(\(y.code), \(x.code), \(cond.code))", type: t) }
+            if language == .d3d { return Value(code: "(\(cond.code) ? \(x.code) : \(y.code))", type: t) }
             return Value(code: "select(\(y.code), \(x.code), \(cond.code))", type: t)
         }
-        return Value(code: "(\(c.code) ? \(x.code) : \(y.code))", type: t)
+        return Value(code: "(\(try condition(c)) ? \(x.code) : \(y.code))", type: t)
     }
 }

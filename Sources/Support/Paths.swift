@@ -37,11 +37,15 @@ public extension UserDefaults {
 public extension FileManager {
     /// Writes data to a temp file next to `url`, full-fsyncs it, then renames over `url`.
     func atomicWrite(_ data: Data, to url: URL) throws {
+        #if canImport(Darwin)
         let tmp = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".musicsync-tmp")
         try? removeItem(at: tmp)
         guard createFile(atPath: tmp.path, contents: data) else { throw CocoaError(.fileWriteUnknown) }
         let fd = open(tmp.path, O_RDWR)
         if fd >= 0 { _ = fcntl(fd, F_FULLFSYNC); close(fd) }
         if fileExists(atPath: url.path) { _ = try replaceItemAt(url, withItemAt: tmp) } else { try moveItem(at: tmp, to: url) }
+        #else
+        try data.write(to: url, options: .atomic)
+        #endif
     }
 }

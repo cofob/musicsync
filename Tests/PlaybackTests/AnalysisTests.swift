@@ -32,6 +32,7 @@ import Testing
         #expect(a.introEnd < 0.5)
     }
 
+    #if canImport(AVFoundation)
     @Test func decodesAFile() async throws {
         let track = ClickTrack(bpm: 128, lead: 0.5, intro: 6, body: 30, outro: 6, trail: 1, firstBeat: 0.1, pickup: 3)
         let url = try await track.file()
@@ -39,6 +40,8 @@ import Testing
         let samples = try await PCMReader.samples(of: url)
         check(track, SongAnalysis(samples: samples))
     }
+
+    #endif
 
     @Test func noiseHasNoBeat() {
         var seed: UInt64 = 1

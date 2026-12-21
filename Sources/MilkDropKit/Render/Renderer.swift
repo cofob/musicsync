@@ -1,5 +1,12 @@
+#if os(Android)
+import Android
+#else
+import Foundation
+#endif
+#if canImport(Metal)
 import Metal
 import simd
+#endif
 
 /// Draws MilkDrop frames as butterchurn's `render()`: equations, warp of the last frame, blur, shapes and waves,
 /// title, then the comp pass to the screen. While two presets blend, both run and mix.
@@ -7,6 +14,7 @@ public final class Renderer {
     public static let meshSize = SIMD2(48, 36)
     static let compSize = SIMD2(32, 24)
 
+    #if canImport(Metal)
     public let device: MTLDevice
     let queue: MTLCommandQueue
     private let library: MTLLibrary
@@ -26,8 +34,15 @@ public final class Renderer {
     private let arenas: FrameArenas
     private let wrapSampler: MTLSamplerState, clampSampler: MTLSamplerState
     private var targets: Targets?
-    private var mesh = WarpMesh(size: meshSize)
-    private let audio = AudioLevels()
+    var frameSize: SIMD2<Int> { targets?.size ?? SIMD2(1, 1) }
+    #else
+    let geometry = FrameGeometry()
+    let classic = ClassicRenderer()
+    var announcement: (start: Double, duration: Double)?
+    var frameSize = SIMD2<Int>(1, 1)
+    #endif
+    var mesh = WarpMesh(size: meshSize)
+    let audio = AudioLevels()
     let globals = EELGlobals()
     /// Every random value comes from here, so tests can make frames repeatable.
     private let random: () -> Double
@@ -55,6 +70,7 @@ public final class Renderer {
     private var lastNow: Double?
     private var timeHistory = [0.0]
 
+    #if canImport(Metal)
     /// `noise`: textures made earlier (`Noise.makeTextures`), to save making them again for each renderer.
     public init?(device: MTLDevice, textureFolders: [URL] = [], random: @escaping () -> Double = { .random(in: 0..<1) },
                  noise: Noise.Textures? = nil) {
@@ -86,14 +102,23 @@ public final class Renderer {
         pattern = BlendPattern(width: Self.meshSize.x, height: Self.meshSize.y, aspect: SIMD2(1, 1), random: random)
     }
 
+    #else
+    init(random: @escaping () -> Double = { .random(in: 0..<1) }) {
+        self.random = random
+        pattern = BlendPattern(width: Self.meshSize.x, height: Self.meshSize.y, aspect: SIMD2(1, 1), random: random)
+    }
+    #endif
+
     /// Shows `compiled`, mixing it in over `blend` seconds. Throws when its equations do not compile.
     public func show(_ compiled: CompiledPreset, blend: Double) throws {
         var preset = compiled.preset
         preset.values["old_wave_mode"] = current?.compiled.preset.values["wave_mode"] ?? preset.values["wave_mode"]
         let equations = try PresetEquations(preset, globals: globals, frame: frameGlobals, random: random)
         let shapes = try PresetGeometry(preset, globals: globals, frame: frameGlobals, random: random)
+        #if canImport(Metal)
         // Images of the old preset stay while it blends out; random picks are new for the new preset.
         textures.keep(Set((current.map { [$0.compiled.warp, $0.compiled.comp] } ?? []).flatMap { $0.userTextures.map(\.name) }))
+        #endif
         previous = blend > 0 ? current : nil
         current = Active(compiled, equations, shapes, random: random)
         blendStart = time
@@ -101,19 +126,16 @@ public final class Renderer {
         pattern = BlendPattern(width: Self.meshSize.x, height: Self.meshSize.y, aspect: SIMD2(Float(aspect.x), Float(aspect.y)), random: random)
     }
 
-    /// MilkDrop's song title animation, shown for `seconds`.
-    public func showTitle(_ text: String, seconds: Double) {
-        title.show(text, time: time, duration: seconds, size: targets?.size ?? SIMD2(512, 512))
+    /// One timeline for Metal, Direct3D and OpenGL ES. Both presets see the
+    /// same audio window, equation globals, mesh and blend progress.
+    struct FramePlan {
+        let old: Active?
+        let globals: FrameGlobals
+        let progress: Double
+        let mixed: [String: Double]
     }
 
-    /// Renders one frame into `screen`. `size`: pixels of the frame textures (the screen size times the quality).
-    /// `left`/`right`: the samples that play now, `now`: seconds of a steady clock.
-    public func render(into screen: MTLTexture, buffer: MTLCommandBuffer, size: SIMD2<Int>,
-                       left: [Float], right: [Float], sampleRate: Double, now: Double) {
-        resize(size, buffer)
-        guard let current, var targets = self.targets else { return }
-        arenas.begin(buffer)
-        let last = time
+    func beginFrame(_ current: Active, left: [Float], right: [Float], sampleRate: Double, now: Double) -> FramePlan {
         advanceTime(now)
         audio.update(left: left, right: right, sampleRate: sampleRate, fps: fps, frame: frame)
         let g = frameGlobals
@@ -128,6 +150,25 @@ public final class Renderer {
             mesh.update(old.equations, time: time, aspect: aspect, blend: (pattern, Float(progress)))
             mixed = Self.mix(progress, new: mixed, old: old.equations.values)
         }
+        return FramePlan(old: old, globals: g, progress: progress, mixed: mixed)
+    }
+
+    #if canImport(Metal)
+    /// MilkDrop's song title animation, shown for `seconds`.
+    public func showTitle(_ text: String, seconds: Double) {
+        title.show(text, time: time, duration: seconds, size: targets?.size ?? SIMD2(512, 512))
+    }
+
+    /// Renders one frame into `screen`. `size`: pixels of the frame textures (the screen size times the quality).
+    /// `left`/`right`: the samples that play now, `now`: seconds of a steady clock.
+    public func render(into screen: MTLTexture, buffer: MTLCommandBuffer, size: SIMD2<Int>,
+                       left: [Float], right: [Float], sampleRate: Double, now: Double) {
+        resize(size, buffer)
+        guard let current, var targets = self.targets else { return }
+        arenas.begin(buffer)
+        let last = time
+        let plan = beginFrame(current, left: left, right: right, sampleRate: sampleRate, now: now)
+        let (old, g, progress, mixed) = (plan.old, plan.globals, plan.progress, plan.mixed)
 
         targets.swap()
         self.targets = targets
@@ -198,7 +239,8 @@ public final class Renderer {
     private func bind(_ encoder: MTLRenderCommandEncoder, vertices: inout [Float], indices: MTLBuffer, _ active: Active, shader: TranslatedShader,
                       values: [String: Double], main: MTLTexture, mins: SIMD3<Float>, maxs: SIMD3<Float>) {
         let user = shader.userTextures.map { textures.texture($0.name) }
-        var uniforms = ShaderUniforms(shaderFrame(values, active, mins: mins, maxs: maxs, user: user))
+        var uniforms = ShaderUniforms(shaderFrame(values, active, mins: mins, maxs: maxs,
+            user: user.map { SIMD2(Float($0?.width ?? 1), Float($0?.height ?? 1)) }))
         guard let (buffer, offset) = vertices.withUnsafeBytes({ arenas.append($0) }) else { return }
         encoder.setVertexBuffer(buffer, offset: offset, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ShaderUniforms>.stride, index: 1)
@@ -208,9 +250,11 @@ public final class Renderer {
         encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.length / 4, indexType: .uint32, indexBuffer: indices, indexBufferOffset: 0)
     }
 
-    private func shaderFrame(_ v: [String: Double], _ active: Active, mins: SIMD3<Float>, maxs: SIMD3<Float>, user: [MTLTexture?]) -> ShaderFrame {
+    #endif
+
+    func shaderFrame(_ v: [String: Double], _ active: Active, mins: SIMD3<Float>, maxs: SIMD3<Float>, user: [SIMD2<Float>]) -> ShaderFrame {
         var f = ShaderFrame()
-        let size = targets?.size ?? SIMD2(1, 1)
+        let size = frameSize
         f.size = SIMD2(Float(size.x), Float(size.y))
         f.aspect = SIMD2(Float(aspect.x), Float(aspect.y))
         (f.time, f.fps, f.frame) = (Float(time), Float(fps), Float(frame))
@@ -227,13 +271,13 @@ public final class Renderer {
         (f.invert, f.brighten) = (n("invert", 0) != 0, n("brighten", 0) != 0)
         (f.darken, f.solarize) = (n("darken", 0) != 0, n("solarize", 0) != 0)
         (f.blurMin, f.blurMax) = (mins, maxs)
-        f.userTextureSizes = user.map { SIMD2(Float($0?.width ?? 1), Float($0?.height ?? 1)) }
+        f.userTextureSizes = user
         return f
     }
 
     /// The comp grid as `MDVertex`, one per grid vertex (drawn with `compIndices`): uv with 0 at the top, as
     /// butterchurn's comp shader flips it, color = hue shade of the four corners, alpha = the new preset's blend share.
-    private func compVertices(_ active: Active, blend: Bool) -> [Float] {
+    func compVertices(_ active: Active, blend: Bool) -> [Float] {
         let hue = hueBase(active.randStart)
         let (w, h) = (Self.compSize.x, Self.compSize.y), n = WarpMesh.floatsPerVertex
         return [Float](unsafeUninitializedCapacity: (w + 1) * (h + 1) * n) { out, count in
@@ -244,7 +288,7 @@ public final class Renderer {
                     let c = { (k: Int) in hue[k] * u * v + hue[3 + k] * (1 - u) * v + hue[6 + k] * u * (1 - v) + hue[9 + k] * (1 - u) * (1 - v) }
                     let du = u - 0.5, dv = v - 0.5
                     (out[o], out[o + 1], out[o + 2], out[o + 3]) = (u * 2 - 1, 1 - v * 2, u, v)  // row 0 at the top of the screen
-                    (out[o + 4], out[o + 5], out[o + 6], out[o + 7]) = (u, v, (du * du + dv * dv).squareRoot(), atan2(du, dv))
+                    (out[o + 4], out[o + 5], out[o + 6], out[o + 7]) = (u, v, (du * du + dv * dv).squareRoot(), atan2f(du, dv))
                     (out[o + 8], out[o + 9], out[o + 10], out[o + 11]) = (c(0), c(1), c(2), blend ? meshAlpha(u, v) : 1)
                     o += n
                 }
@@ -281,7 +325,7 @@ public final class Renderer {
 
     /// Butterchurn's `aspectx`/`aspecty`: the shorter side over the longer one, 1 for the longer side.
     var aspect: SIMD2<Double> {
-        let s = targets?.size ?? SIMD2(1, 1), w = Double(s.x), h = Double(s.y)
+        let s = frameSize, w = Double(s.x), h = Double(s.y)
         return SIMD2(h > w ? w / h : 1, w > h ? h / w : 1)
     }
 
@@ -289,7 +333,7 @@ public final class Renderer {
         FrameGlobals(time: time, fps: fps, frame: Double(frame),
                      bass: Double(audio.bass), mid: Double(audio.mid), treb: Double(audio.treb),
                      bassAtt: Double(audio.bassAtt), midAtt: Double(audio.midAtt), trebAtt: Double(audio.trebAtt),
-                     meshSize: Self.meshSize, aspect: aspect, pixels: targets?.size ?? SIMD2(1, 1))
+                     meshSize: Self.meshSize, aspect: aspect, pixels: frameSize)
     }
 
     /// Butterchurn's `calcTimeAndFPS`: time moves by 1/fps, fps follows the frame times of the last 120 frames.
@@ -321,6 +365,7 @@ public final class Renderer {
         return a
     }
 
+    #if canImport(Metal)
     // MARK: Metal helpers
 
     private func pass(_ buffer: MTLCommandBuffer, _ texture: MTLTexture, clear: Bool) -> MTLRenderCommandEncoder? {
@@ -375,4 +420,5 @@ public final class Renderer {
         (d.sAddressMode, d.tAddressMode) = (mode, mode)
         return device.makeSamplerState(descriptor: d)
     }
+    #endif
 }

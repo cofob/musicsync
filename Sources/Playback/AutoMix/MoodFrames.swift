@@ -1,4 +1,8 @@
+#if canImport(Accelerate)
 import Accelerate
+#else
+import VisualizerDSP
+#endif
 import Foundation
 
 /// Short-time facts of a song that its mood is made from, per frame of 4096 samples (0.37 s at 11 kHz):
@@ -19,18 +23,27 @@ struct MoodFrames {
     init(_ samples: [Float], sampleRate: Double) {
         let n = Self.size, count = samples.count / n
         step = Double(n) / sampleRate
+        #if canImport(Accelerate)
         guard count > 0, let dft = try? vDSP.DiscreteFourierTransform(count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self) else {
             (db, centroid, chroma) = ([], [], [])
             return
         }
         let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
+        #else
+        let dft = Radix2(size: n)
+        let hann = SignalMath.hann(n)
+        #endif
         let zeros = [Float](repeating: 0, count: n)
         let width = sampleRate / Double(n)
         var (db, centroid, chroma) = ([Double](), [Double](), [[Double]]())
         for f in 0..<count {
             let frame = Array(samples[f * n..<(f + 1) * n])
-            db.append(10 * log10(max(Double(vDSP.meanSquare(frame)), 1e-12)))
+            db.append(10 * log10(max(Double(SignalMath.meanSquare(frame)), 1e-12)))
+            #if canImport(Accelerate)
             let (re, im) = dft.transform(real: vDSP.multiply(frame, hann), imaginary: zeros)
+            #else
+            let (re, im) = dft.transform(real: zip(frame, hann).map(*), imaginary: zeros)
+            #endif
             var weight = 0.0, total = 0.0, pitch = [Double](repeating: 0, count: 12)
             for k in 1..<n / 2 {
                 let magnitude = Double((re[k] * re[k] + im[k] * im[k]).squareRoot()), hz = Double(k) * width

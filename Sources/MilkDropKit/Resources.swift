@@ -18,6 +18,12 @@ public enum MilkDropResources {
     public static var textures: URL? { folder("Textures") }
 
     private static func folder(_ name: String) -> URL? {
+        #if canImport(Metal)
         bundle?.resourceURL?.appendingPathComponent(name, isDirectory: true)
+        #else
+        let installed = Bundle.main.bundleURL.appendingPathComponent(name, isDirectory: true)
+        if FileManager.default.fileExists(atPath: installed.path) { return installed }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Resources").appendingPathComponent(name)
+        #endif
     }
 }

@@ -1,30 +1,23 @@
 import Foundation
 
 /// A bound value of a compiled smart playlist query.
-enum SQLParam: SQLConvertible, Equatable {
+package enum SQLParam: Equatable {
     case text(String)
     case real(Double)
-
-    func bind(_ s: OpaquePointer?, at i: Int32) -> Int32 {
-        switch self {
-        case .text(let v): v.bind(s, at: i)
-        case .real(let v): v.bind(s, at: i)
-        }
-    }
 }
 
 /// The rules of a smart playlist as SQL over `songs s`, `albums a`, the play counts `h` and the downloaded songs.
 /// Values are always bound parameters, never part of the SQL text.
-struct SmartQuery: Equatable {
-    var sql: String
-    var params: [SQLParam]
+package struct SmartQuery: Equatable {
+    package var sql: String
+    package var params: [SQLParam]
     /// Reads `temp.smart_plays` (local play counts and last plays).
-    var usesHistory: Bool
+    package var usesHistory: Bool
     /// Reads `temp.smart_downloads`.
-    var usesDownloads: Bool
+    package var usesDownloads: Bool
 
     /// Columns: id, duration (s), size (bytes), in the order the limit picks from (random: by id, shuffled later).
-    init(_ playlist: SmartPlaylist, now: Date, calendar: Calendar = .current) {
+    package init(_ playlist: SmartPlaylist, now: Date, calendar: Calendar = .current) {
         var compiler = Compiler(now: now, calendar: calendar)
         let condition = compiler.group(playlist.rules)
         let order = Self.order(playlist.limit.isOn ? playlist.limit.by : nil)

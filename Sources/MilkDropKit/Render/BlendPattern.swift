@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// How a new preset replaces the old one across the screen while they blend: per mesh vertex, the new preset's
 /// share is `clamp(a * progress + c, 0, 1)`. One of butterchurn's patterns: a sweep, plasma, or a circle in or out.

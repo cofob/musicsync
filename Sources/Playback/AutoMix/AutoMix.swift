@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Subsonic)
 import Subsonic
+#endif
 
 /// Plans DJ-style transitions from the analysis of two songs. The mix starts at the outgoing song's outro, and the
 /// incoming song skips its silence (and part of a long intro). When the tempos are close, the incoming song plays at
@@ -82,6 +84,7 @@ private extension SongAnalysis {
     }
 }
 
+#if canImport(Subsonic)
 public extension PlaybackSettings {
     /// AutoMix from `song` into `next` when both are analyzed, else the crossfade of `transition(from:to:duration:)`,
     /// which also keeps albums in order gapless. `canSeek` false starts `next` at its beginning; `song` plays at `outgoingRate`.
@@ -92,3 +95,4 @@ public extension PlaybackSettings {
         return AutoMix.plan(from: analyses.0, to: analyses.1, canSeek: canSeek, outgoingRate: outgoingRate) ?? crossfade
     }
 }
+#endif

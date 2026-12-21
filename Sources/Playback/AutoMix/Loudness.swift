@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 /// Loudness of a song in frames of about 50 ms, raw and smoothed over 0.5 s, in dB full scale.
@@ -14,7 +13,7 @@ struct Loudness {
         let n = max(Int(sampleRate * 0.05), 1)
         frame = Double(n) / sampleRate
         let power: [Double] = samples.withUnsafeBufferPointer { s in
-            (0..<samples.count / n).map { Double(vDSP.meanSquare(UnsafeBufferPointer(rebasing: s[$0 * n..<($0 + 1) * n]))) }
+            (0..<samples.count / n).map { Double(SignalMath.meanSquare(UnsafeBufferPointer(rebasing: s[$0 * n..<($0 + 1) * n]))) }
         }
         var sums = [0.0]
         for p in power { sums.append(sums[sums.count - 1] + p) }

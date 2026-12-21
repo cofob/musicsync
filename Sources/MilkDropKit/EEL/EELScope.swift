@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// One variable namespace (MilkDrop: the main preset, each custom wave, each custom shape has its own).
 public final class EELScope {
@@ -128,22 +132,22 @@ public final class EELScope {
             case .neg: s[sp] = -s[sp]
             case .not: s[sp] = EELMath.bool(!EELMath.isTrue(s[sp]))
             case .truth: s[sp] = EELMath.bool(EELMath.isTrue(s[sp]))
-            case .sin: s[sp] = Foundation.sin(s[sp])
-            case .cos: s[sp] = Foundation.cos(s[sp])
-            case .tan: s[sp] = Foundation.tan(s[sp])
-            case .asin: s[sp] = Foundation.asin(s[sp])
-            case .acos: s[sp] = Foundation.acos(s[sp])
-            case .atan: s[sp] = Foundation.atan(s[sp])
-            case .exp: s[sp] = Foundation.exp(s[sp])
-            case .log: s[sp] = Foundation.log(s[sp])
-            case .log10: s[sp] = Foundation.log10(s[sp])
-            case .sqrt: s[sp] = Foundation.sqrt(Swift.abs(s[sp]))
+            case .sin: s[sp] = sin(s[sp])
+            case .cos: s[sp] = cos(s[sp])
+            case .tan: s[sp] = tan(s[sp])
+            case .asin: s[sp] = asin(s[sp])
+            case .acos: s[sp] = acos(s[sp])
+            case .atan: s[sp] = atan(s[sp])
+            case .exp: s[sp] = exp(s[sp])
+            case .log: s[sp] = log(s[sp])
+            case .log10: s[sp] = log10(s[sp])
+            case .sqrt: s[sp] = sqrt(Swift.abs(s[sp]))
             case .sqr: s[sp] *= s[sp]
             case .abs: s[sp] = Swift.abs(s[sp])
             case .sign: s[sp] = EELMath.sign(s[sp])
             case .floor: s[sp].round(.down)
             case .ceil: s[sp].round(.up)
-            case .invsqrt: s[sp] = 1 / Foundation.sqrt(Swift.abs(s[sp]))
+            case .invsqrt: s[sp] = 1 / sqrt(Swift.abs(s[sp]))
             case .rand: s[sp] = EELMath.rand(s[sp], random)
             case .add: sp -= 1; s[sp] += s[sp + 1]
             case .sub: sp -= 1; s[sp] -= s[sp + 1]
@@ -161,7 +165,7 @@ public final class EELScope {
             case .ge: sp -= 1; s[sp] = EELMath.bool(s[sp] >= s[sp + 1])
             case .min: sp -= 1; s[sp] = Swift.min(s[sp], s[sp + 1])
             case .max: sp -= 1; s[sp] = Swift.max(s[sp], s[sp + 1])
-            case .atan2: sp -= 1; s[sp] = Foundation.atan2(s[sp], s[sp + 1])
+            case .atan2: sp -= 1; s[sp] = atan2(s[sp], s[sp + 1])
             case .sigmoid: sp -= 1; s[sp] = EELMath.sigmoid(s[sp], s[sp + 1])
             case .band: sp -= 1; s[sp] = EELMath.bool(EELMath.isTrue(s[sp]) && EELMath.isTrue(s[sp + 1]))
             case .bor: sp -= 1; s[sp] = EELMath.bool(EELMath.isTrue(s[sp]) || EELMath.isTrue(s[sp + 1]))

@@ -1,0 +1,6 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+[preset00]
+comp_1=`shader_body {
+comp_2=`    ret = float3(0., 0., 0.);
+comp_3=`}

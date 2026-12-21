@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Subsonic)
 import Subsonic
+#endif
 
 /// AutoMix analyses on disk, one small JSON file per song. A result of another analysis version counts as missing.
 public struct AnalysisCache: Sendable {
@@ -14,8 +16,11 @@ public struct AnalysisCache: Sendable {
         var analysis: SongAnalysis
     }
 
+    #if canImport(Subsonic)
     /// The song's id with its file size and length: a changed file is analyzed again.
     public static func key(for song: Song) -> String { "\(song.id)-\(song.size ?? 0)-\(song.duration ?? 0)" }
+
+    #endif
 
     public func read(_ key: String) -> SongAnalysis? {
         guard let data = try? Data(contentsOf: url(key)), let entry = try? JSONDecoder().decode(Entry.self, from: data),

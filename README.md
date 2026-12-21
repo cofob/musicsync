@@ -4,6 +4,8 @@
 
 <p align="center">Native macOS music player for Navidrome / OpenSubsonic servers, with offline downloads and iPod classic sync.</p>
 
+[Windows 11 preview and build instructions](Windows/README.md)
+
 ![MusicSync main window](docs/screenshot.webp)
 
 <p>

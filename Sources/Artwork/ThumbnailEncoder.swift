@@ -1,6 +1,19 @@
-import CoreGraphics
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
 import ImageIO
+public typealias ArtworkSource = CGImage
+#else
+public struct ArtworkSource {
+    let width = 320, height = 320
+    let pixels: [UInt8]
+
+    public init(rgba: Data) throws {
+        guard rgba.count == 320 * 320 * 4 else { throw ArtworkError.corrupt("thumbnail size") }
+        pixels = Array(rgba)
+    }
+}
+#endif
 
 public enum ThumbnailEncoder {
     /// Aspect-fit size inside the format box, as libgpod computes it (no crop).
@@ -20,7 +33,7 @@ public enum ThumbnailEncoder {
 
     /// Scales `image` to fit the format box, centers it on black and packs RGB565 LE.
     /// `width`/`height` are the values for the mhni header (fitted size including top-left padding).
-    public static func rgb565(_ image: CGImage, format: ArtworkFormat)
+    public static func rgb565(_ image: ArtworkSource, format: ArtworkFormat)
         -> (data: Data, hPad: Int16, vPad: Int16, width: Int16, height: Int16)
     {
         let (w, h) = fittedSize(width: image.width, height: image.height, in: format)
@@ -42,6 +55,7 @@ public enum ThumbnailEncoder {
         return (Data(out), Int16(hPad), Int16(vPad), Int16(hPad + w), Int16(vPad + h))
     }
 
+    #if canImport(CoreGraphics)
     /// Decodes JPEG/PNG/... bytes.
     public static func decode(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
@@ -64,4 +78,18 @@ public enum ThumbnailEncoder {
         }
         return buffer
     }
+    #else
+    private static func rgba(_ image: ArtworkSource, width: Int, height: Int) -> [UInt8] {
+        if width == image.width && height == image.height { return image.pixels }
+        var result = [UInt8]()
+        result.reserveCapacity(width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = ((y * image.height / height) * image.width + x * image.width / width) * 4
+                result.append(contentsOf: image.pixels[offset..<offset + 4])
+            }
+        }
+        return result
+    }
+    #endif
 }

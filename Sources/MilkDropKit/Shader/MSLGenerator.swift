@@ -30,7 +30,12 @@ final class MSLGenerator {
     private(set) var userTextures: [UserTexture] = []
     private(set) var blurLevel = 0
 
-    init(allowInternal: Bool) { self.allowInternal = allowInternal }
+    let language: ShaderLanguage
+    var nativeSamplers: [String: Bool] = [:]
+    init(allowInternal: Bool, language: ShaderLanguage = .metal) {
+        self.allowInternal = allowInternal
+        self.language = language
+    }
 
     func generate(_ program: [TopLevel]) throws -> String {
         // HLSL lets a shader write to a uniform; such uniforms become context members that start with the uniform value.
@@ -47,13 +52,17 @@ final class MSLGenerator {
             case .shaderBody(let body): try shaderBody(body)
             }
         }
+        if language != .metal {
+            return nativeProgram(members: members, functions: functionCode, initializers: globalInits, body: bodyCode)
+        }
         return assemble()
     }
 
     // MARK: Names
 
     func mslName(_ name: String) -> String {
-        MSLPreamble.reserved.contains(name) || Self.mslFunctions.contains(name) || name.hasPrefix("md_") || name == "_c" ? name + "_" : name
+        if language != .metal { return "p_" + name }
+        return MSLPreamble.reserved.contains(name) || Self.mslFunctions.contains(name) || name.hasPrefix("md_") || name == "_c" ? name + "_" : name
     }
 
     func lookup(_ name: String, line: Int) throws -> Value {
@@ -62,7 +71,7 @@ final class MSLGenerator {
         }
         if let (type, code) = globals[name] { return Value(code: code, type: type, lvalue: true) }
         if let (type, path) = MSLPreamble.uniforms[name] ?? (allowInternal ? MSLPreamble.internalUniforms[name] : nil) {
-            let code = "_c.md_u.\(path)"
+            let code = (language == .metal ? "_c." : "") + "md_u.\(path)"
             return Value(code: type.isMatrix ? "md_rot(\(code))" : code, type: type)
         }
         if let texture = try textureRef(name) { return Value(code: name, type: .texture2D, texture: texture) }
@@ -70,7 +79,7 @@ final class MSLGenerator {
             let base = String(name.dropFirst(8))
             let declared = declaredSamplers.compactMap(Self.parseSampler).first { $0.base == base }
             let index = try userTexture(UserTexture(name: base, wrap: declared?.wrap ?? true, filter: declared?.filter ?? true), anyFlags: true)
-            return Value(code: "_c.md_u.texsize_user[\(index)]", type: .vector(.float, 4))
+            return Value(code: (language == .metal ? "_c." : "") + "md_u.texsize_user[\(index)]", type: .vector(.float, 4))
         }
         throw HLSLError("unknown name '\(name)'", line: line)
     }
@@ -130,6 +139,12 @@ final class MSLGenerator {
                     globalInits.append("_c.\(name) = \(try initializer(initial, type));")
                 }
             }
+            else if language == .gles {
+                if case .array(let elem, let count) = type {
+                    guard count <= 4096 else { throw HLSLError("global array is too large") }
+                    globalInits.append("for(int i = 0; i < \(count); i++) _c.\(name)[i] = \(zero(elem));")
+                } else { globalInits.append("_c.\(name) = \(zero(type));") }
+            }
             scopes = []
             globals[d.name] = (type, "_c.\(name)")
         }
@@ -139,6 +154,7 @@ final class MSLGenerator {
         guard let size = d.arraySize else { return type }
         guard case .number(let text, _) = size, var n = Int(text) else { throw HLSLError("array size must be a number", line: d.line) }
         if n == 0, case .list(let items)? = d.initializer { n = items.count }
+        if language != .metal && !(1...4096).contains(n) { throw HLSLError("array size out of range") }
         return .array(type, n)
     }
 
@@ -148,7 +164,10 @@ final class MSLGenerator {
 
     /// Code of an initializer for `type`; `{ ... }` lists may be flat or nested.
     func initializer(_ e: Expr, _ type: HType) throws -> String {
-        if case .array(let elem, _) = type { return "{" + (try arrayElements(e, type, elem)).joined(separator: ", ") + "}" }
+        if case .array(let elem, let count) = type {
+            let code = try arrayElements(e, type, elem).joined(separator: ", ")
+            return language == .gles ? "\(elem.msl)[\(count)](\(code))" : "{\(code)}"
+        }
         guard case .list(let items) = e else { return try convert(try expr(e), to: type).code }
         var scalars = try items.flatMap(flatten)[...]
         return try build(type, from: &scalars)
@@ -183,8 +202,11 @@ final class MSLGenerator {
     private func function(_ decl: FuncDecl) throws {
         let msl = "fn_" + decl.name
         functions[decl.name, default: []].append(Function(decl: decl, msl: msl))
-        let params = ["thread MDContext& _c"] + decl.params.map { p in
+        let params = [language == .metal ? "thread MDContext& _c" : "inout MDContext _c"] + decl.params.map { p in
             let ref = p.qualifiers.contains("out") || p.qualifiers.contains("inout")
+            if language != .metal {
+                return "\(ref ? "inout " : "")\(p.type.msl) \(mslName(p.name))\(arraySuffix(p.type))"
+            }
             return "\(ref ? "thread " : "")\(p.type.msl)\(ref ? "&" : "") \(mslName(p.name))\(arraySuffix(p.type))"
         }
         let header = "\(decl.returnType.msl) \(msl)(\(params.joined(separator: ", ")))"
@@ -219,25 +241,25 @@ final class MSLGenerator {
         case .decl, .expr:
             return indent + (try inline(s)) + ";\n"
         case .ifElse(let cond, let then, let other):
-            var code = "\(indent)if (\(try expr(cond).code))\n" + (try nested(then, indent))
+            var code = "\(indent)if (\(try condition(expr(cond))))\n" + (try nested(then, indent))
             if let other { code += "\(indent)else\n" + (try nested(other, indent)) }
             return code
         case .forLoop(let initial, let cond, let step, let body):
             scopes.append([:])
             defer { scopes.removeLast() }
-            let parts = [try initial.map(inline) ?? "", try cond.map { try expr($0).code } ?? "", try step.map { try expr($0, statement: true).code } ?? ""]
+            let parts = [try initial.map(inline) ?? "", try cond.map { try condition(expr($0)) } ?? "", try step.map { try expr($0, statement: true).code } ?? ""]
             return "\(indent)for (\(parts.joined(separator: "; ")))\n" + (try nested(body, indent))
         case .whileLoop(let cond, let body):
-            return "\(indent)while (\(try expr(cond).code))\n" + (try nested(body, indent))
+            return "\(indent)while (\(try condition(expr(cond))))\n" + (try nested(body, indent))
         case .doWhile(let body, let cond):
-            return "\(indent)do\n" + (try nested(body, indent)) + "\(indent)while (\(try expr(cond).code));\n"
+            return "\(indent)do\n" + (try nested(body, indent)) + "\(indent)while (\(try condition(expr(cond))));\n"
         case .ret(let value):
             guard let returnType else { return "\(indent)return float4(ret, md_in.color.a);\n" }
             guard let value else { return "\(indent)return;\n" }
             return "\(indent)return \(try convert(try expr(value), to: returnType).code);\n"
         case .breakLoop: return "\(indent)break;\n"
         case .continueLoop: return "\(indent)continue;\n"
-        case .discard: return "\(indent)discard_fragment();\n"
+        case .discard: return indent + (language == .metal ? "discard_fragment();\n" : "discard;\n")
         case .empty: return ""
         }
     }
@@ -261,13 +283,19 @@ final class MSLGenerator {
                 parts.append("\(name)\(arraySuffix(type)) = \(initial)")
                 scopes[scopes.count - 1][d.name] = (type, name)
             }
-            return "\(decl.qualifiers.contains("const") ? "const " : "")\(decl.type.msl) " + parts.joined(separator: ", ")
+            return "\(language != .gles && decl.qualifiers.contains("const") ? "const " : "")\(decl.type.msl) " + parts.joined(separator: ", ")
         default: throw HLSLError("unexpected statement")
         }
     }
 
     private func zero(_ type: HType) -> String {
-        if case .array = type { return "{}" }
+        if case .array(let element, let count) = type {
+            if language == .gles {
+                return "\(element.msl)[\(count)](" + Array(repeating: zero(element), count: count).joined(separator: ",") + ")"
+            }
+            return "{}"
+        }
+        if language == .d3d { return "((\(type.msl))0)" }
         return "\(type.msl)(0)"
     }
 

@@ -174,16 +174,19 @@ extension MSLGenerator {
 
     /// HLSL `mul(a, b)` with row vectors is `b * a` on the transposed MSL matrices.
     private func mul(_ a: Value, _ b: Value) throws -> Value {
+        func product(_ left: String, _ right: String) -> String {
+            language == .d3d ? "mul(\(left), \(right))" : "(\(right) * \(left))"
+        }
         switch (a.type, b.type) {
         case (.matrix(_, let r, let k), .matrix(_, let k2, let c)):
             guard k == k2 else { throw HLSLError("matrix sizes do not match") }
-            return Value(code: "(\(b.code) * \(a.code))", type: .matrix(.float, rows: r, cols: c))
+            return Value(code: product(a.code, b.code), type: .matrix(.float, rows: r, cols: c))
         case (_, .matrix(_, let r, let c)) where a.type.size > 1:
             let av = try convert(a, to: .vector(.float, r))
-            return Value(code: "(\(b.code) * \(av.code))", type: .make(.float, c))
+            return Value(code: product(av.code, b.code), type: .make(.float, c))
         case (.matrix(_, let r, let c), _) where b.type.size > 1:
             let bv = try convert(b, to: .vector(.float, c))
-            return Value(code: "(\(bv.code) * \(a.code))", type: .make(.float, r))
+            return Value(code: product(a.code, bv.code), type: .make(.float, r))
         default:
             if a.type.size > 1, b.type.size > 1 {
                 let (args, _) = try converted([a, b])
@@ -199,6 +202,9 @@ extension MSLGenerator {
         let coords = "xyz".prefix(dims)
         let f4 = HType.vector(.float, 4)
         let suffix = name.dropFirst(5)
+        if language != .metal {
+            return try nativeSample(texture, sampler, dims, String(suffix), v)
+        }
         var args: String
         switch suffix {
         case "lod", "bias":

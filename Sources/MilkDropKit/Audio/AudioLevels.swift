@@ -1,5 +1,13 @@
+#if canImport(Accelerate)
 import Accelerate
+#elseif canImport(VisualizerDSP)
+import VisualizerDSP
+#endif
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// What presets get from the music each frame, as butterchurn computes it from 1024 samples per channel:
 /// waveforms, spectra and the bass/mid/treb levels (about 1 on average, higher on beats).
@@ -14,7 +22,11 @@ public final class AudioLevels {
     public private(set) var bass: Float = 0, mid: Float = 0, treb: Float = 0
     public private(set) var bassAtt: Float = 1, midAtt: Float = 1, trebAtt: Float = 1
 
+    #if canImport(Accelerate)
     private let dft = try? vDSP.DiscreteFourierTransform(count: sampleCount, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+    #else
+    private let dft = Radix2(size: sampleCount)
+    #endif
     private let equalize = (0..<512).map { Float(-0.02 * log(Double(512 - $0) / 512)) }
     private let zeros = [Float](repeating: 0, count: sampleCount)
     private var avg: [Float] = [1, 1, 1], longAvg: [Float] = [1, 1, 1]
@@ -44,7 +56,9 @@ public final class AudioLevels {
     }
 
     private func magnitudes(_ samples: [Float]) -> [Float] {
+        #if canImport(Accelerate)
         guard let dft else { return [Float](repeating: 0, count: 512) }
+        #endif
         let (re, im) = dft.transform(real: samples, imaginary: zeros)
         return (0..<512).map { equalize[$0] * (re[$0] * re[$0] + im[$0] * im[$0]).squareRoot() }
     }

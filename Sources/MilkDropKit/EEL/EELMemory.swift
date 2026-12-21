@@ -1,15 +1,38 @@
-/// megabuf of one preset; all scopes of that preset share it.
-/// 8M doubles in blocks of 64K, allocated on the first write; unwritten cells read 0.
+/// Single render-thread budget shared by the two blending presets, their
+/// element scopes and gmegabuf. Zero means no application-level limit.
+final class EELBudget {
+    var limit = 0, bytes = 0
+    var exhausted = false
+    func acquire(_ count: Int) -> Bool {
+        guard limit == 0 || bytes + count <= limit else { exhausted = true; return false }
+        bytes += count
+        return true
+    }
+}
+
+/// 8M doubles in sparse blocks. Unwritten cells read zero.
 public final class EELMemory {
+    #if canImport(Metal)
     static let blockSize = 65536
-    static let blockCount = 128
+    #else
+    static let blockSize = 4096
+    #endif
+    static let blockCount = 8_388_608 / blockSize
+    private static let blockBytes = blockSize * MemoryLayout<Double>.stride
+    private let budget: EELBudget?
     static let size = blockSize * blockCount
 
     private var blocks = [UnsafeMutablePointer<Double>?](repeating: nil, count: blockCount)
 
-    public init() {}
+    public init() { budget = nil }
+    init(budget: EELBudget) { self.budget = budget }
 
-    deinit { blocks.forEach { $0?.deallocate() } }
+    deinit {
+        for case let block? in blocks {
+            block.deallocate()
+            budget?.bytes -= Self.blockBytes
+        }
+    }
 
     /// The cell at `floor(index)`. Out of range reads 0 and ignores writes.
     subscript(index: Double) -> Double {
@@ -19,7 +42,7 @@ public final class EELMemory {
         }
         set {
             guard let i = Self.cell(index) else { return }
-            block(i / Self.blockSize)[i % Self.blockSize] = newValue
+            block(i / Self.blockSize)?[i % Self.blockSize] = newValue
         }
     }
 
@@ -53,8 +76,9 @@ public final class EELMemory {
         return i >= 0 && i < Double(size) ? Int(i) : nil
     }
 
-    private func block(_ n: Int) -> UnsafeMutablePointer<Double> {
+    private func block(_ n: Int) -> UnsafeMutablePointer<Double>? {
         if let block = blocks[n] { return block }
+        guard budget?.acquire(Self.blockBytes) != false else { return nil }
         let block = UnsafeMutablePointer<Double>.allocate(capacity: Self.blockSize)
         block.initialize(repeating: 0, count: Self.blockSize)
         blocks[n] = block
@@ -65,9 +89,13 @@ public final class EELMemory {
 /// reg00..reg99 and gmegabuf: shared by all presets, survive preset changes.
 public final class EELGlobals: @unchecked Sendable {
     let regs = UnsafeMutablePointer<Double>.allocate(capacity: 100)
-    let gmegabuf = EELMemory()
+    let budget = EELBudget()
+    let gmegabuf: EELMemory
 
-    public init() { regs.initialize(repeating: 0, count: 100) }
+    public init() {
+        gmegabuf = EELMemory(budget: budget)
+        regs.initialize(repeating: 0, count: 100)
+    }
 
     deinit { regs.deallocate() }
 }

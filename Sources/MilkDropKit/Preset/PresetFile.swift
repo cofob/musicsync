@@ -1,15 +1,24 @@
+#if !os(Android)
 import Foundation
+#endif
 
 /// Reads `.milk` files: `key=value` lines under `[preset00]`. Numbered lines (`per_frame_1=`, `warp_1=` …) make the code
 /// blocks, joined in number order; shader lines start with a backtick.
 public enum PresetFile {
+    #if !os(Android)
     public static func load(_ url: URL) throws -> Preset {
         let data = try Data(contentsOf: url)
         let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        #if canImport(Metal)
         var preset = parse(text, name: url.deletingPathExtension().lastPathComponent)
         preset.sourceHash = PresetCacheManifest.sha256(data)
         return preset
+        #else
+        return parse(text, name: url.deletingPathExtension().lastPathComponent)
+        #endif
     }
+
+    #endif
 
     public static func parse(_ text: String, name: String) -> Preset {
         var values: [String: Double] = [:]

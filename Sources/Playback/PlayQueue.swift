@@ -34,10 +34,15 @@ public struct PlayQueue<Item: Sendable>: Sendable {
     public init() {}
 
     /// A saved queue; `origins` must have one value per item.
-    public init(items: [Item], origins: [QueueOrigin], index: Int?) {
+    /// A shuffled snapshot may carry the source positions in their original
+    /// order. Validate the permutation so duplicate songs remain distinct.
+    public init(items: [Item], origins: [QueueOrigin], index: Int?, sourceOrder: [Int]? = nil) {
         self.init()
         append(items, origins.count == items.count ? origins : items.map { _ in .source }, at: 0)
         self.index = index.flatMap { items.indices.contains($0) ? $0 : nil }
+        if let sourceOrder, sourceOrder.sorted() == indices(of: .source) {
+            unshuffled = sourceOrder.map { keys[$0] }
+        }
     }
 
     /// Replaces the queue with `list`; returns the index to start at. With `shuffle` the entry at `startAt`

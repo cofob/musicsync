@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// MilkDrop's motion vectors (`mv_x` × `mv_y` short lines), as butterchurn's `drawMotionVectors`: each starts on a
 /// grid point and points along where the warp mesh moves that spot.

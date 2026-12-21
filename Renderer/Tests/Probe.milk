@@ -1,0 +1,36 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+[preset00]
+fWaveAlpha=0
+fDecay=0.981
+zoom=1.002
+rot=0.005
+warp=0
+mv_a=0
+shapecode_0_enabled=1
+shapecode_0_sides=15
+shapecode_0_additive=0
+shapecode_0_x=0.275
+shapecode_0_y=0.191
+shapecode_0_rad=0.235
+shapecode_0_r=1
+shapecode_0_g=0.1
+shapecode_0_b=0.1
+shapecode_0_a=0.84
+shapecode_0_r2=0.8
+shapecode_0_g2=0.1
+shapecode_0_b2=0.2
+shapecode_0_a2=0.2
+shapecode_0_border_a=0.0
+per_frame_1=q1=0.11+0.07*sin(time)+0.01*treb;
+warp_1=`shader_body {
+warp_2=`    float2 pos = 0.125*uv_orig + 0.875*uv;
+warp_3=`    float3 col = float3(uv_orig.xy, q1);
+warp_4=`    ret = 0.44 * GetPixel(pos) + 0.56 * col;
+warp_5=`}
+comp_1=`shader_body {
+comp_2=`    float3 col = GetPixel(uv);
+comp_3=`    float3 glow = GetBlur1(uv) + GetBlur2(uv) + GetBlur3(uv);
+comp_4=`    float3 n = tex2D(sampler_noise_lq, uv * 0.5).xyz;
+comp_5=`    ret = 0.70 * col + 0.07 * glow + 0.04 * n;
+comp_6=`}

@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// MilkDrop's built-in waveform (`wave_mode` 0…7), as butterchurn's `drawBasicWaveform`. While blending into a preset
 /// of another mode, the old mode's points are made too and mixed into the new ones.

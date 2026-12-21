@@ -24,6 +24,7 @@ public struct LegacyLyrics: Codable, Hashable, Sendable {
     public let value: String?
 }
 
+#if !LYRICS_ONLY
 struct LyricsListBody: Decodable { let structuredLyrics: [StructuredLyrics]? }
 
 public extension SubsonicClient {
@@ -56,3 +57,4 @@ public extension SubsonicClient {
         return clean(legacy.value ?? "")
     }
 }
+#endif

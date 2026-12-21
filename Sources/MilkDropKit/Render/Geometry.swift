@@ -1,4 +1,9 @@
+#if canImport(Metal)
 import Metal
+typealias GeometryPrimitive = MTLPrimitiveType
+#else
+enum GeometryPrimitive: Int32 { case point, line, lineStrip, triangle }
+#endif
 
 /// One vertex of the geometry passes: position in GL clip space (y up), uv for textured shapes, color.
 struct GeometryVertex {
@@ -14,7 +19,7 @@ final class GeometryBatch {
     enum Sampling { case none, clamp, wrap }
 
     struct Draw {
-        var primitive: MTLPrimitiveType
+        var primitive: GeometryPrimitive
         var start: Int, count: Int
         var additive: Bool
         var sampling: Sampling
@@ -35,7 +40,7 @@ final class GeometryBatch {
 
     /// Draws the vertices from `start` to the end. `thick`: four passes shifted by 0, (x, 0), (0, y) and (x, y),
     /// as butterchurn draws thick lines and dots.
-    func draw(_ primitive: MTLPrimitiveType, from start: Int, additive: Bool, sampling: Sampling = .none,
+    func draw(_ primitive: GeometryPrimitive, from start: Int, additive: Bool, sampling: Sampling = .none,
               thick: SIMD2<Float>? = nil, pointSize: Float = 1) {
         let count = vertices.count - start
         guard count > 0 else { return }
@@ -50,6 +55,7 @@ final class GeometryBatch {
     }
 }
 
+#if canImport(Metal)
 /// Pipelines of the geometry passes: alpha or additive blending, plain or textured.
 final class GeometryPipelines {
     private let device: MTLDevice
@@ -141,6 +147,8 @@ final class GeometryPipelines {
     """
 }
 
+#endif
+
 /// Variables of one custom shape or wave, with butterchurn's lifetimes: the file values come back every frame,
 /// q1…q32 come from the main preset's per-frame code, t1…t8 come back to their values after init, and the element's
 /// own variables carry over. Init sees q and t as 0: butterchurn's converter sets every used variable to 0 first.
@@ -153,7 +161,7 @@ final class ElementEquations {
 
     init(values: [String: Double], initCode: String, globals: EELGlobals, frame: FrameGlobals,
          random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
-        let scope = EELScope(memory: EELMemory(), globals: globals, random: random)
+        let scope = EELScope(memory: EELMemory(budget: globals.budget), globals: globals, random: random)
         self.scope = scope
         base = values.map { (scope.slot($0.key), $0.value) }
         qSlots = PresetEquations.qNames.map(scope.slot)
@@ -203,10 +211,11 @@ final class PresetGeometry {
 /// preset's shapes and waves, the old preset's, the basic wave, darken center, outer and inner border.
 final class FrameGeometry {
     typealias Part = (geometry: PresetGeometry, equations: PresetEquations)
-    let pipelines: GeometryPipelines
     let batch = GeometryBatch()
     private let basicWave = BasicWave()
 
+    #if canImport(Metal)
+    let pipelines: GeometryPipelines
     init?(device: MTLDevice, library: MTLLibrary) {
         guard let pipelines = GeometryPipelines(device: device, library: library) else { return nil }
         self.pipelines = pipelines
@@ -218,6 +227,13 @@ final class FrameGeometry {
     /// warped from (textured shapes sample it, with mipmaps).
     func encode(_ encoder: MTLRenderCommandEncoder, arena: FrameArenas, prev: MTLTexture, current: Part, previous: Part?, blendProgress: Double,
                 mixed: [String: Double], frame: FrameGlobals, audio: AudioLevels, mesh: WarpMesh) {
+        build(current: current, previous: previous, blendProgress: blendProgress, mixed: mixed, frame: frame, audio: audio, mesh: mesh)
+        pipelines.encode(batch, into: encoder, arena: arena, prev: prev)
+    }
+    #endif
+
+    func build(current: Part, previous: Part?, blendProgress: Double, mixed: [String: Double],
+               frame: FrameGlobals, audio: AudioLevels, mesh: WarpMesh) {
         batch.reset()
         MotionVectors.add(to: batch, values: mixed, mesh: mesh, frame: frame)
         current.geometry.add(to: batch, eq: current.equations, frame: frame, audio: audio, alpha: previous == nil ? 1 : blendProgress)
@@ -226,7 +242,6 @@ final class FrameGeometry {
         }
         basicWave.add(to: batch, values: mixed, blendProgress: previous == nil ? nil : blendProgress, frame: frame, audio: audio)
         Borders.add(to: batch, values: mixed, frame: frame)
-        pipelines.encode(batch, into: encoder, arena: arena, prev: prev)
     }
 }
 

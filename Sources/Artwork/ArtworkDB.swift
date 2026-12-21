@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 import Support
 
@@ -13,6 +15,12 @@ public final class ArtworkDB: @unchecked Sendable {
     public static let defaultMaxFileSize: UInt64 = 256_000_000
     public static let minimumImageId: UInt32 = 100
 
+    /// Parses an immutable snapshot for a device browser. Unlike opening a
+    /// writable library, browsing never performs recovery or compaction.
+    public static func imageIndex(_ data: Data) throws -> [ArtworkImage] {
+        try ArtworkDBCodec.parse(data).images
+    }
+
     public let directory: URL
     public let formats: [ArtworkFormat]
     public private(set) var images: [ArtworkImage]
@@ -20,6 +28,7 @@ public final class ArtworkDB: @unchecked Sendable {
     private var rawHeaders: [UInt32: Data]
     private var nextId: UInt32
     private var dirtyFiles: Set<String> = []
+    private var existingBytes: [String: UInt64] = [:]
     /// Compaction state: compacted copies (`<file>.musicsync-new`) waiting to replace their ithmb files, and
     /// ithmb files with no live image. Both are applied by `save()` after ArtworkDB is written.
     private var pendingSwaps: [String] = []
@@ -69,7 +78,7 @@ public final class ArtworkDB: @unchecked Sendable {
 
     /// Writes thumbnails of all formats to the ithmb files and returns the new image id.
     @discardableResult
-    public func addImage(_ image: CGImage, sourceSize: UInt32, songDbid: UInt64) throws -> UInt32 {
+    public func addImage(_ image: ArtworkSource, sourceSize: UInt32, songDbid: UInt64) throws -> UInt32 {
         guard pendingSwaps.isEmpty, pendingRemovals.isEmpty else { throw ArtworkError.corrupt("call save() after compact()") }
         guard nextId < UInt32.max else { throw ArtworkError.corrupt("no free image id") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -93,6 +102,25 @@ public final class ArtworkDB: @unchecked Sendable {
         rawHeaders[id] = nil
     }
 
+    /// Stage only new bytes in an empty scratch directory. The caller copies the
+    /// existing ArtworkDB there first and supplies the lengths on the device.
+    /// The returned index then uses the final device offsets. Never compact a delta.
+    public func stageAppends(after sizes: [String: UInt64]) throws {
+        guard dirtyFiles.isEmpty, ithmbFiles().isEmpty,
+              sizes.values.allSatisfy({ $0 <= UInt64(UInt32.max) }) else {
+            throw ArtworkError.corrupt("expected empty artwork staging directory and 32-bit offsets")
+        }
+        for image in images {
+            for location in image.locations {
+                let end = UInt64(location.offset) + UInt64(location.size)
+                guard let length = sizes[location.file], length >= end else {
+                    throw ArtworkError.corrupt("truncated or missing artwork file")
+                }
+            }
+        }
+        existingBytes = sizes
+    }
+
     /// Appends to the first `F<id>_<n>.ithmb` that is below the size limit.
     private func append(_ data: Data, format: ArtworkFormat) throws -> (file: String, offset: UInt32) {
         let fm = FileManager.default
@@ -101,11 +129,12 @@ public final class ArtworkDB: @unchecked Sendable {
             let file = "F\(format.id)_\(index).ithmb"
             let url = directory.appendingPathComponent(file)
             let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
-            if size >= maxFileSize { index += 1; continue }
+            let base = existingBytes[file] ?? 0
+            if size + base >= maxFileSize { index += 1; continue }
             if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() }
-            let offset = try handle.seekToEnd()
+            let offset = try handle.seekToEnd() + base
             try handle.write(contentsOf: data)
             dirtyFiles.insert(file)
             return (file, UInt32(offset))
@@ -116,6 +145,7 @@ public final class ArtworkDB: @unchecked Sendable {
 
     /// Fsyncs appended ithmb data, optionally compacts, then writes ArtworkDB atomically.
     public func save(compactingAbove threshold: Double? = 0.25) throws {
+        if !existingBytes.isEmpty && threshold != nil { throw ArtworkError.corrupt("cannot compact staged artwork") }
         if let threshold, wastedFraction > threshold { try compact() }
         for file in dirtyFiles { try Self.fullSync(directory.appendingPathComponent(file)) }
         dirtyFiles = []
@@ -138,10 +168,16 @@ public final class ArtworkDB: @unchecked Sendable {
     }
 
     private static func fullSync(_ url: URL) throws {
+        #if canImport(Darwin)
         let fd = open(url.path, O_RDWR)
         guard fd >= 0 else { throw CocoaError(.fileNoSuchFile) }
         defer { close(fd) }
         _ = fcntl(fd, F_FULLFSYNC)
+        #else
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.synchronize()
+        #endif
     }
 
     // MARK: Compaction
@@ -172,6 +208,7 @@ public final class ArtworkDB: @unchecked Sendable {
     /// `save()` has replaced ArtworkDB; only then are they swapped. Call `save()` afterwards, and do not add images
     /// in between.
     public func compact() throws {
+        guard existingBytes.isEmpty else { throw ArtworkError.corrupt("cannot compact staged artwork") }
         var newOffsets: [Slot: UInt32] = [:]
         let byFile = Dictionary(grouping: images.flatMap(\.locations), by: \.file)
         var finished = false

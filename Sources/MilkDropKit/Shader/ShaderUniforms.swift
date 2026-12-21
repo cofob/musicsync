@@ -1,5 +1,26 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
+#if canImport(simd)
 import simd
+#else
+/// The GPU constant buffer stores four contiguous column vectors per matrix.
+public struct simd_float4x4: Sendable, BitwiseCopyable {
+    var columns: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+    static func * (l: Self, r: Self) -> Self {
+        func apply(_ v: SIMD4<Float>) -> SIMD4<Float> {
+            let (x, y, z, w) = l.columns
+            return (x * v.x + y * v.y) + (z * v.z + w * v.w)
+        }
+        let (x, y, z, w) = r.columns
+        return Self(columns: (apply(x), apply(y), apply(z), apply(w)))
+    }
+}
+private let matrix_identity_float4x4 = simd_float4x4(columns: (
+    SIMD4(1,0,0,0), SIMD4(0,1,0,0), SIMD4(0,0,1,0), SIMD4(0,0,0,1)))
+#endif
 
 /// Per-frame values the renderer knows; `ShaderUniforms(frame)` derives the rest.
 public struct ShaderFrame: Sendable {
@@ -73,10 +94,10 @@ public struct ShaderUniforms: Sendable {
         (qa, qb, qc, qd, qe, qf, qg, qh) = (qv[0], qv[1], qv[2], qv[3], qv[4], qv[5], qv[6], qv[7])
         randPreset = f.randPreset
         randFrame = f.randFrame
-        roamCos = roam(cos, fast)
-        roamSin = roam(sin, fast)
-        slowRoamCos = roam(cos, slow)
-        slowRoamSin = roam(sin, slow)
+        roamCos = roam(cosf, fast)
+        roamSin = roam(sinf, fast)
+        slowRoamCos = roam(cosf, slow)
+        slowRoamSin = roam(sinf, slow)
         blurMin = SIMD4(f.blurMin, 0)
         blurMax = SIMD4(f.blurMax, 0)
         blurScale = blurMax - blurMin
@@ -113,9 +134,18 @@ public struct ShaderUniforms: Sendable {
         }
         func vector(_ rand: () -> Float) -> SIMD3<Float> { SIMD3(rand(), rand(), rand()) }
         func matrix(angles: SIMD3<Float>, translation: SIMD3<Float>) -> simd_float4x4 {
+            #if canImport(simd)
             let x = simd_float4x4(simd_quatf(angle: angles.x, axis: SIMD3(1, 0, 0)))
             let y = simd_float4x4(simd_quatf(angle: angles.y, axis: SIMD3(0, 1, 0)))
             let z = simd_float4x4(simd_quatf(angle: angles.z, axis: SIMD3(0, 0, 1)))
+            #else
+            let (sx, cx) = (sinf(angles.x), cosf(angles.x))
+            let (sy, cy) = (sinf(angles.y), cosf(angles.y))
+            let (sz, cz) = (sinf(angles.z), cosf(angles.z))
+            let x = simd_float4x4(columns: (SIMD4(1,0,0,0), SIMD4(0,cx,sx,0), SIMD4(0,-sx,cx,0), SIMD4(0,0,0,1)))
+            let y = simd_float4x4(columns: (SIMD4(cy,0,-sy,0), SIMD4(0,1,0,0), SIMD4(sy,0,cy,0), SIMD4(0,0,0,1)))
+            let z = simd_float4x4(columns: (SIMD4(cz,sz,0,0), SIMD4(-sz,cz,0,0), SIMD4(0,0,1,0), SIMD4(0,0,0,1)))
+            #endif
             var t = matrix_identity_float4x4
             t.columns.3 = SIMD4(translation, 1)
             return y * z * t * x
@@ -123,7 +153,7 @@ public struct ShaderUniforms: Sendable {
         var out: [simd_float4x4] = (0..<20).map { i in
             let translation = vector(next) * 2 - 1
             let base = vector(next) * 6.28
-            let speed = (vector(next) * 2 - 1) * (0.9 * pow(Float(i) / 8, 3.2))
+            let speed = (vector(next) * 2 - 1) * (0.9 * powf(Float(i) / 8, 3.2))
             return matrix(angles: base + speed * time, translation: translation)
         }
         let random = { Float.random(in: 0..<1) }

@@ -1,6 +1,54 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+#if os(Windows) || os(Linux)
+let package = Package(
+    name: "MusicSync",
+    products: [.library(name: "MusicSyncCore", type: .dynamic, targets: ["Bridge"]),
+               .library(name: "MilkDropCore", type: .dynamic, targets: ["MilkDropKit"])],
+    dependencies: [.package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0")],
+    targets: [
+        .target(name: "Support", sources: ["Binary.swift", "Mood.swift", "Paths.swift"]),
+        .target(name: "ITunesDB", dependencies: ["Support", .product(name: "Crypto", package: "swift-crypto")]),
+        .target(name: "Recommend"),
+        .target(name: "MilkDropABI", path: "Renderer/ABI"),
+        .target(name: "VisualizerDSP", path: "Sources/Playback/Visualizer", sources: ["Radix2.swift", "Spectrum.swift"]),
+        .target(name: "MilkDropKit", dependencies: ["MilkDropABI", "VisualizerDSP", "Support"], sources: [
+            "Portable", "Library/DemoTrack.swift", "Library/FlashReport.swift", "Library/PresetLook.swift",
+            "Library/PresetLibrary.swift", "Library/PresetMeasurer.swift", "Library/MoodMatcher.swift", "Library/PresetCycler.swift",
+            "Audio", "EEL", "Preset", "Shader", "Resources.swift", "Render/BasicWave.swift",
+            "Render/BlendPattern.swift", "Render/Blur.swift", "Render/Borders.swift", "Render/CompiledPreset.swift",
+            "Render/CustomShapes.swift", "Render/CustomWaves.swift", "Render/Geometry.swift", "Render/MotionVectors.swift",
+            "Render/Noise.swift", "Render/PresetEquations.swift", "Render/Renderer.swift", "Render/TitleMesh.swift", "Render/WarpMesh.swift"
+        ]),
+        .testTarget(name: "MilkDropKitTests", dependencies: ["MilkDropKit"], sources: [
+            "AudioLevelsTests.swift", "EELTests.swift", "NativeShaderTests.swift", "PresetEquationsTests.swift", "PresetFileTests.swift",
+            "PresetCyclerTests.swift", "MoodMatchingTests.swift", "PresetLookTests.swift", "FlashReportTests.swift"
+        ]),
+        .target(name: "Playback", dependencies: ["Support", "VisualizerDSP"], sources: [
+            "PlayQueue.swift", "QueueSnapshot.swift", "QueueSync.swift", "ResumePoint.swift", "Transition.swift", "AutoMix/SongAnalysis.swift", "AutoMix/AutoMix.swift",
+            "AutoMix/Beat.swift", "AutoMix/Loudness.swift", "AutoMix/Sections.swift", "AutoMix/SignalMath.swift",
+            "AutoMix/MoodFrames.swift", "AutoMix/MoodMeter.swift", "AutoMix/AnalysisCache.swift", "Equalizer/EqualizerPreset.swift"
+        ]),
+        .testTarget(name: "PlaybackTests", dependencies: ["Playback", "Support"], sources: [
+            "QueueTests.swift", "ResumePointTests.swift", "AnalysisTests.swift", "SectionsTests.swift", "MoodTests.swift", "ClickTrack.swift", "Slow.swift"
+        ]),
+        .target(name: "Remote", dependencies: [.product(name: "Crypto", package: "swift-crypto")], exclude: ["RemoteServer.swift"]),
+        .target(name: "Artwork", dependencies: ["Support"]),
+        .target(name: "Transcode", dependencies: ["Support"]),
+        .testTarget(name: "TranscodeTests", dependencies: ["Transcode"], sources: ["GaplessTests.swift"]),
+        .target(name: "LyricsKit", path: "Sources/Subsonic", sources: ["LRC.swift", "Lyrics.swift", "LRCLIB.swift", "SubsonicError.swift"], swiftSettings: [.define("LYRICS_ONLY")]),
+        .target(name: "Library", dependencies: ["Recommend"], sources: [
+            "Downloads/SmartSelection.swift", "Downloads/SmartSettings.swift", "Sort.swift",
+            "Smart/SmartPlaylist.swift", "Smart/SmartPlaylist+Editing.swift", "Smart/SmartQuery.swift", "Smart/SmartLimit.swift"
+        ]),
+        .testTarget(name: "LibraryTests", dependencies: ["Library"], sources: ["SmartSelectionTests.swift"]),
+        .target(name: "Bridge", dependencies: ["Library", "ITunesDB", "Recommend", "Playback", "Remote", "Artwork", "Transcode", "LyricsKit"], path: "Windows/Bridge"),
+        .testTarget(name: "ITunesDBTests", dependencies: ["ITunesDB", "Support"]),
+        .testTarget(name: "RecommendTests", dependencies: ["Recommend"])
+    ]
+)
+#else
 let package = Package(
     name: "MusicSync",
     platforms: [.macOS(.v15), .iOS(.v18)],
@@ -43,3 +91,4 @@ let package = Package(
         .testTarget(name: "MilkDropParityTests", dependencies: ["MilkDropKit"], exclude: ["ProjectM"], resources: [.copy("Reference")]),
     ]
 )
+#endif

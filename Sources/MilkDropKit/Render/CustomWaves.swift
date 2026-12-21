@@ -1,4 +1,8 @@
+#if os(Android)
+import Android
+#else
 import Foundation
+#endif
 
 /// One custom wave of a preset (`wavecode_N`), as butterchurn's `drawCustomWaveform`: per-frame code, a smoothed
 /// stretch of the waveform or spectrum, per-point code for each sample, then a line strip (smoothed to 2n − 1

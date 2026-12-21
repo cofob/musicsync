@@ -1,0 +1,49 @@
+name: Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install Swift
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'swift.exe'
+          curl.exe -fLSs --retry 3 'https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe' -o $installer
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $installer).Hash -ne 'ead2fd8269437d2fbb993f076f05d04824a93b685f0d290d0cedf4c35a51a525') {
+            throw 'Swift installer download or verification failed'
+          }
+          $process = Start-Process $installer -ArgumentList '/quiet','/norestart' -PassThru -Wait
+          if ($process.ExitCode -notin 0,3010) { throw "Swift installation failed ($($process.ExitCode))" }
+          foreach ($scope in 'Machine','User') {
+            [Environment]::GetEnvironmentVariable('Path',$scope).Split(';') |
+              Where-Object { $_ -match 'Swift' } | Add-Content $env:GITHUB_PATH
+            foreach ($key in 'SDKROOT','SWIFT_PATH','DEVELOPER_DIR') {
+              $value = [Environment]::GetEnvironmentVariable($key,$scope)
+              if ($value) { "$key=$value" | Add-Content $env:GITHUB_ENV }
+            }
+          }
+      - name: Install packaging tools
+        shell: pwsh
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path build/wix
+          ./build/wix/wix.exe extension add WixToolset.UI.wixext/5.0.2
+          if (!(Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
+            choco install nsis --yes --no-progress --version=3.11
+          }
+      - name: Test and package
+        shell: pwsh
+        run: ./Windows/build.ps1 -Wix ./build/wix/wix.exe -MakeNSIS "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MusicSync-win-x64
+          path: |
+            build/MusicSync-Setup-x64.msi
+            build/MusicSync-Setup-x64.exe
+            build/MusicSync.msix
+            build/MusicSync-win-x64.zip

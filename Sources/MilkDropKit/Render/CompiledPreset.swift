@@ -1,4 +1,7 @@
+#if !os(Android)
 import Foundation
+#endif
+#if canImport(Metal)
 import Metal
 
 /// A preset with its warp and comp shaders translated and compiled, ready to show. Compiling takes 50–300 ms,
@@ -94,3 +97,25 @@ public final class CompiledPreset: @unchecked Sendable {
         return try await device.makeRenderPipelineState(descriptor: d)
     }
 }
+
+#else
+/// The native backend owns the compiled GPU programs. The shared renderer
+/// retains the matching shader metadata while two presets blend.
+public final class CompiledPreset: Sendable {
+    public let preset: Preset
+    let warp: TranslatedShader, comp: TranslatedShader
+    var blurLevel: Int { max(warp.blurLevel, comp.blurLevel) }
+
+    let sizes: [[SIMD2<Float>]]
+    let hasFallback: Bool
+
+    init(_ preset: Preset, _ warp: TranslatedShader, _ comp: TranslatedShader,
+         sizes: [[SIMD2<Float>]], hasFallback: Bool) {
+        self.sizes = sizes
+        self.hasFallback = hasFallback
+        self.preset = preset
+        self.warp = warp
+        self.comp = comp
+    }
+}
+#endif

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Lookup on lrclib.net, a public lyrics database. Sends only the artist, title, album and length of one song.
 public struct LRCLIBClient: Sendable {

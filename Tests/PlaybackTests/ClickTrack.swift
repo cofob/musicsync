@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
 import Testing
 
@@ -37,6 +39,7 @@ struct ClickTrack {
         }
     }
 
+    #if canImport(AVFoundation)
     /// A 44.1 kHz stereo WAV in a temp folder, made off the main actor, which the mixer tests need free.
     func file() async throws -> URL {
         let track = self
@@ -53,4 +56,5 @@ struct ClickTrack {
         try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
         return url
     }
+    #endif
 }
