@@ -10,6 +10,21 @@ public final class Equalizer: Sendable {
     let recorder: TapRecorder?
     /// What the taps put out, for the visualizer.
     public let samples = SampleTap()
+    // Each deck has its own item timebase. Keep projection separate from the
+    // normal visualizer, whose tap can contain either side of a transition.
+    private let projecting = Atomic<Bool>(false)
+    public var projectsAudio: Bool {
+        get { projecting.load(ordering: .relaxed) }
+        set { projecting.store(newValue, ordering: .relaxed) }
+    }
+    @MainActor private static let projection = NSMapTable<AVPlayerItem, SampleTap>.weakToStrongObjects()
+    @MainActor static func projectionTap(_ item: AVPlayerItem) -> SampleTap {
+        if let ring = projection.object(forKey: item) { return ring }
+        let ring = SampleTap()
+        ring.isOn = true
+        projection.setObject(ring, forKey: item)
+        return ring
+    }
 
     /// `recorder` keeps what the taps put out (tests and dev tools).
     public init(recorder: TapRecorder? = nil) { self.recorder = recorder }
@@ -23,8 +38,8 @@ public final class Equalizer: Sendable {
 
     /// An audio tap for one track that runs the equalizer; nil when MediaToolbox cannot make one.
     /// After the mix volume, as it adds less start delay there than before it. `item` names the recorded audio.
-    public func makeTap(for item: AVPlayerItem? = nil) -> MTAudioProcessingTap? {
-        let context = Unmanaged.passRetained(TapContext(self, item: item.map(ObjectIdentifier.init)))
+    public func makeTap(for item: AVPlayerItem? = nil, projection: SampleTap? = nil) -> MTAudioProcessingTap? {
+        let context = Unmanaged.passRetained(TapContext(self, item: item.map(ObjectIdentifier.init), projection: projection))
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: context.toOpaque(),
             init: { _, info, storage in storage.pointee = info },
@@ -66,7 +81,9 @@ private final class TapContext {
     var processor: EqualizerProcessor?
     var generation = 0
 
-    init(_ equalizer: Equalizer, item: ObjectIdentifier?) {
+    let projection: SampleTap?
+    init(_ equalizer: Equalizer, item: ObjectIdentifier?, projection: SampleTap?) {
+        self.projection = projection
         self.equalizer = equalizer
         self.item = item
     }
@@ -91,6 +108,9 @@ private final class TapContext {
         processor.process(list, frames: frames)
         equalizer.count(frames)
         equalizer.samples.write(list, frames: frames, time: time, sampleRate: processor.sampleRate)
+        if equalizer.projectsAudio {
+            projection?.write(list, frames: frames, time: time, sampleRate: processor.sampleRate)
+        }
         if let recorder = equalizer.recorder, let item {
             recorder.record(list, frames: frames, item: item, tap: ObjectIdentifier(self), time: time, sampleRate: processor.sampleRate)
         }

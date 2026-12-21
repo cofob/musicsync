@@ -77,7 +77,11 @@ sealed partial class MainWindow
         list.ContainerContentChanging += (_,args) =>
         {
             if (args.InRecycleQueue || args.Item is not Song song) return;
-            if (args.ItemContainer.ContentTemplateRoot is Grid { Name: "TrackRow" } row) BindTrack(row,song);
+            if (args.ItemContainer.ContentTemplateRoot is Grid { Name: "TrackRow" } row)
+            {
+                args.ItemContainer.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                BindTrack(row,song);
+            }
             else if (args.ItemContainer.ContentTemplateRoot is FrameworkElement root && root.FindName("CoverImage") is Image img)
                 img.Source = Cover(song);
             else if (args.ItemContainer.ContentTemplateRoot is StackPanel album && album.FindName("DiscHeading") is TextBlock heading)

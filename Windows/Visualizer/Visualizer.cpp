@@ -25,7 +25,7 @@ struct Apartment {
 struct Visualizer {
     Device d;
     ComPtr<IDXGISwapChain2> chain;
-    ComPtr<ID3D11Texture2D> buffer;
+    ComPtr<ID3D11Texture2D> buffer, staging;
     ComPtr<ID3D11RenderTargetView> view;
     HANDLE ready = nullptr;
     Textures assets;
@@ -80,15 +80,25 @@ struct Visualizer {
             background.reset();
             view.Reset();
             buffer.Reset();
-            check(chain->ResizeBuffers(0,w,h,DXGI_FORMAT_UNKNOWN,DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT));
-            check(chain->GetBuffer(0,IID_PPV_ARGS(&buffer)));
+            staging.Reset();
+            if (chain) {
+                check(chain->ResizeBuffers(0,w,h,DXGI_FORMAT_UNKNOWN,DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT));
+                check(chain->GetBuffer(0,IID_PPV_ARGS(&buffer)));
+            } else {
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width = w; desc.Height = h;
+                desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+                desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                check(d.device->CreateTexture2D(&desc,nullptr,&buffer));
+            }
             check(d.device->CreateRenderTargetView(buffer.Get(),nullptr,&view));
             width = w;
             height = h;
         }
         // The panel is measured in XAML units. The back buffer is in
         // physical pixels at the chosen render scale, including monitor DPI.
-        if (sx != scaleX || sy != scaleY) {
+        if (chain && (sx != scaleX || sy != scaleY)) {
             DXGI_MATRIX_3X2_F transform{1/sx,0,0,1/sy,0,0};
             check(chain->SetMatrixTransform(&transform));
             scaleX = sx;
@@ -125,15 +135,14 @@ struct Visualizer {
         return result;
     }
 
-    // Only the explicit smoke-test capture path maps a GPU resource.
+    // Reuse the readback surface for offscreen video and test captures.
     void capture(uint8_t* pixels) {
         D3D11_TEXTURE2D_DESC desc{};
         buffer->GetDesc(&desc);
         desc.BindFlags = desc.MiscFlags = 0;
         desc.Usage = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        ComPtr<ID3D11Texture2D> staging;
-        check(d.device->CreateTexture2D(&desc,nullptr,&staging));
+        if (!staging) check(d.device->CreateTexture2D(&desc,nullptr,&staging));
         d.context->CopyResource(staging.Get(),buffer.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
         check(d.context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped));
@@ -145,6 +154,13 @@ struct Visualizer {
 }
 
 #define EXPORT extern "C" __declspec(dllexport)
+EXPORT Visualizer* ms_offscreen() noexcept {
+    try {
+        auto visualizer = std::make_unique<Visualizer>();
+        visualizer->d.create();
+        return visualizer.release();
+    } catch (...) { return nullptr; }
+}
 EXPORT Visualizer* ms_open(IUnknown* panel) noexcept {
     try {
         auto visualizer = std::make_unique<Visualizer>();
@@ -200,7 +216,7 @@ EXPORT int ms_render(Visualizer* v,int w,int h,float sx,float sy,const float* st
         }
         if (backdrop) v->gpu->backdrop(v->background,v->view.Get());
         if (capture) v->capture(capture);
-        check(v->chain->Present(1,0));
+        if (v->chain) check(v->chain->Present(1,0));
         return 1 + std::exchange(v->activation,0);
     } catch (const std::exception& e) { v->message = e.what(); return -1; }
 }

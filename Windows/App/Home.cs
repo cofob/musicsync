@@ -61,14 +61,44 @@ sealed partial class MainWindow
         return container;
     }
 
+    static void ShelfWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    {
+        var row = (StackPanel)sender;
+        var wheel = args.GetCurrentPoint(row).Properties;
+        if (wheel.MouseWheelDelta == 0 || wheel.IsHorizontalMouseWheel ||
+            args.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)) return;
+
+        // Handle the wheel on the content, before the horizontal viewer can
+        // turn vertical motion into a sideways scroll. Shelves also occur
+        // inside ListView headers, so find the actual vertical viewport.
+        bool sideways = args.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift);
+        for (var node = VisualTreeHelper.GetParent(row); node != null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is not ScrollViewer viewer) continue;
+            if (!sideways && (viewer.VerticalScrollMode == ScrollMode.Disabled || viewer.ScrollableHeight <= 0)) continue;
+            double extent = sideways ? viewer.ScrollableWidth : viewer.ScrollableHeight;
+            double viewport = sideways ? viewer.ViewportWidth : viewer.ViewportHeight;
+            double offset = sideways ? viewer.HorizontalOffset : viewer.VerticalOffset;
+            int lines = System.Windows.Forms.SystemInformation.MouseWheelScrollLines;
+            double step = lines < 0 ? viewport : Math.Min(viewport, lines * 16.0);
+            double next = Math.Clamp(offset - wheel.MouseWheelDelta / 120.0 * step, 0, extent);
+            args.Handled = true;
+            if (next != offset) viewer.ChangeView(sideways ? next : null, sideways ? null : next, null, true);
+            return;
+        }
+    }
+
     void Shelf(StackPanel target,string title,IEnumerable<Card> source,string? featured = null,Swift.Mix? station = null)
     {
         var cards = source.Take(16).ToArray();
         if (cards.Length == 0) return;
         var row = Row();
         row.Spacing = featured == null ? 18 : 22;
+        row.Background = Clear;
+        row.PointerWheelChanged += ShelfWheel;
         var scroll = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled, IsVerticalScrollChainingEnabled = true };
         var left = IconButton(Glyph("\uE76B",12),"Previous "+title,() => scroll.ChangeView(Math.Max(0,scroll.HorizontalOffset-scroll.ViewportWidth*.85),null,null,false));
         var right = IconButton(Glyph("\uE76C",12),"More "+title,() => scroll.ChangeView(Math.Min(scroll.ScrollableWidth,scroll.HorizontalOffset+scroll.ViewportWidth*.85),null,null,false));
         left.Height = right.Height = left.Width = right.Width = 26;

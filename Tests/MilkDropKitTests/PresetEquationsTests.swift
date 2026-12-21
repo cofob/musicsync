@@ -5,6 +5,66 @@ import Testing
 @Suite struct PresetEquationsTests {
     private func preset(_ text: String) -> Preset { PresetFile.parse("[preset00]\nzoom=1.5\n" + text, name: "T") }
 
+    private func vectors(_ preset: Preset, frame: FrameGlobals, phase: Double? = nil) throws -> [SIMD2<Float>] {
+        let eq = try PresetEquations(preset, globals: EELGlobals(), frame: frame)
+        if let phase {
+            eq.scope["mtime"] = phase
+            eq.runFrame(frame)
+        }
+        var mesh = WarpMesh(size: frame.meshSize)
+        mesh.update(eq, time: frame.time, aspect: frame.aspect)
+        let batch = GeometryBatch()
+        MotionVectors.add(to: batch, values: eq.values, mesh: mesh, frame: frame)
+        return stride(from: 0, to: batch.vertices.count, by: 2).map {
+            (batch.vertices[$0+1].position - batch.vertices[$0].position) * 0.5
+        }
+    }
+
+    @Test func hallwayReflectsTheWholeFrame() throws {
+        let frame = FrameGlobals(time: 21, aspect: SIMD2(1, 0.5625), pixels: SIMD2(1280,720))
+        let hallway = try PresetLibrary(folders: []).load("Eo.S. + Phat - chasers 18 hallway")
+        var mesh = WarpMesh(size: frame.meshSize)
+        for p in [hallway, preset("zoom=1\nwarp=0"), preset("zoom=1\nwarp=0\nsx=-1\nper_pixel_1=dx=0.1*sin(x*3.14159);")] {
+            let eq = try PresetEquations(p, globals: EELGlobals(), frame: frame)
+            eq.runFrame(frame)
+            mesh.update(eq, time: frame.time, aspect: frame.aspect)
+            #expect(mesh.reflectsHorizontally == (p.name == hallway.name))
+        }
+    }
+
+    @Test func catScanDoesNotDrawVerticalColumns() throws {
+        let preset = try PresetLibrary(folders: []).load("Eo.S. + Phat - CAT Scan (Nirvana flux)")
+        let frame = FrameGlobals(time: 12, bass: 0, mid: 0, treb: 0, aspect: SIMD2(1,782.0/1224), pixels: SIMD2(1224,782))
+        // At this phase the preset places a column about every 98 pixels.
+        let lines = try vectors(preset, frame: frame, phase: 4 * asin(4.25 / 6))
+        let streaks = lines.filter { abs($0.x) < 0.002 && abs($0.y) > 0.5 }
+        print("CAT Scan: \(lines.count) motion vectors, \(streaks.count) vertical streaks")
+        #expect(lines.count == 169)
+        #expect(streaks.isEmpty)
+        #expect(lines.contains { abs($0.x) > 0.05 })
+        #expect(lines.allSatisfy { abs($0.y) <= 0.50001 })
+    }
+
+    @Test func motionVectorsPreserveBothAxesAndWrapBeforeScaling() throws {
+        let frame = FrameGlobals(pixels: SIMD2(640, 480))
+        for wrap in [0,1] {
+            let preset = PresetFile.parse("""
+            [preset00]
+            warp=0
+            zoom=1
+            dx=-0.125
+            dy=1.0625
+            bTexWrap=\(wrap)
+            mv_a=1
+            mv_l=0.5
+            """, name: "Translation")
+            let lines = try vectors(preset, frame: frame)
+            let expected: Float = wrap == 1 ? 0.03125 : 0.53125
+            #expect(!lines.isEmpty)
+            #expect(lines.allSatisfy { abs($0.x - 0.0625) < 0.00001 && abs($0.y - expected) < 0.00001 })
+        }
+    }
+
     @Test func lifetimesFollowButterchurn() throws {
         let p = preset("""
         per_frame_init_1=q1 = 7; mine = 10;

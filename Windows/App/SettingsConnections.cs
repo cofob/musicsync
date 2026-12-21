@@ -134,70 +134,82 @@ sealed partial class MainWindow
             }
             if (host.display is {} display)
             {
-                string address = new Uri(display.Address).Host;
                 var state = Paragraph("",false);
                 var metrics = Paragraph("");
+                var code = Label("",24);
+                code.IsTextSelectionEnabled = true;
+                var confirm = Button("Codes match",display.Confirm,true);
                 update += () =>
                 {
-                    state.Text = display.Connected ? "Connected · "+display.ReceiverName : "Waiting for a projector";
-                    metrics.Text = display.Connected ? host.metrics : $"Listening on {address} · TCP 8687";
+                    state.Text = display.Connected ? "Connected · "+display.ReceiverName : display.Status;
+                    metrics.Text = display.Connected ? string.Join("\n",new[] { host.metrics,display.Timing }.Where(s => s.Length > 0)) : "";
+                    var pin = display.Code;
+                    code.Text = pin.Length == 12 ? $"{pin[..4]}  {pin[4..8]}  {pin[8..]}" : "";
+                    code.Visibility = confirm.Visibility = pin.Length == 12 ? Visibility.Visible : Visibility.Collapsed;
+                    confirm.IsEnabled = display.CanConfirm;
                 };
-                var pin = Paragraph(display.Pin,false,15);
-                pin.IsTextSelectionEnabled = true;
-                var stop = Command("Stop",async () =>
+                var stop = Command("Disconnect",async () =>
                 {
-                    prefs.ListenAt = "";
+                    prefs.AutoConnect = false;
                     host.SaveProjection();
                     await host.StopDisplay();
                     if (Active(version)) Switch(Selected);
                 });
-                Section("Android receiver",
-                    Inset(Layout(false,(new StackPanel { Spacing = 4, Children = { state,metrics } },true),(stop,false))),
-                    Setting("Host",Label(address)),Setting("Certificate prefix",pin),
-                    ToggleRow("Start automatically",prefs.ListenAt == address,on =>
-                    {
-                        prefs.ListenAt = on ? address : "";
-                        host.SaveProjection();
-                    },"Keep listening on this address when MusicSync opens."),
-                    Setting("Forget paired device",Command("Forget…",async () =>
-                    {
-                        if (!await Confirm("Forget the projector?","The receiver will need a new code to reconnect.","Forget")) return;
-                        display.Revoke();
-                        prefs.Name = prefs.Host = "";
-                        host.SaveProjection();
-                        if (Active(version)) Switch(Selected);
-                    })));
-                Pairing("Pair a projector",() => host.display?.Pair(),
-                    "Enter the host, certificate prefix and code in MusicSync on Android. A new pairing replaces the previous device.");
+                Section("Android projector",Inset(Layout(false,
+                    (new StackPanel { Spacing = 6, Children = { state,code,metrics,confirm } },true),(stop,false))));
             }
             else
             {
-                var addresses = LocalNetworks(false);
-                var select = NetworkPicker(addresses);
-                var start = Command("Enable",async () =>
+                var browse = projectorBrowse = new Discovery();
+                var address = new TextBox { PlaceholderText = "Projector IP or hostname", Text = prefs.Host, MaxLength = 255 };
+                AutomationProperties.SetName(address,"Projector address");
+                void Start(string target)
                 {
-                    if (select.SelectedIndex < 0 || host.display != null) return;
-                    await host.EnableDisplay(addresses[select.SelectedIndex]);
-                    if (host.closed) { await host.StopDisplay(); return; }
+                    if (host.display != null || target.Length == 0) return;
+                    host.EnableDisplay(target);
                     host.UpdateDisplay();
-                    if (!Active(version)) return;
-                    Switch(Selected);
-                    if (host.mixer == null && host.player.Source != null && host.position >= 0)
-                        Message("The current song will switch to the projector when it connects.");
-                },true);
-                start.IsEnabled = addresses.Length > 0;
-                Section("Android receiver",
-                    Setting("Listen on",select,addresses.Length == 0 ? "Connect to a private IPv4 network to enable pairing." : "Encrypted connection on TCP port 8687."),
-                    Setting("Allow one trusted projector",start,
-                        "The device receives music samples even when sound plays only on this computer. FFmpeg buffers the current and next track."));
-                if (prefs.ListenAt != "")
-                    Section("Startup",ToggleRow("Start on "+prefs.ListenAt,true,on =>
-                    {
-                        if (!on) { prefs.ListenAt = ""; host.SaveProjection(); Switch(Selected); }
-                    }));
+                    if (Active(version)) Switch(Selected);
+                }
+                var list = new StackPanel { Spacing = 6 };
+                var hint = Paragraph(browse.Available ? "Looking for projectors on this network…" : "Discovery unavailable. Enter the address shown on Android.");
+                KeyValuePair<string,IPAddress>[] last = [];
+                update += () =>
+                {
+                    var found = browse.Devices;
+                    if (last.SequenceEqual(found)) return;
+                    last = found;
+                    list.Children.Clear();
+                    hint.Text = found.Length == 0 ? "Looking for projectors on this network…" : "Choose a projector";
+                    foreach (var device in found)
+                        list.Children.Add(Button(device.Key+"  ·  "+device.Value,() => Start(device.Value.ToString())));
+                };
+                var connect = Button("Connect",() => Start(address.Text.Trim()),true);
+                connect.IsEnabled = address.Text.Trim().Length != 0;
+                address.TextChanged += (_,_) => connect.IsEnabled = address.Text.Trim().Length != 0;
+                Section("Android projector",
+                    Inset(new StackPanel { Spacing = 8, Children = { hint,list,
+                        Paragraph("Open MusicSync on Android. Check both codes and select Allow on the projector. A paired projector receives music samples even when sound plays only on this computer.") } }),
+                    Inset(Layout(false,(address,true),(connect,false))));
             }
-            var mode = Options("Visualizer",["Spectrum","Oscilloscope","MilkDrop"],Math.Clamp(prefs.Mode,0,2),
-                i => { prefs.Mode = i; Apply(); });
+            Section("Pairing",
+                ToggleRow("Connect at startup",prefs.AutoConnect,on =>
+                {
+                    prefs.AutoConnect = on;
+                    host.SaveProjection();
+                },"Reconnect to the paired projector when MusicSync opens."),
+                Setting("Forget paired projector",Command("Forget…",async () =>
+                {
+                    if (!await Confirm("Forget the projector?","To use another computer, also choose Forget computer on Android.","Forget")) return;
+                    await host.StopDisplay();
+                    prefs.Name = prefs.Host = prefs.Fingerprint = "";
+                    prefs.AutoConnect = false;
+                    host.SaveProjection();
+                    if (Active(version)) Switch(Selected);
+                }),"Forget the saved identity before pairing a different projector."));
+            var style = Choice("Visualizer",["Spectrum","Oscilloscope","MilkDrop"],Math.Clamp(prefs.Mode,0,2),
+                i => { if (prefs.Mode != i) { prefs.Mode = i; Apply(); } });
+            var mode = Setting("Visualizer",style);
+            update += () => { if (style.SelectedIndex != prefs.Mode) style.SelectedIndex = prefs.Mode; };
             var profile = Options("Quality",["Automatic","426 px","640 px","854 px","1280 px","1920 px","Native display"],
                 Math.Clamp(prefs.Quality,0,6),i => { prefs.Quality = i; host.slow.Clear(); Apply(); });
             var audio = Options("Play sound on",["This computer","Both","Projector"],Math.Clamp(prefs.Output,0,2),
@@ -217,16 +229,36 @@ sealed partial class MainWindow
                     host.SaveProjection();
                     Message("Performance history reset.");
                 })));
+            int[] widths = [640,854,1280];
+            int resolution = Math.Max(0,Array.IndexOf(widths,prefs.VideoWidth == 0 ? 1280 : prefs.VideoWidth));
+            var dimensions = Options("Video resolution",["640 × 360","854 × 480","1280 × 720"],resolution,i =>
+            {
+                resolution = i;
+                if (prefs.VideoWidth != 0) { prefs.VideoWidth = widths[i]; Apply(); }
+            });
+            Enable(dimensions,prefs.VideoWidth != 0);
+            var report = Paragraph("");
+            update += () => report.Text = prefs.VideoWidth == 0 ? "The projector renders the preset." :
+                host.display?.VideoReport is { Length: >0 } info ? info : "Waiting for playback on a compatible projector.";
+            Section("Rendering location",
+                ToggleRow("Stream video from this PC",prefs.VideoWidth != 0,on =>
+                {
+                    prefs.VideoWidth = on ? widths[resolution] : 0;
+                    Enable(dimensions,on);
+                    Apply();
+                },"Render on the PC and send low-latency H.264 at 30 FPS. Sound follows the audio output setting."),
+                dimensions,Inset(report));
+            ProjectorPresets();
             Section("Power",ToggleRow("Keep awake during playback",prefs.Awake,on => { prefs.Awake = on; Apply(); }),
                 Setting("Allow sleep after pause",Number("Seconds after pausing",prefs.Idle,0,600,n => { prefs.Idle = n; Apply(); }),
-                    "Seconds from pause to releasing the keep-awake request."));
+                    "Seconds of silent animation after pausing. Zero clears the picture immediately."));
             Scripts();
         }
 
         void Scripts()
         {
             var prefs = host.projection;
-            var rows = new List<FrameworkElement> { Inset(Paragraph("Run a local application or PowerShell script when playback changes. Applies while the projector server is enabled, even if the device is asleep. Test runs the selected file.")) };
+            var rows = new List<FrameworkElement> { Inset(Paragraph("Run a local application or PowerShell script when playback changes. Applies while the projector connection is enabled, even if the device is asleep. Test runs the selected file.")) };
             var refresh = new List<Action>();
             foreach (var (eventName,action) in new[] { ("Start",ProjectorHooks.Start),("Resume",ProjectorHooks.Resume),
                 ("Pause",ProjectorHooks.Pause),("Stop",ProjectorHooks.Stop) })

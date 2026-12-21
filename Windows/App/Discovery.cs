@@ -1,90 +1,131 @@
+using System.Collections.Concurrent;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 
 namespace MusicSync;
 
-// Keep the native DNS-SD request alive through completion, even if the
-// projector is switched off before registration finishes.
+// Windows DNS Client owns UDP 5353. Browse PTRs and resolve the SRV address
+// in dnsapi so MusicSync has no inbound desktop socket or firewall rule.
 sealed class Discovery : IDisposable
 {
+    const string Service = "_msdisplay._tcp.local";
     [StructLayout(LayoutKind.Sequential)]
     struct Request
     {
         public uint Version, InterfaceIndex;
-        public nint Instance, Callback, Context, Credentials;
-        public int Unicast;
+        public nint QueryName, Callback, Context;
     }
 
-    delegate void Completion(uint status,nint context,nint instance);
-    static readonly Completion Completed = Complete;
-    [DllImport("dnsapi", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    static extern nint DnsServiceConstructInstance(string service,string host,ref uint address,nint ipv6,
-        ushort port,ushort priority,ushort weight,uint count,nint keys,nint values);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Record
+    {
+        public nint Next, Name;
+        public ushort Type, Size;
+        public uint Flags, Ttl, Reserved;
+        public nint Target;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Instance
+    {
+        public nint Name, Host, IPv4, IPv6;
+        public ushort Port, Priority, Weight;
+        public uint Count;
+        public nint Keys, Values;
+        public uint Interface;
+    }
+
+    delegate void Completion(uint status,nint context,nint result);
+    [DllImport("dnsapi")] static extern uint DnsServiceBrowse(ref Request request,ref nint cancel);
+    [DllImport("dnsapi")] static extern uint DnsServiceBrowseCancel(ref nint cancel);
+    [DllImport("dnsapi")] static extern uint DnsServiceResolve(ref Request request,ref nint cancel);
     [DllImport("dnsapi")] static extern void DnsServiceFreeInstance(nint instance);
-    [DllImport("dnsapi")] static extern uint DnsServiceRegister(nint request,nint cancel);
-    [DllImport("dnsapi")] static extern uint DnsServiceDeRegister(nint request,nint cancel);
+    [DllImport("dnsapi")] static extern void DnsFree(nint data,int type);
+    static readonly Completion Found = Browse, Resolved = Resolve;
+    static readonly ConcurrentDictionary<nint,Discovery> Active = new();
+    static int sequence;
+    readonly nint id = Interlocked.Increment(ref sequence);
+    readonly ConcurrentDictionary<string,IPAddress> devices = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string,byte> visible = new(StringComparer.OrdinalIgnoreCase);
+    nint cancel;
 
-    readonly object gate = new();
-    nint request;
-    bool registered, stopping, disposed;
-    public Discovery(IPAddress ip)
+    public KeyValuePair<string,IPAddress>[] Devices => devices.OrderBy(d => d.Key).ToArray();
+    public bool Available { get; }
+
+    public Discovery()
     {
-        var adapter = NetworkInterface.GetAllNetworkInterfaces().Select(n => n.GetIPProperties())
-            .FirstOrDefault(p => p.UnicastAddresses.Any(u => u.Address.Equals(ip)));
-        if (adapter?.GetIPv4Properties() is not {} settings) return;
-        uint address = BitConverter.ToUInt32(ip.GetAddressBytes());
-        string host = Environment.MachineName;
-        var instance = DnsServiceConstructInstance($"MusicSync-{host}._msprojector._tcp.local.",
-            host+".local.",ref address,0,8687,0,0,0,0,0);
-        if (instance == 0) return;
-        var data = new Request {
-            Version = 1, InterfaceIndex = (uint)settings.Index, Instance = instance,
-            Callback = Marshal.GetFunctionPointerForDelegate(Completed), Context = GCHandle.ToIntPtr(GCHandle.Alloc(this))
-        };
-        request = Marshal.AllocHGlobal(Marshal.SizeOf<Request>());
-        Marshal.StructureToPtr(data,request,false);
-        if (DnsServiceRegister(request,0) != 9506) Release();
+        Active[id] = this;
+        Available = Query(Service,Found,ref cancel);
+        if (!Available) Active.TryRemove(id,out _);
     }
 
-    static void Complete(uint status,nint context,nint instance)
+    bool Query(string name,Completion callback,ref nint handle)
     {
-        var owner = (Discovery)GCHandle.FromIntPtr(context).Target!;
-        lock (owner.gate)
+        var request = new Request { Version = 1, Context = id,
+            QueryName = Marshal.StringToHGlobalUni(name), Callback = Marshal.GetFunctionPointerForDelegate(callback) };
+        try
         {
-            var data = Marshal.PtrToStructure<Request>(owner.request);
-            if (instance != 0 && instance != data.Instance)
+            return (callback == Found ? DnsServiceBrowse(ref request,ref handle)
+                : DnsServiceResolve(ref request,ref handle)) == 9506; // DNS_REQUEST_PENDING
+        }
+        finally { Marshal.FreeHGlobal(request.QueryName); }
+    }
+
+    static string? Label(nint value)
+    {
+        var full = Marshal.PtrToStringUni(value)?.TrimEnd('.');
+        if (full == null || !full.EndsWith("."+Service,StringComparison.OrdinalIgnoreCase)) return null;
+        return full[..^(Service.Length+1)];
+    }
+
+    static void Browse(uint status,nint context,nint list)
+    {
+        try
+        {
+            if (status != 0 || !Active.TryGetValue(context,out var owner)) return;
+            for (var ptr = list; ptr != 0;)
             {
-                DnsServiceFreeInstance(data.Instance);
-                data.Instance = instance;
-                Marshal.StructureToPtr(data,owner.request,false);
-            }
-            if (owner.stopping || status != 0) owner.Release();
-            else
-            {
-                owner.registered = true;
-                if (owner.disposed) owner.Dispose();
+                var record = Marshal.PtrToStructure<Record>(ptr);
+                ptr = record.Next;
+                if (record.Type != 12 || Label(record.Target) is not {} label) continue;
+                if (record.Ttl == 0)
+                {
+                    owner.visible.TryRemove(label,out _);
+                    owner.devices.TryRemove(label,out _);
+                    continue;
+                }
+                owner.visible[label] = 0;
+                nint handle = 0;
+                owner.Query(Marshal.PtrToStringUni(record.Target)!,Resolved,ref handle);
             }
         }
+        finally { if (list != 0) DnsFree(list,1); }
     }
 
-    void Release()
+    static void Resolve(uint status,nint context,nint pointer)
     {
-        var data = Marshal.PtrToStructure<Request>(request);
-        DnsServiceFreeInstance(data.Instance);
-        GCHandle.FromIntPtr(data.Context).Free();
-        Marshal.FreeHGlobal(request);
-        request = 0;
+        if (pointer == 0) return;
+        try
+        {
+            if (status != 0 || !Active.TryGetValue(context,out var owner)) return;
+            var instance = Marshal.PtrToStructure<Instance>(pointer);
+            if (instance.Port != 8687 || Label(instance.Name) is not {} label || !owner.visible.ContainsKey(label)) return;
+            IPAddress address;
+            if (instance.IPv4 != 0) address = new IPAddress((uint)Marshal.ReadInt32(instance.IPv4));
+            else if (instance.IPv6 != 0)
+            {
+                var bytes = new byte[16];
+                Marshal.Copy(instance.IPv6,bytes,0,bytes.Length);
+                address = new IPAddress(bytes,instance.Interface);
+            }
+            else return;
+            if (Projector.Local(address)) owner.devices[label] = address;
+        }
+        finally { DnsServiceFreeInstance(pointer); }
     }
 
     public void Dispose()
     {
-        lock (gate)
-        {
-            disposed = true;
-            if (!registered || stopping || request == 0) return;
-            stopping = true;
-            if (DnsServiceDeRegister(request,0) != 9506) Release();
-        }
+        if (Active.TryRemove(id,out _)) DnsServiceBrowseCancel(ref cancel);
     }
 }

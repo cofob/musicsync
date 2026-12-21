@@ -57,6 +57,16 @@ public sealed class UserPreferences
     public int FavoritesView { get; set; }
     public int StatsPeriod { get; set; }
     public bool VisualShuffle { get; set; } = true;
+    public HashSet<string> FavoritePresets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool RotateFavorites { get; set; }
+
+    public string[] PresetRotation(string[] eligible)
+    {
+        if (!RotateFavorites || FavoritePresets.Count == 0) return eligible;
+        var favorites = eligible.Where(path => FavoritePresets.Contains(Path.GetFileNameWithoutExtension(path))).ToArray();
+        return favorites.Length > 0 ? favorites : eligible;
+    }
+
     public bool VisualBuiltIn { get; set; } = true;
     public int VisualSeconds { get; set; } = 20;
     public bool VisualParts { get; set; }
@@ -110,6 +120,8 @@ public sealed class UserPreferences
         prefs.HiddenRows ??= [];
         prefs.Shelves ??= [];
         prefs.ShelfOrder ??= [];
+        prefs.FavoritePresets = new(prefs.FavoritePresets ?? [],StringComparer.OrdinalIgnoreCase);
+        if (prefs.FavoritePresets.Count == 0) prefs.RotateFavorites = false;
         prefs.SongColumns = TrackColumns.Normalize(prefs.SongColumns);
         if (!prefs.SongColumns.Contains(prefs.SongSort)) prefs.SongSort = "title";
         prefs.Sort = Math.Clamp(prefs.Sort,0,3);

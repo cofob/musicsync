@@ -165,7 +165,15 @@ sealed partial class MainWindow
     Grid BuildShell()
     {
         SetupLists();
-        list.Padding = tiles.Padding = new Thickness(0,0,0,86);
+        list.Padding = new Thickness(0,0,0,86);
+        // Keep the entire grid viewport, including its scrollbar, above the player.
+        tiles.Padding = new(0,0,12,8);
+        tiles.Margin = new(0,0,0,78);
+        tiles.Background = Clear;
+        ScrollViewer.SetVerticalScrollBarVisibility(tiles,ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollMode(tiles,ScrollMode.Enabled);
+        ScrollViewer.SetHorizontalScrollMode(tiles,ScrollMode.Disabled);
+        ScrollViewer.SetHorizontalScrollBarVisibility(tiles,ScrollBarVisibility.Disabled);
         sortBy.Visibility = Visibility.Collapsed;
         var magnify = Glyph("\uE721",14);
         magnify.HorizontalAlignment = HorizontalAlignment.Left;
@@ -211,7 +219,7 @@ sealed partial class MainWindow
         var toolbar = actions;
         toolbar.Margin = new Thickness(0,4,0,5);
         var body = Layout(true,(top,false),(resumeBanner,false),(header,false),(groups,false),(toolbar,false),
-            (new Grid { Children = { tiles,BuildArtistArea(BuildTable()),home,empty,specialPage,
+            (new Grid { Children = { BuildArtistArea(BuildTable()),tiles,home,empty,specialPage,
                 new Border { Height = 96, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
                     Background = footerFade }
             } },true));

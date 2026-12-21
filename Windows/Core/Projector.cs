@@ -1,10 +1,8 @@
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Buffers.Binary;
 using System.Net;
-using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -69,204 +67,341 @@ public record PresetAsset(string Id,byte[] Bytes)
 public record ProjectorState(bool Playing = false, string Caption = "", string Mode = "spectrum",
     int Profile = -1, bool Audio = false, [property:System.Text.Json.Serialization.JsonIgnore] PresetAsset? Asset = null,
     int Idle = 60, bool Awake = true, bool Limit = true, double Blend = 1.5, bool Peaks = true,
-    bool Segmented = true, double Falloff = 1.6, double CaptionSeconds = 4, int Palette = 0)
+    bool Segmented = true, double Falloff = 1.6, double CaptionSeconds = 4, int Palette = 0, double Volume = 1, int VideoWidth = 0)
 {
     public string Type => "state";
     public string Id => Mode == "milkdrop" ? Asset?.Id ?? "" : "";
 }
 
-// Android Receiver v1. The display has no authority over the browser remote or music library.
-public sealed class Projector : IAsyncDisposable
+// Outbound only. Discovery proposes an address, never an identity.
+public sealed class Projector(X509Certificate2 certificate) : IAsyncDisposable
 {
-    readonly string tokenPath;
-    readonly object gate = new();
-    readonly X509Certificate2 certificate;
-    WebApplication? host;
-    WebSocket? peer;
-    string code = "";
-    int failures;
-    long expiry, ready;
+    readonly CancellationTokenSource lifetime = new();
+    Task? worker;
+    TaskCompletionSource<bool>? decision;
+    long ready;
+    volatile bool connected;
+    volatile string status = "Connecting…";
+    public string Status => status;
+    public string Code { get; private set; } = "";
+    public string Fingerprint { get; private set; } = "";
+    public bool CanConfirm => Volatile.Read(ref decision) != null;
+    public void Confirm() => Volatile.Read(ref decision)?.TrySetResult(true);
+    public bool Connected => connected;
+    readonly Channel<(int width,byte[] frame,long at)> video = Channel.CreateBounded<(int,byte[],long)>(15);
+    volatile bool buffered;
+    volatile bool avc;
+    public bool CanStream => connected && avc;
+    public string VideoReport { get; private set; } = "";
+    public void VideoFailed()
+    {
+        avc = false;
+        VideoReport = "Video unavailable · using projector renderer";
+    }
+    public bool VideoFrame(int width,byte[] frame,long at = 0) =>
+        CanStream && frame.Length is > 0 and <= 1048576 && video.Writer.TryWrite((width,frame,at));
+    public volatile PresetAsset? Preload;
+    volatile bool advanced;
+    public bool CanPrepare => connected && advanced;
+    volatile string preparedId = "";
+    public string PreparedId => preparedId;
+    public string Preparation { get; private set; } = "";
+    volatile int lead = 100;
+    int generation;
+    internal int Generation => Volatile.Read(ref generation);
+    public bool Synchronized => Connected;
+    public int VideoLead => buffered ? Math.Clamp(lead+160,460,640) : 0;
+    public int LeadMs => !Synchronized ? 0 : buffered && state.VideoWidth != 0 && !state.Audio ? VideoLead : lead;
+    public string Timing { get; private set; } = "";
+    // Monotonic milliseconds in the same domain for ping replies and audio deadlines.
+    public static long Clock => (long)System.Diagnostics.Stopwatch.GetElapsedTime(0).TotalMilliseconds;
     volatile ProjectorState state = new();
-    readonly Channel<byte[]> pcm = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(4) {
+    readonly Channel<byte[]> pcm = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(32) {
         FullMode = BoundedChannelFullMode.DropOldest });
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    public string Pin => certificate.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant()[..12];
-    public string Address { get; private set; } = "";
-    public bool Connected => Volatile.Read(ref peer)?.State == WebSocketState.Open;
     public bool Audible => Connected && ready != 0 && Environment.TickCount64 - Interlocked.Read(ref ready) < 1500;
     public event Action<bool>? Connection;
     public string ReceiverHost { get; private set; } = "";
     public string ReceiverName { get; private set; } = "";
     public event Action<string,bool,string>? PresetPerformance;
-    public ProjectorState State { get => state; set => state = value; }
-
-    public Projector(string folder,X509Certificate2 identity)
+    public ProjectorState State
     {
-        certificate = identity;
-        tokenPath = Path.Combine(folder,"projector-token.sha256");
-    }
-
-    public string Pair()
-    {
-        lock (gate)
+        get => state;
+        set
         {
-            code = RandomNumberGenerator.GetInt32(1000000).ToString("D6");
-            expiry = Environment.TickCount64 + 300000;
-            failures = 0;
-            return code;
-        }
-    }
-
-    public void Revoke()
-    {
-        lock (gate)
-        {
-            code = "";
-            File.Delete(tokenPath);
-            peer?.Abort();
-        }
-    }
-
-    bool Authenticate(string auth,WebSocket socket,out string? issued)
-    {
-        lock (gate)
-        {
-            issued = null;
-            if (auth.Length == 64 && File.Exists(tokenPath))
+            var previous = state;
+            state = value;
+            if (previous.Playing != value.Playing || previous.Audio != value.Audio)
             {
-                if (!CryptographicOperations.FixedTimeEquals(File.ReadAllBytes(tokenPath),
-                    SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(auth)))) return false;
+                Interlocked.Exchange(ref ready,0);
+                Interlocked.Increment(ref generation);
+                while (pcm.Reader.TryRead(out _)) {}
             }
-            else
+        }
+    }
+
+
+    public void Start(string host, string fingerprint = "", int port = 8687)
+    {
+        if (worker != null) throw new InvalidOperationException("Already started.");
+        if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Enter a projector address.");
+        Fingerprint = fingerprint;
+        worker = Task.Run(() => Run(host,port,lifetime.Token));
+    }
+
+    async Task Run(string host,int port,CancellationToken cancel)
+    {
+        int delay = 1;
+        while (!cancel.IsCancellationRequested)
+        {
+            try
             {
-                if (code.Length == 0 || failures >= 5 || Environment.TickCount64 >= expiry) return false;
-                if (auth != code) { failures++; return false; }
-                code = "";
-                issued = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-                File.WriteAllBytes(tokenPath,SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(issued)));
+                status = "Connecting to "+host+"…";
+                await Connect(host,port,cancel);
             }
-            peer?.Abort();
-            peer = socket;
-            ready = 0;
-            while (pcm.Reader.TryRead(out _)) {}
-            return true;
+            catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException
+                or OperationCanceledException or InvalidOperationException or JsonException or ArgumentException or InvalidDataException)
+            {
+                status = ex switch {
+                    AuthenticationException => "Could not verify the projector identity. Check the address and pairing.",
+                    OperationCanceledException => "Connection timed out.",
+                    InvalidDataException => ex.Message,
+                    _ => "Projector unavailable."
+                };
+                if (ex is AuthenticationException or InvalidDataException) return;
+            }
+            finally
+            {
+                decision = null;
+                Code = "";
+                if (connected)
+                {
+                    connected = false;
+                    Interlocked.Exchange(ref ready,0);
+                    Connection?.Invoke(false);
+                    delay = 1;
+                }
+            }
+            if (Fingerprint.Length == 0 || cancel.IsCancellationRequested) return;
+            status += " Retrying…";
+            await Task.Delay(delay*1000,cancel);
+            delay = Math.Min(15,delay*2);
         }
     }
 
-    public async Task Start(IPAddress ip, int port = 8687)
+    public static bool Local(IPAddress ip)
     {
-        if (!Private(ip)) throw new ArgumentException("Select a local IPv4 address.");
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options =>
-        {
-            options.Limits.MaxConcurrentConnections = 8;
-            options.Listen(ip,port,l => l.UseHttps(certificate));
-        });
-        host = builder.Build();
-        host.UseWebSockets();
-        host.Run(Serve);
-        await host.StartAsync();
-        Address = host.Urls.Single().Replace("https://","wss://");
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        return IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal ||
+            ip.GetAddressBytes() is [10,_,_,_] or [192,168,_,_] or [172,>=16 and <=31,_,_] or [169,254,_,_];
     }
 
-    static bool Private(IPAddress ip) => ip.GetAddressBytes() is
-        [127,_,_,_] or [10,_,_,_] or [192,168,_,_] or [172,>=16 and <=31,_,_];
-
-    static async Task<JsonNode> Read(WebSocket socket,CancellationToken cancel)
+    public static string PairingCode(byte[] computer,byte[] receiver)
     {
-        var buffer = new byte[4096];
-        int used = 0;
-        while (used < buffer.Length)
-        {
-            var frame = await socket.ReceiveAsync(buffer.AsMemory(used),cancel);
-            if (frame.MessageType != WebSocketMessageType.Text) throw new InvalidDataException();
-            used += frame.Count;
-            if (frame.EndOfMessage) return JsonNode.Parse(buffer.AsSpan(0,used)) ?? throw new InvalidDataException();
-        }
-        throw new InvalidDataException();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(computer);
+        hash.AppendData(receiver);
+        return Convert.ToHexString(hash.GetHashAndReset().AsSpan(0,6));
     }
 
-    async Task Serve(HttpContext context)
+    static async Task<JsonNode> Read(Stream stream,CancellationToken cancel)
     {
-        if (context.Request.Path != "/" || !context.WebSockets.IsWebSocketRequest ||
-            context.Connection.RemoteIpAddress is not {} ip || !Private(ip))
-        { context.Response.StatusCode = 403; return; }
-        using var ws = await context.WebSockets.AcceptWebSocketAsync();
-        using var session = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        byte[] header = new byte[4];
+        await stream.ReadExactlyAsync(header,cancel);
+        int length = BinaryPrimitives.ReadInt32BigEndian(header);
+        if (length is < 1 or > 4096) throw new InvalidDataException("Invalid control message.");
+        var data = new byte[length];
+        await stream.ReadExactlyAsync(data,cancel);
+        return JsonNode.Parse(data) as JsonObject ?? throw new InvalidDataException("Expected a control object.");
+    }
+
+    async Task Connect(string host,int port,CancellationToken stop)
+    {
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        session.CancelAfter(9000);
         var cancel = session.Token;
-        session.CancelAfter(5000);
-        async Task Send(object msg) => await ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(msg,Json).AsMemory(),
-            WebSocketMessageType.Text,true,cancel);
-        try
+        var addresses = (await Dns.GetHostAddressesAsync(host,cancel)).Where(Local).ToArray();
+        if (addresses.Length == 0) throw new InvalidDataException("Select a local projector address.");
+        using var tcp = new TcpClient { NoDelay = true };
+        await tcp.ConnectAsync(addresses,port,cancel);
+        using var stream = new SslStream(tcp.GetStream(),false,(_,remote,_,_) =>
+            remote != null && (Fingerprint.Length == 0 ||
+            remote.GetCertHashString(HashAlgorithmName.SHA256).Equals(Fingerprint,StringComparison.OrdinalIgnoreCase)));
+        await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions {
+            TargetHost = host, ClientCertificates = new X509CertificateCollection { certificate },
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            AllowRenegotiation = false
+        },cancel);
+        if (!stream.IsMutuallyAuthenticated || stream.RemoteCertificate is not {} remote)
+            throw new AuthenticationException();
+        string pin = remote.GetCertHashString(HashAlgorithmName.SHA256);
+        bool pairing = Fingerprint.Length == 0;
+        if (pairing) Code = PairingCode(certificate.RawData,remote.GetRawCertData());
+        status = "Compare the code and select Allow on the projector.";
+        async Task Write(byte[] data,bool binary,bool picture = false,long at = 0)
         {
-            var hello = await Read(ws,cancel);
-            if (hello.Str("type") != "hello" || hello.Num("v") != 1 || !Authenticate(hello.Str("auth"),ws,out var token))
-            {
-                await Send(new { type = "denied" });
-                await ws.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation,"Pair again",cancel);
-                return;
+            bool timed = picture && buffered && at > 0;
+            byte[] frame = new byte[data.Length+(timed ? 20 : 4)];
+            BinaryPrimitives.WriteInt32BigEndian(frame,picture ? (timed ? -2097152 : -65536)-data.Length : binary ? -data.Length : data.Length);
+            if (timed) {
+                BinaryPrimitives.WriteInt64BigEndian(frame.AsSpan(4),Clock);
+                BinaryPrimitives.WriteInt64BigEndian(frame.AsSpan(12),at);
             }
-            session.CancelAfter(Timeout.Infinite);
-            if (token != null) await Send(new { type = "hello",token });
-            else await Send(new { type = "hello" });
-            ReceiverHost = ip.ToString();
-            ReceiverName = new string(hello.Str("name").Where(c => !char.IsControl(c)).Take(80).ToArray());
-            Connection?.Invoke(true);
-            ProjectorState? previous = null;
-            using var tick = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
-            var receive = Read(ws,cancel);
-            while (!cancel.IsCancellationRequested)
-            {
-                var current = state;
-                if (current != previous)
-                {
-                    await Send(current);
-                    previous = current;
-                }
-                if (receive.IsCompleted)
-                {
-                    var message = await receive;
-                    switch (message.Str("type"))
-                    {
-                        case "clock" when long.TryParse(message.Str("sent"),out var sent):
-                            await Send(new { type = "clock", sent, mac = Environment.TickCount64 });
-                            break;
-                        case "ready": Interlocked.Exchange(ref ready,Environment.TickCount64); break;
-                        case "asset" when current.Id != "" && message.Str("id") == current.Id:
-                            await Send(new { type = "asset",id = current.Id,data = current.Asset!.Bytes });
-                            break;
-                        case "performance" when current.Id != "" && message.Str("id") == current.Id:
-                            PresetPerformance?.Invoke(current.Id, message["failed"]?.GetValue<bool>() == true || message["heavy"]?.GetValue<bool>() == true,
-                                $"{message.Num("width")} px · {message.Num("fps")} FPS · {message.Num("memoryMiB")} MiB");
-                            break;
-                    }
-                    receive = Read(ws,cancel);
-                }
-                if (current.Playing && pcm.Reader.TryRead(out var packet))
-                {
-                    BinaryPrimitives.WriteInt64BigEndian(packet.AsSpan(8),Environment.TickCount64);
-                    await ws.SendAsync(packet.AsMemory(),WebSocketMessageType.Binary,true,cancel);
-                }
-                await tick.WaitForNextTickAsync(cancel);
-            }
+            data.CopyTo(frame,timed ? 20 : 4);
+            await stream.WriteAsync(frame,cancel);
         }
-        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or JsonException or InvalidOperationException) {}
-        finally
+        Task Send(object msg) => Write(JsonSerializer.SerializeToUtf8Bytes(msg,Json),false);
+        session.CancelAfter(50000);
+        await Send(new { type = "hello",v = 2,sync = 1,name = Environment.MachineName });
+        var hello = await Read(stream,cancel);
+        if (hello.Str("type") == "denied")
+            throw new InvalidDataException("Connection declined. To change computers, choose Forget computer on Android.");
+        if (hello.Str("type") != "hello" || hello.Num("v") != 2 || hello.Num("sync") != 1)
+            throw new InvalidDataException("Update the Android receiver.");
+        if (pairing)
         {
-            session.Cancel();
-            lock (gate)
+            status = "Confirm here if both codes match.";
+            var check = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref decision,check);
+            session.CancelAfter(45000);
+            while (!check.Task.IsCompleted)
             {
-                if (peer == ws) { peer = null; Connection?.Invoke(false); }
+                await Send(new { type = "ping" });
+                await Task.WhenAny(check.Task,Task.Delay(5000,cancel));
+                cancel.ThrowIfCancellationRequested();
             }
+            decision = null;
+            Fingerprint = pin;
         }
+        Code = "";
+        buffered = hello.Num("buffered") == 1;
+        lead = buffered ? 300 : 100;
+        Timing = "";
+        while (pcm.Reader.TryRead(out _)) {}
+        ReceiverHost = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address.ToString();
+        ReceiverName = new string(hello.Str("name").Where(c => !char.IsControl(c)).Take(80).ToArray());
+        Interlocked.Increment(ref generation);
+        advanced = hello.Num("prepare") == 1;
+        avc = hello.Num("avc") == 1;
+        VideoReport = avc ? "" : "Update the Android receiver for video";
+        while (video.Reader.TryRead(out _)) {}
+        preparedId = Preparation = "";
+        PresetAsset? raw = null, active = null, planned = null, announced = null;
+        Task<PresetAsset>? work = null;
+        connected = true;
+        status = "Connected";
+        Connection?.Invoke(true);
+        session.CancelAfter(20000);
+        long ping = Clock;
+        ProjectorState? previous = null;
+        using var tick = new PeriodicTimer(TimeSpan.FromMilliseconds(5));
+        var pulse = tick.WaitForNextTickAsync(cancel).AsTask();
+        var receive = Read(stream,cancel);
+        while (!cancel.IsCancellationRequested)
+        {
+            var current = state;
+            if (current.VideoWidth != 0 && avc) current = current with { Asset = null };
+            else if (current.VideoWidth != 0) current = current with { VideoWidth = 0 };
+            var target = advanced && current.VideoWidth == 0 && current.Mode == "milkdrop" ? Preload : null;
+            if (raw != current.Asset)
+            {
+                raw = current.Asset;
+                active = raw == null || !advanced ? raw :
+                    raw == planned && work != null ? await work : await Task.Run(() => GlesPreset.Prepare(raw),cancel);
+            }
+            if (planned != target)
+            {
+                planned = target;
+                preparedId = Preparation = "";
+                announced = null;
+                work = target == null ? null : Task.Run(() => GlesPreset.Prepare(target),cancel);
+            }
+            if (active != null) current = current with { Asset = active };
+            if (current != previous)
+            {
+                await Send(current);
+                previous = current;
+            }
+            if (announced == null && work is { IsCompletedSuccessfully:true } && planned != null)
+            {
+                announced = work.Result;
+                if (announced.Id != current.Id)
+                {
+                    Preparation = announced == planned ? "Preparing preset" : "Preparing desktop GLES shaders";
+                    await Send(new { type = "prepare", id = announced.Id });
+                }
+            }
+            if (Clock - ping >= 5000)
+            {
+                ping = Clock;
+                await Send(new { type = "ping" });
+            }
+            if (receive.IsCompleted)
+            {
+                var message = await receive;
+                session.CancelAfter(20000);
+                switch (message.Str("type"))
+                {
+                    case "clock" when long.TryParse(message.Str("sent"),out var sent):
+                        await Send(new { type = "clock", sent, mac = Clock });
+                        break;
+                    case "timing":
+                        int requested = Math.Clamp(message.Num("lead"),40,240);
+                        if (buffered) requested = Math.Clamp(message.Num("buffer"),300,480);
+                        lead = requested;
+                        Timing = $"RTT {Math.Clamp(message.Num("rtt"),0,999)} ms · jitter {Math.Clamp(message.Num("jitter"),0,200)} ms · lead {requested} ms";
+                        if (message["skew"] != null)
+                            Timing += $" · est. skew {Math.Clamp(message.Num("skew"),-500,500)} ms";
+                        break;
+                    case "ready" when current.Playing && current.Audio:
+                        Interlocked.Exchange(ref ready,Environment.TickCount64);
+                        break;
+                    case "avc" when current.VideoWidth != 0 && message.Num("width") == current.VideoWidth:
+                        if (message.Num("fps") < 0) VideoFailed();
+                        else VideoReport = $"H.264 · {current.VideoWidth} px · {message.Num("fps")} FPS" +
+                            (buffered ? $" · {message.Num("queued")} queued · {message.Num("late")} late" : "");
+                        break;
+                    case "asset" when current.Id != "" && message.Str("id") == current.Id:
+                        await Send(new { type = "asset",id = current.Id,data = current.Asset!.Bytes });
+                        break;
+                    case "asset" when announced != null && message.Str("id") == announced.Id:
+                        await Send(new { type = "asset",id = announced.Id,data = announced.Bytes });
+                        break;
+                    case "prepared" when announced != null && planned != null && message.Str("id") == announced.Id:
+                        bool ok = message.Num("ok") == 1;
+                        preparedId = ok ? planned.Id : "";
+                        Preparation = !ok ? "On-demand loading" : announced == planned ? "Next preset ready" : "Next preset ready · desktop GLES";
+                        break;
+                    case "performance" when current.Id != "" && message.Str("id") == current.Id:
+                        PresetPerformance?.Invoke(raw!.Id, message["failed"]?.GetValue<bool>() == true || message["heavy"]?.GetValue<bool>() == true,
+                            $"{message.Num("width")} px · {message.Num("fps")} FPS · {message.Num("memoryMiB")} MiB");
+                        break;
+                }
+                receive = Read(stream,cancel);
+            }
+            int budget = 16;
+            while (budget-- > 0 && pcm.Reader.TryRead(out var packet))
+            {
+                long now = Clock;
+                if (!current.Playing || BinaryPrimitives.ReadInt64BigEndian(packet.AsSpan(16)) < now-100) continue;
+                BinaryPrimitives.WriteInt64BigEndian(packet.AsSpan(8),now);
+                await Write(packet,true);
+            }
+            if (video.Reader.TryRead(out var picture) && picture.width == current.VideoWidth && avc)
+                await Write(picture.frame,true,true,picture.at);
+            if (pulse.IsCompleted) pulse = tick.WaitForNextTickAsync(cancel).AsTask();
+            await Task.WhenAny(receive,pulse);
+        }
+        cancel.ThrowIfCancellationRequested();
     }
 
     // One stereo 44.1 kHz block becomes exactly 960 stereo frames at 48 kHz.
-    public void Push(ReadOnlySpan<float> samples,long stamp)
+    public void Push(ReadOnlySpan<float> samples,long stamp,long? playAt = null)
     {
-        if (!Connected || !state.Playing || samples.Length != 1764) return;
-        byte[] packet = new byte[3856];
+        if (!Connected || !state.Playing || (state.VideoWidth != 0 && !state.Audio) || samples.Length != 1764) return;
+        const int header = 24;
+        byte[] packet = new byte[header+3840];
+        BinaryPrimitives.WriteInt64BigEndian(packet.AsSpan(16),playAt ?? Clock+lead);
         BinaryPrimitives.WriteInt64BigEndian(packet,stamp);
         for (int i = 0; i < 960; i++)
         {
@@ -277,7 +412,7 @@ public sealed class Projector : IAsyncDisposable
                 var a = samples[index*2+c];
                 var b = samples[Math.Min(index+1,881)*2+c];
                 var value = Math.Clamp(a+(b-a)*(pos-index),-1,1);
-                BinaryPrimitives.WriteInt16LittleEndian(packet.AsSpan(16+i*4+c*2),(short)Math.Round(value*32767));
+                BinaryPrimitives.WriteInt16LittleEndian(packet.AsSpan(header+i*4+c*2),(short)Math.Round(value*32767));
             }
         }
         pcm.Writer.TryWrite(packet);
@@ -285,12 +420,9 @@ public sealed class Projector : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        lock (gate) { code = ""; peer?.Abort(); }
-        if (host != null)
-        {
-            await host.StopAsync();
-            await host.DisposeAsync();
-        }
-        certificate.Dispose();
+        lifetime.Cancel();
+        try { if (worker != null) await worker; }
+        catch (OperationCanceledException) { }
+        finally { lifetime.Dispose(); certificate.Dispose(); }
     }
 }

@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
@@ -56,6 +57,7 @@ sealed partial class MainWindow
         readonly CancellationTokenSource lifetime = new();
         readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromSeconds(1) };
         Action? update;
+        Discovery? projectorBrowse;
         int revision;
         bool disposed, working;
         ContentDialog? modal;
@@ -134,10 +136,17 @@ sealed partial class MainWindow
                 pulse.Stop();
                 lifetime.Cancel();
                 lifetime.Dispose();
+                projectorBrowse?.Dispose();
                 update = null;
                 if (secret != null) secret.Password = "";
             };
             Select(page);
+        }
+
+        void UpdateTab(Button button, SettingsPage page)
+        {
+            button.Background = page == Selected || button.IsPressed ? Palette.PanelSelection :
+                button.IsPointerOver ? Palette.PanelHover : Clear;
         }
 
         Grid Sidebar()
@@ -158,6 +167,16 @@ sealed partial class MainWindow
                     args.Handled = true;
                 }
             };
+            // Keep the content stationary. The stock button template animates
+            // its presenter and overrides the selected background on hover.
+            var tabTemplate = (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                        Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Left"
+                        VerticalContentAlignment="Center"/>
+                </ControlTemplate>
+                """);
             foreach (var item in SettingsIndex.Search("",sharing))
             {
                 var (symbol,r,g,b) = item.Page switch {
@@ -181,6 +200,10 @@ sealed partial class MainWindow
                     Height = 24, Width = 24, Child = icon };
                 var label = Label(item.Title);
                 var button = ActionButton("",() => Switch(item.Page));
+                button.Template = tabTemplate;
+                button.UseSystemFocusVisuals = true;
+                button.RegisterPropertyChangedCallback(ButtonBase.IsPointerOverProperty, (sender,_) => UpdateTab((Button)sender,item.Page));
+                button.RegisterPropertyChangedCallback(ButtonBase.IsPressedProperty, (sender,_) => UpdateTab((Button)sender,item.Page));
                 button.Padding = new(10,6,6,6);
                 button.Background = Clear;
                 button.BorderThickness = new(0);
@@ -278,6 +301,8 @@ sealed partial class MainWindow
         {
             EndRecording();
             revision++;
+            projectorBrowse?.Dispose();
+            projectorBrowse = null;
             if (secret != null) { secret.Password = ""; secret = null; }
             notice.IsOpen = false;
             notice.Visibility = Visibility.Collapsed;
@@ -294,7 +319,7 @@ sealed partial class MainWindow
             foreach (var (key,b) in links)
             {
                 bool active = key == page;
-                b.Background = active ? Palette.PanelSelection : Clear;
+                UpdateTab(b,key);
                 ((TextBlock)((StackPanel)b.Content).Children[1]).FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
                 AutomationProperties.SetItemStatus(b,active ? "Selected" : "");
             }

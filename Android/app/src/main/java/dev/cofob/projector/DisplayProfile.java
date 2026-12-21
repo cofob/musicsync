@@ -14,10 +14,18 @@ final class DisplayProfile {
                           Math.max(1, (int) Math.round(height * scale))};
     }
 
+    // Leave headroom for transitions and GPU contention.
+    // Avoid dropping a 24 Hz display below its native cadence.
+    static boolean overloaded(int quality, float goal, int fps) {
+        float threshold = quality > 2 ? goal * .75f
+            : Math.min(38, goal * .95f);
+        return fps < threshold;
+    }
+
     // Schedule on display ticks. At 59.94 and 119.88 Hz, allow a little
     // jitter so an almost-on-time frame never incurs a full extra refresh.
     boolean due(long vsync, int quality, boolean hot) {
-        int cap = hot ? 24 : quality == 0 ? 24 : quality == 1 ? 30 : quality == 2 ? 60 : 0;
+        int cap = hot ? 24 : quality <= 2 ? 60 : 0;
         if (cap == 0) {
             next = 0;
             return true;

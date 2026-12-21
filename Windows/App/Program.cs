@@ -258,9 +258,9 @@ sealed partial class MainWindow : Window
             });
             return;
         }
-        if (System.Net.IPAddress.TryParse(projection.ListenAt,out var address))
+        if (projection.AutoConnect && projection.Fingerprint.Length == 64 && projection.Host.Length > 0)
         {
-            try { await EnableDisplay(address); }
+            try { EnableDisplay(projection.Host); }
             catch (Exception ex) { status.Text = "Projector unavailable · " + ex.Message; }
         }
         Run(async () =>

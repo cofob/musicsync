@@ -13,6 +13,50 @@ import Testing
         return c
     }
 
+    @Test func receiverExclusionsOnlyAffectAutomaticSelection() {
+        for shuffle in [true, false] {
+            var c = cycler(shuffle: shuffle)
+            c.excludeFromRotation(["a", "c", "d"])
+            #expect(c.advance(now: 0)?.name == "b")
+            #expect(!c.manual)
+            #expect(c.select("c", now: 1)?.name == "c")
+            #expect(c.manual)
+            #expect(c.tick(now: 12)?.name == "b")
+            c.excludeFromRotation(Set(c.names))
+            #expect(c.advance(now: 23) == nil)
+            #expect(c.step(1, now: 24)?.name == "c")
+            c.excludeFromRotation([])
+            #expect(c.upcoming != nil)
+        }
+    }
+
+    @Test func favoritesRotateWithoutHidingOtherPresets() {
+        for shuffle in [false, true] {
+            var c = cycler(shuffle: shuffle)
+            var o = c.options
+            o.favorites = ["b", "d", "missing"]
+            c.setOptions(o)
+            #expect(c.names == ["a", "b", "c", "d"])
+            #expect(c.automaticNames == ["b", "d"])
+            #expect(c.select("c", now: 0)?.name == "c")
+            #expect(c.step(1, now: 1)?.name == "b")
+            #expect(c.step(-1, now: 2)?.name == "d")
+            #expect(o.favorites.contains(c.random(now: 3)?.name ?? ""))
+            c.excludeFromRotation(["d"])
+            #expect(c.tick(now: 15)?.name == "b")
+            c.excludeFromRotation(["b", "d"])
+            #expect(c.automaticNames == ["a", "c"])
+            #expect(c.advance(now: 16) != nil)
+            c.setNames(["a", "c"])
+            #expect(c.step(1, now: 17) != nil)
+            o.favorites = []
+            c.setOptions(o)
+            c.excludeFromRotation([])
+            c.setNames(["a", "b"])
+            #expect(c.automaticNames == ["a", "b"])
+        }
+    }
+
     @Test func alphabeticalSteps() {
         var c = cycler(shuffle: false)
         #expect(c.select("d", now: 0)?.name == "d")

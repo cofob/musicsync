@@ -195,8 +195,13 @@ sealed partial class MainWindow
                 host.now.Embedded?.SelectPreset(path);
             }
             var open = Button("Show preset",Show,true);
-            open.IsEnabled = false;
-            list.SelectionChanged += (_,_) => open.IsEnabled = list.SelectedIndex >= 0;
+            var project = Button("Show on projector",() =>
+            {
+                if (list.SelectedItem is string title && files.TryGetValue(title,out var path))
+                    SendProjectorPreset(path);
+            });
+            open.IsEnabled = project.IsEnabled = false;
+            list.SelectionChanged += (_,_) => open.IsEnabled = project.IsEnabled = list.SelectedIndex >= 0;
             list.DoubleTapped += (_,_) => Show();
             query.TextChanged += (_,_) => Filter();
             var load = Command("Import…",async () =>
@@ -208,7 +213,7 @@ sealed partial class MainWindow
             });
             Section("Preset library",Inset(new StackPanel { Spacing = 10, Children = {
                 Paragraph("Select .milk presets and any matching PNG, JPEG or BMP textures together."),
-                query,list,Layout(false,(count,true),(load,false),(open,false)) } }));
+                query,list,Layout(false,(count,true),(load,false),(open,false)),project } }));
             Load();
             var precompile = Button("Compile all presets",() =>
             {

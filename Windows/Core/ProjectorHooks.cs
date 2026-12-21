@@ -93,10 +93,12 @@ public sealed class ProjectorPreferences
 {
     public Dictionary<string,string> Paths { get; set; } = [];
     public int Timeout { get; set; } = 30;
-    public string ListenAt { get; set; } = "";
+    public bool AutoConnect { get; set; }
+    public string Fingerprint { get; set; } = "";
     public string Host { get; set; } = "";
     public string Name { get; set; } = "";
     public int Mode { get; set; } = 2;
+    public int VideoWidth { get; set; }
     public int Quality { get; set; }
     public int Output { get; set; }
     public bool Awake { get; set; } = true;

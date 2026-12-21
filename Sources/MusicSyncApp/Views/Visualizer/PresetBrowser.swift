@@ -12,6 +12,7 @@ struct PresetBrowser: View {
     @State private var preview = PresetPreview(textureFolders: [MilkDrop.userFolder])
 
     static let all = "All Presets"
+    static let favorites = "Favorites"
     static let store = ThumbnailStore(folder: MilkDrop.thumbnailFolder, index: MilkDrop.compileIndex, textureFolders: [MilkDrop.userFolder],
                                       measures: MilkDrop.measuresFile)
 
@@ -21,6 +22,7 @@ struct PresetBrowser: View {
         HStack(spacing: 0) {
             List(selection: Binding(get: { category }, set: { category = $0 ?? Self.all })) {
                 row(Self.all, count: entries.count)
+                row(Self.favorites, count: entries.filter { PresetFavorites.shared.names.contains($0.name) }.count)
                 Section("Categories") {
                     ForEach(categories(counts), id: \.self) { row($0, count: counts[$0] ?? 0) }
                 }
@@ -56,7 +58,11 @@ struct PresetBrowser: View {
     }
 
     private func shown(_ entries: [PresetLibrary.Entry]) -> [PresetLibrary.Entry] {
-        entries.filter { (category == Self.all || $0.category == category) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }
+        entries.filter { entry in
+            let matches = category == Self.favorites ? PresetFavorites.shared.names.contains(entry.name)
+                : category == Self.all || entry.category == category
+            return matches && (search.isEmpty || entry.name.localizedCaseInsensitiveContains(search))
+        }
     }
 
     private func grid(_ entries: [PresetLibrary.Entry]) -> some View {
@@ -71,12 +77,37 @@ struct PresetBrowser: View {
                                 else if hovered == entry.name { hovered = nil; preview.show(nil) }
                             }
                             .onTapGesture { milkDrop.select(entry.name) }
+                            .overlay(alignment: .topLeading) {
+                                let favorite = PresetFavorites.shared.names.contains(entry.name)
+                                let title = favorite ? "Remove from Favorites" : "Add to Favorites"
+                                Button {
+                                    PresetFavorites.shared.toggle(entry.name)
+                                    if category == Self.favorites && hovered == entry.name {
+                                        hovered = nil
+                                        preview.show(nil)
+                                    }
+                                } label: {
+                                    Image(systemName: favorite ? "star.fill" : "star")
+                                        .foregroundStyle(favorite ? Color.yellow : Color.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(.black.opacity(0.7), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(title + " · " + entry.name)
+                                .help(title)
+                                .padding(6)
+                            }
                     }
                 }
                 .padding(12)
             }
             .onAppear { if let current = milkDrop.current { scroll.scrollTo(current, anchor: .center) } }
-            .overlay { if entries.isEmpty { ContentUnavailableView.search(text: search) } }
+            .overlay {
+                if entries.isEmpty && category == Self.favorites && search.isEmpty {
+                    ContentUnavailableView("No Favorites", systemImage: "star",
+                                           description: Text("Star a preset to see it here."))
+                } else if entries.isEmpty { ContentUnavailableView.search(text: search) }
+            }
         }
     }
 }

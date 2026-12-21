@@ -14,6 +14,35 @@ import Testing
         }
     }
 
+    @Test func projectorPacketsAreSequentialAndResampled() {
+        let tap = SampleTap()
+        tap.isOn = true
+        var cursor: Int64 = 0
+        let pair: [Float] = [1, -1]
+        write(tap, Array(repeating: pair, count: 1764).flatMap { $0 }, time: 0, rate: 44100)
+        for _ in 0..<2 {
+            let data = tap.packet(cursor: &cursor) ?? Data()
+            #expect(data.count == 3840)
+            #expect(Array(data.prefix(4)) == [255, 127, 1, 128])
+        }
+        #expect(tap.packet(cursor: &cursor) == nil)
+        #expect(cursor == 1764)
+    }
+
+    @Test func projectedSamplesUseTheRequestedTimeAndRejectGaps() {
+        let tap = SampleTap()
+        tap.isOn = true
+        write(tap, (0..<4800).flatMap { [Float($0), -Float($0)] }, time: 0, rate: 48000)
+        let block = tap.projected(at: 0.04, rate: 1)
+        #expect(block?.count == 960)
+        #expect(block?.first?.0 == 1920)
+        #expect(block?.last?.1 == -2879)
+        #expect(tap.projected(at: 0.09, rate: 1) == nil)
+        write(tap, Array(repeating: 0, count: 1920), time: 3, rate: 48000)
+        #expect(tap.projected(at: 2.99, rate: 1) == nil)
+        #expect(tap.projected(at: 3, rate: 1) != nil)
+    }
+
     @Test func sineTopsItsBand() {
         let rate = 44100.0, count = 32
         let sine = (0..<Spectrum.size).map { Float(0.5 * sin(2 * .pi * 1000 * Double($0) / rate)) }

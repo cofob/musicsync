@@ -101,6 +101,34 @@ import AVFoundation
         decks.forEach { $0.mixer = self }
     }
 
+    #if os(macOS)
+    /// The same host instant on both decks, including a scheduled crossfade.
+    /// Volume after the audio mix is applied by AVPlayer, downstream of the tap.
+    public func projectorPacket(ahead seconds: Double, audible: Bool) -> Data? {
+        let clock = CMClockGetHostTimeClock()
+        let host = CMClockGetTime(clock) + CMTime(seconds: seconds, preferredTimescale: 1_000_000)
+        var mix = [(Float, Float)](repeating: (0, 0), count: ProjectorPCM.frames)
+        var found = false
+        for deck in decks {
+            guard deck === decks[active] || deck === fade?.outgoing,
+                  let item = deck.player.currentItem, let base = item.timebase else { continue }
+            let speed = CMTimebaseGetRate(base)
+            let start = CMSyncConvertTime(host, from: clock, to: base).seconds
+            guard speed > 0, start >= 0 else { continue }
+            let gain = deck.fade * (audible ? deck.volume : 1)
+            if gain == 0 { continue }
+            guard let samples = Equalizer.projectionTap(item).projected(at: start, rate: speed) else { return nil }
+            found = true
+            for i in mix.indices {
+                mix[i].0 += samples[i].0 * gain
+                mix[i].1 += samples[i].1 * gain
+            }
+        }
+        guard found else { return nil }
+        return ProjectorPCM.encode(frames: mix.count) { mix[$0] }
+    }
+    #endif
+
     // MARK: Control
 
     /// Drops everything and plays `cue` from its start.

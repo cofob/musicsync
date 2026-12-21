@@ -97,15 +97,20 @@ sealed partial class MilkDrop : IDisposable
     string[] files = [];
     static string BuiltIn => Path.Combine(AppContext.BaseDirectory,"Presets");
     public static bool IsBuiltIn(string path) => path.StartsWith(BuiltIn+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
-    public static string[] Rotation(UserPreferences settings)
+    public static string[] Rotation(UserPreferences settings, IEnumerable<string>? skipped = null) =>
+        settings.PresetRotation(EligiblePresets(settings,skipped));
+
+    public static string[] EligiblePresets(UserPreferences settings, IEnumerable<string>? skipped = null)
     {
         var all = PresetFiles();
         var own = settings.VisualBuiltIn ? all : all.Where(path => !IsBuiltIn(path)).ToArray();
-        return (own.Length == 0 ? all : own).Where(f => MainWindow.PresetCatalog.Allowed(f,settings)).OrderBy(Path.GetFileNameWithoutExtension,StringComparer.CurrentCultureIgnoreCase).ToArray();
+        return (own.Length == 0 ? all : own)
+            .Where(f => MainWindow.PresetCatalog.Allowed(f,settings) && skipped?.Contains(f) != true)
+            .OrderBy(Path.GetFileNameWithoutExtension,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
     public void Reload()
     {
-        files = Rotation(Settings).Where(f => !skipped.Contains(f)).ToArray();
+        files = Rotation(Settings,skipped);
         index = shown == null ? -1 : Array.IndexOf(files,shown);
         if (Settings.FilterFlashing && (shown == null || !MainWindow.PresetCatalog.Allowed(shown,Settings)))
         {

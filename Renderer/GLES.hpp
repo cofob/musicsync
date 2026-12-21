@@ -286,16 +286,18 @@ class GPU {
         last = now;
         first = false;
     }
+    bool singleLevel = false;
     void resize(int w, int h) {
+        singleLevel = fastFeedback;
         resetLimit();
-        auto next = surface(w, h, true);
-        auto prev = surface(w, h, true);
+        auto next = surface(w, h, !singleLevel);
+        auto prev = surface(w, h, !singleLevel);
         if (target) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, target->fbo);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev->fbo);
             glBlitFramebuffer(0, 0, width, height, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            prev->mips();
+            if (!singleLevel) prev->mips();
         }
         images[0] = std::move(prev);
         target = std::move(next);
@@ -396,6 +398,7 @@ public:
         limit = enabled;
         if (!limit && frame) resetLimit();
     }
+    bool fastFeedback = false;
     void beginClassic(int w, int h) {
         limitBrightness(false);
         glDisable(GL_CULL_FACE);
@@ -413,7 +416,7 @@ public:
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_DITHER);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        if (w != width || h != height) resize(w, h);
+        if (w != width || h != height || singleLevel != fastFeedback) resize(w, h);
         else std::swap(images[0], target);
         target->drawTo();
         glClearColor(0, 0, 0, 0);
@@ -496,7 +499,7 @@ public:
             glBindFramebuffer(GL_FRAMEBUFFER,0);
             glViewport(0,0,width,height);
         }
-        target->mips();
+        if (!singleLevel) target->mips();
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
     }

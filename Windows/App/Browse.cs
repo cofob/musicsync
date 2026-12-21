@@ -530,7 +530,7 @@ sealed partial class MainWindow
     void Toggle()
     {
         if (Playing) Pause();
-        else if (output != null) output.Play();
+        else if (output != null) PlayMixer();
         else if (position < 0 && player.Source != null) player.Play();
         else if (player.Source == null && position >= 0) Play(position);
         else if (position < 0 && queue.Count > 0) Play(0);

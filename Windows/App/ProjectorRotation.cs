@@ -26,12 +26,81 @@ sealed partial class MainWindow
         UpdateDisplay();
     }
 
+    sealed record Plan(Projector Display, string[] Files, string? Current, string? Song,
+        int Part, bool Shuffle, bool Favorites, string History, bool AvoidSlow, int Schedule);
+    Plan? projectorPlan;
+    string? queuedFile;
+    double[]? queuedMood;
+
+    void PlanRotation(Projector receiver)
+    {
+        if (!receiver.CanPrepare || receiver.State.VideoWidth != 0 || modeIndex != 2 || prefs.VisualSeconds == 0 || preset == null)
+        {
+            receiver.Preload = null;
+            queuedFile = null;
+            projectorPlan = null;
+            return;
+        }
+        var files = presetFiles ??= MilkDrop.EligiblePresets(prefs);
+        var request = new Plan(receiver,files,preset,analysisKey,lastPart,prefs.VisualShuffle,
+            prefs.RotateFavorites,HistoryKey,projection.AvoidSlow,prefs.VisualChange);
+        if (request == projectorPlan) return;
+        projectorPlan = request;
+        queuedFile = null;
+        receiver.Preload = null;
+        queuedMood = prefs.VisualMood && sectionAnalysis is {} analysis && lastPart >= 0 &&
+            lastPart < analysis.Sections.Length ? analysis.Target(analysis.Sections[lastPart]) : null;
+        var choices = prefs.PresetRotation(files.Where(f => !slow.Contains(f)).ToArray());
+        if (prefs.VisualShuffle) Random.Shared.Shuffle(choices);
+        else if (Array.IndexOf(choices,preset) is int index && index >= 0)
+            choices = [..choices[(index+1)..],..choices[..(index+1)]];
+        if (queuedMood != null && PresetCatalog.Match(choices,preset,queuedMood) is {} match)
+            choices = [match,..choices.Where(f => f != match)];
+        _ = LoadAhead(request,choices);
+    }
+
+    async Task LoadAhead(Plan request,string[] choices)
+    {
+        foreach (var file in choices)
+        {
+            if (file == request.Current) continue;
+            try
+            {
+                var asset = await Task.Run(() => PresetAsset.Load(file,MilkDrop.UserPresets,ProjectorTexture));
+                if (!ReferenceEquals(projectorPlan,request) || closed || display != request.Display) return;
+                if (asset.Id == display.State.Id || request.AvoidSlow &&
+                    projection.Exclusions.GetValueOrDefault(request.History)?.Contains(asset.Id) == true) continue;
+                queuedFile = file;
+                display.Preload = asset;
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                if (!ReferenceEquals(projectorPlan,request)) return;
+                slow.Add(file);
+            }
+        }
+    }
+
     PresetAsset? Rotate()
     {
-        presetFiles ??= MilkDrop.Rotation(prefs);
+        presetFiles ??= MilkDrop.EligiblePresets(prefs);
         var skip = display?.Connected == true && projection.AvoidSlow ? projection.Exclusions.GetValueOrDefault(HistoryKey) : null;
         if (manualFile != null && !PresetCatalog.Allowed(manualFile,prefs)) manualFile = null;
-        var candidates = manualFile != null ? new[] { manualFile } : presetFiles.ToArray();
+        if (manualFile == null && queuedFile is {} fileAhead && display?.Preload is {} next &&
+            projectorPlan?.Display == display && projectorPlan.Files == presetFiles && projectorPlan.Current == preset &&
+            projectorPlan.Shuffle == prefs.VisualShuffle && projectorPlan.Favorites == prefs.RotateFavorites &&
+            (projectorMood == null || queuedMood?.SequenceEqual(projectorMood) == true) &&
+            !slow.Contains(fileAhead) && skip?.Contains(next.Id) != true && PresetCatalog.Allowed(fileAhead,prefs))
+        {
+            manualPreset = false;
+            projectorMood = null;
+            preset = fileAhead;
+            nextPreset = prefs.VisualSeconds > 0 ? Environment.TickCount64 + prefs.VisualSeconds*1000L : long.MaxValue;
+            return next;
+        }
+        var candidates = manualFile != null ? new[] { manualFile } :
+            prefs.PresetRotation(presetFiles.Where(file => !slow.Contains(file)).ToArray());
         manualPreset = manualFile != null;
         manualFile = null;
         if (prefs.VisualShuffle) Random.Shared.Shuffle(candidates);

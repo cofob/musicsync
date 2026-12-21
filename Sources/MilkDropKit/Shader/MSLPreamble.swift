@@ -23,7 +23,7 @@ enum MSLPreamble {
         float4 blur_min, blur_max, blur_scale, blur_bias; // blur1, blur2, blur3 in x, y, z
         float4 texsize_noise_lq, texsize_noise_mq, texsize_noise_hq, texsize_noise_lq_lite, texsize_noisevol_lq, texsize_noisevol_hq;
         float4 comp_a;       // decay, gamma_adj, echo_zoom, echo_alpha
-        float4 comp_b;       // echo_orient, fshader, 0, 0
+        float4 comp_b;       // echo_orient, fshader, mirror feedback, 0
         float4 comp_flags;   // invert, brighten, darken, solarize
         float4x4 rot[24];    // rot_s1..4, rot_d1..4, rot_f1..4, rot_vf1..4, rot_uf1..4, rot_rand1..4
         float4 texsize_user[\(maxUserTextures)];
@@ -88,7 +88,7 @@ enum MSLPreamble {
     static let internalUniforms: [String: (HType, String)] = {
         var u: [String: (HType, String)] = [:]
         addScalars(&u, "comp_a", ["", "gammaAdj", "echo_zoom", "echo_alpha"])
-        addScalars(&u, "comp_b", ["echo_orientation", "fShader"])
+        addScalars(&u, "comp_b", ["echo_orientation", "fShader", "mirror_feedback"])
         addScalars(&u, "comp_flags", ["invert", "brighten", "darken", "solarize"])
         return u
     }()

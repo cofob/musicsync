@@ -23,6 +23,7 @@ import SwiftUI
         }
         model.system.start()
         model.remote.start()
+        model.projector.start()
         // SIGTERM (`kill`, `pkill`) quits like ⌘Q instead of killing the process mid-sync.
         signal(SIGTERM, SIG_IGN)
         sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)

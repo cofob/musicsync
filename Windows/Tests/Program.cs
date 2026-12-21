@@ -35,6 +35,15 @@ try
     Check(UserPreferences.Read(preferences).LyricAccess == ServiceRule.Allow,"Existing lyrics preference migration");
     Check(UserPreferences.Read(preferences).Bindings["show"] == bindings["show"],"Shortcut preferences");
     Check(UserPreferences.Read(preferences) is { UseLyricsService:true, ShelfOrder:["Most Played","Discover"] },"Preference round trip");
+    snapshotPrefs.FavoritePresets.Add("Aurora");
+    snapshotPrefs.RotateFavorites = true;
+    UserPreferences.Write(preferences,snapshotPrefs);
+    var restoredPrefs = UserPreferences.Read(preferences);
+    Check(restoredPrefs.PresetRotation(["sky.milk","Pack/aurora.milk"]) is ["Pack/aurora.milk"],"Favorite presets survive restarts and moves");
+    Check(restoredPrefs.PresetRotation(["safe.milk"]) is ["safe.milk"],"Unavailable favorites fall back to eligible presets");
+    restoredPrefs.RotateFavorites = false;
+    Check(restoredPrefs.PresetRotation(["sky.milk","aurora.milk"]).Length == 2,"All presets remain available");
+    if (args.Contains("--preferences-only")) { Console.WriteLine("Passed preference and preset rotation checks."); return; }
     Check(TrackColumns.Normalize(["artist","artist","unknown"]).SequenceEqual(["title","artist"]),"Repair stale column keys");
     var parsed = Song.Parse(System.Text.Json.Nodes.JsonNode.Parse("""{"id":"a","title":"A","size":5689000000,"bitRate":128,"path":"Music/a.mp3"}""")!);
     Check(parsed.Size == 5689000000 && parsed.Location == null && parsed.BitRate == 128 && parsed.ServerPath == "Music/a.mp3","Server song metadata");

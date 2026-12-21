@@ -34,6 +34,17 @@ sealed partial class MainWindow
         SavePreferences();
     }
 
+    void ToggleFavoritePreset(string name)
+    {
+        if (!prefs.FavoritePresets.Add(name)) prefs.FavoritePresets.Remove(name);
+        if (prefs.RotateFavorites)
+        {
+            if (prefs.FavoritePresets.Count == 0) prefs.RotateFavorites = false;
+            RefreshRotation();
+        }
+        SavePreferences();
+    }
+
     void ReloadPresets()
     {
         RefreshRotation();
@@ -137,7 +148,6 @@ sealed partial class MainWindow
             visualBar.SizeChanged += (_,_) => FitVisualizer();
             var content = new StackPanel { Children = { Detail,Controls,visualBar } };
             PlaybackPanel.Child = content;
-            PlaybackPanel.CornerRadius = new(22);
             PlaybackPanel.PointerEntered += (_,_) => { overDock = true; WakeOverlay(); };
             PlaybackPanel.PointerExited += (_,_) => { overDock = false; LastMove = Environment.TickCount64; };
             StylePlaybackPanel(false);
@@ -159,6 +169,9 @@ sealed partial class MainWindow
         void StylePlaybackPanel(bool visual)
         {
             bool card = visual && !compact;
+            // A rounded WinUI border clips its children even when transparent.
+            // Only the visualizer card has an inset around the title and controls.
+            PlaybackPanel.CornerRadius = new(card ? 22 : 0);
             visualBar.Visibility = visual ? Visibility.Visible : Visibility.Collapsed;
             PlaybackPanel.Background = card ? new SolidColorBrush(Color.FromArgb(188,10,10,14)) : Clear;
             PlaybackPanel.BorderBrush = Glass(38);
@@ -173,7 +186,7 @@ sealed partial class MainWindow
             artist.FontSize = card ? 13 : compact ? 13 : 15;
             artist.TextAlignment = card ? TextAlignment.Center : TextAlignment.Left;
             marquee.HorizontalContentAlignment = card ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-            Scrub.Margin = new(0,compact || card ? 1 : 7,0,0);
+            Scrub.Margin = new(2,compact || card ? 1 : 7,2,0);
             Grid.SetColumn(star,card ? 0 : 1);
             Grid.SetColumn((FrameworkElement)titleRow.Children[0],card ? 1 : 0);
             titleRow.ColumnDefinitions[0].Width = card ? new GridLength(38) : new(1,GridUnitType.Star);
@@ -432,6 +445,20 @@ sealed partial class MainWindow
             var menu = new MenuFlyout();
             var options = menu.Items;
             Option(options,"Browse presets…",BrowsePresets,"\uE8A9");
+            if (visual.Current is { } path)
+            {
+                string name = Path.GetFileNameWithoutExtension(path);
+                bool favorite = host.prefs.FavoritePresets.Contains(name);
+                Option(options,favorite ? "Remove preset from favorites" : "Add preset to favorites",
+                    () => host.ToggleFavoritePreset(name),favorite ? "\uE735" : "\uE734");
+            }
+            if (host.prefs.FavoritePresets.Count > 0)
+                Check(options,"Rotate favorites only",host.prefs.RotateFavorites,on =>
+                {
+                    host.prefs.RotateFavorites = on;
+                    host.RefreshRotation();
+                    host.SavePreferences();
+                });
             Option(options,"Random preset",visual.RandomPreset,"\uE8B1");
             options.Add(new MenuFlyoutSeparator());
             RotationOptions(options);

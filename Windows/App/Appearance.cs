@@ -33,6 +33,7 @@ sealed partial class MainWindow
         public static readonly SolidColorBrush EmptyCover = Pair(0xfde7ec,0x44333e);
         public static readonly SolidColorBrush Preferences = Pair(0xf8f8fa,0x202024);
         public static readonly SolidColorBrush Panel = Pair(0xefeff4,0x29292e);
+        public static readonly SolidColorBrush PanelHover = Pair(0xe5e5ec,0x37373d);
         public static readonly SolidColorBrush PanelSelection = Pair(0xdadae3,0x48484e);
         public static readonly SolidColorBrush Group = Pair(0xffffff,0x2d2d32);
         public static readonly SolidColorBrush Tray = Pair(0xfcfcfd,0x303037);

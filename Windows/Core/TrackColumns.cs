@@ -6,9 +6,9 @@ public static class TrackColumns
 {
     public record Column(string Key,string Name,int Width,int Weight = 0);
     public static readonly Column[] All = [
-        new("track","Track",59),new("title","Title",186,5),new("artist","Artist",112,3),
-        new("album","Album",112,3),new("time","Time",62),new("plays","Plays",64),
-        new("rating","Rating",138),new("star","Favorite",42),new("genre","Genre",89,2),
+        new("track","Track",59),new("title","Title",148,5),new("artist","Artist",90,3),
+        new("album","Album",90,3),new("time","Time",62),new("plays","Plays",64),
+        new("rating","Rating",138),new("star","Favorite",42),new("genre","Genre",72,2),
         new("year","Year",62),new("added","Date added",109),new("bitRate","Bit rate",89),new("size","Size",87)];
     public static readonly string[] Defaults = ["title","time","artist","album","genre","star","rating","plays"];
 

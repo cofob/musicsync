@@ -10,7 +10,6 @@ namespace MusicSync;
 sealed partial class MainWindow
 {
     Projector? display;
-    Discovery? discovery;
     int displayOutput, modeIndex, quality, projectorPalette;
     long nextPreset;
     readonly HashSet<string> slow = [];
@@ -53,9 +52,11 @@ sealed partial class MainWindow
     async Task StopDisplay()
     {
         if (display == null) return;
+        projectorPlan = null;
+        queuedFile = null;
+        videoSender?.Dispose();
+        videoSender = null;
         var old = display;
-        discovery?.Dispose();
-        discovery = null;
         display = null;
         nextPreset = 0;
         projectedSong = preset = manualFile = null;
@@ -79,18 +80,22 @@ sealed partial class MainWindow
         PlaybackHook(playing);
         bool due = playing && Environment.TickCount64 >= nextPreset && !PlaybackVisuals().Any(v => v.Held) &&
             (!following || !manualPreset && preset != null && slow.Contains(preset));
+        // Give a late GPU a bounded grace period on timed changes only.
+        if (due && nextPreset > 0 && display.Preload is {} next && display.PreparedId != next.Id &&
+            Environment.TickCount64 - nextPreset < 2000) due = false;
         if (modeIndex == 2 && (nextPreset == 0 || due)) asset = Rotate();
         var mode = modeIndex == 2 && asset == null ? "spectrum" : Modes[modeIndex];
         var caption = Caption();
         display.State = new(playing,caption.Text,mode,quality-1,displayOutput != 0,asset, Idle:projection.Idle, Awake:projection.Awake,
             Limit:prefs.ReduceFlashing,Blend:prefs.BlendPresets ? prefs.BlendSeconds : 0,
             Peaks:prefs.VisualPeaks,Segmented:prefs.VisualSegments,Falloff:prefs.VisualFalloff,
-            CaptionSeconds:caption.Seconds,Palette:projectorPalette);
+            CaptionSeconds:caption.Seconds,Palette:projectorPalette,VideoWidth:VideoWidth(playing));
+        PlanRotation(display);
     }
 
-    async Task EnableDisplay(IPAddress address)
+    void EnableDisplay(string address)
     {
-        var instance = new Projector(Root,Identity());
+        var instance = new Projector(Identity());
         instance.Connection += connected => DispatcherQueue.TryEnqueue(() =>
         {
             if (display != instance) return;
@@ -98,6 +103,7 @@ sealed partial class MainWindow
             if (connected)
             {
                 projection.Host = instance.ReceiverHost;
+                projection.Fingerprint = instance.Fingerprint;
                 projection.Name = instance.ReceiverName;
                 SaveProjection();
                 _ = SwitchCurrentTrackToMixer();
@@ -106,16 +112,13 @@ sealed partial class MainWindow
         });
         instance.PresetPerformance += (id,heavy,text) => DispatcherQueue.TryEnqueue(() =>
             RecordPerformance(instance,id,heavy,text));
-        try { await instance.Start(address); }
-        catch { await instance.DisposeAsync(); throw; }
         CheckPresets();
         display = instance;
         modeIndex = Math.Clamp(projection.Mode,0,2);
         quality = Math.Clamp(projection.Quality,0,6);
         displayOutput = Math.Clamp(projection.Output,0,2);
         if (mixer != null) mixer.ProjectorOnly = displayOutput == 2;
-        try { discovery = new Discovery(address); }
-        catch (System.Net.NetworkInformation.NetworkInformationException) { metrics = "Use the manual IP address."; }
+        instance.Start(address,projection.Fingerprint);
         if (mixer != null) mixer.Display = display;
     }
 }

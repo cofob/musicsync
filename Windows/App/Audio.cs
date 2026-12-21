@@ -50,10 +50,19 @@ sealed partial class MainWindow
     bool Playing => output?.PlaybackState == PlaybackState.Playing ||
         player.PlaybackSession.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
 
+    void PlayMixer()
+    {
+        // Publish the playing state before the first WASAPI read, including
+        // resume. Otherwise the UI timer can miss the entire prefilled buffer.
+        if (display != null) display.State = display.State with { Playing = true };
+        output?.Play();
+    }
+
     void Pause()
     {
         player.Pause();
         output?.Pause();
+        if (display != null) display.State = display.State with { Playing = false };
         SaveBookmark();
     }
 
@@ -126,6 +135,8 @@ sealed partial class MainWindow
                 output = new WasapiOut(devices.GetDevice(endpoint),AudioClientShareMode.Shared,true,100);
             }
             output.Init(mixer.ToWaveProvider());
+            var deviceClock = output;
+            mixer.OutputMilliseconds = () => deviceClock.GetPosition()*1000.0/deviceClock.OutputWaveFormat.AverageBytesPerSecond;
             output.PlaybackStopped += (_, e) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (token.IsCancellationRequested) return;
@@ -151,7 +162,7 @@ sealed partial class MainWindow
                 Windows.Media.Playback.MediaPlaybackState.Playing or Windows.Media.Playback.MediaPlaybackState.Buffering;
             double offset = switching ? player.PlaybackSession.Position.TotalSeconds : resume;
             mixer.Position = offset;
-            if (start) output.Play();
+            if (start) PlayMixer();
             if (switching) { player.Pause(); player.Source = null; }
             resume = 0;
             status.Text = switching ? "Projector ready · " + song.Title : "WASAPI · " + song.Title;

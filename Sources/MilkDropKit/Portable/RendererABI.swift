@@ -41,6 +41,35 @@ public func destroyRenderer(_ pointer: UnsafeMutableRawPointer?) {
     if let pointer { Engine.fromOpaque(pointer).release() }
 }
 
+// MSG1 contains two desktop-translated GLES passes, followed by the
+// original .milk for equations and a fallback on driver rejection.
+private struct GLESBundle {
+    var bytes: ArraySlice<UInt8>
+    mutating func take(_ n: Int) -> ArraySlice<UInt8>? {
+        guard n >= 0, n <= bytes.count else { return nil }
+        defer { bytes = bytes.dropFirst(n) }
+        return bytes.prefix(n)
+    }
+    mutating func stage() -> TranslatedShader? {
+        guard let size = take(4) else { return nil }
+        guard size.first == 0 else { return nil }
+        let length = size.reduce(0) { $0 * 256 + Int($1) }
+        guard (1...524288).contains(length), let source = take(length), !source.contains(0),
+              let blur = take(1)?.first, blur <= 3,
+              let count = take(1)?.first, count <= 16 else { return nil }
+        let glsl = String(decoding: source, as: UTF8.self)
+        guard glsl.hasPrefix("#version 300 es") else { return nil }
+        var textures: [UserTexture] = []
+        for _ in 0..<count {
+            guard let n = take(1)?.first, n > 0, let name = take(Int(n)),
+                  name.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) else { return nil }
+            textures.append(UserTexture(name: String(decoding: name, as: UTF8.self), wrap: true, filter: true))
+        }
+        // Filter and wrap modes are encoded directly in GLES sampler names.
+        return TranslatedShader(source: glsl, userTextures: textures, blurLevel: Int(blur))
+    }
+}
+
 /// Compilation and texture loading are isolated from the active frame. On
 /// Windows this can run on a worker while the old preset continues playing.
 @_cdecl("md_compile")
@@ -49,14 +78,29 @@ public func compilePreset(_ data: UnsafePointer<UInt8>?, _ count: Int32, _ backe
     guard let data, (1...1_048_576).contains(count), backend == MD_D3D || backend == MD_GLES,
           let output = callbacks?.pointee, let compile = output.compile else { return nil }
     let language: ShaderLanguage = backend == MD_D3D ? .d3d : .gles
-    let text = String(decoding: UnsafeBufferPointer(start: data, count: Int(count)), as: UTF8.self)
+    let input = UnsafeBufferPointer(start: data, count: Int(count))
+    var stages: [TranslatedShader] = []
+    let text: String
+    if backend == MD_GLES && input.starts(with: [77, 83, 71, 49, 0]) {
+        var bundle = GLESBundle(bytes: Array(input).dropFirst(5))
+        guard let warp = bundle.stage(), let comp = bundle.stage(), !bundle.bytes.isEmpty else { return nil }
+        stages = [warp, comp]
+        text = String(decoding: bundle.bytes, as: UTF8.self)
+    } else {
+        text = String(decoding: input, as: UTF8.self)
+    }
     let preset = PresetFile.parse(text, name: "")
     var sizes: [[SIMD2<Float>]] = []
     var fallback = false
     func build(_ source: String, _ stage: ShaderStage) -> TranslatedShader? {
         let pass: Int32 = stage == .warp ? 0 : 1
-        for input in source.isEmpty ? [""] : [source, ""] {
-            guard let shader = try? HLSLTranslator.native(input, stage: stage, language: language),
+        let sources = source.isEmpty ? [""] : [source, ""]
+        // Use the receiver's built-in warp even with older desktop bundles.
+        let localWarp = stage == .warp && source.isEmpty
+        for i in (stages.isEmpty || localWarp ? 0 : -1)..<sources.count {
+            let input = i < 0 ? source : sources[i]
+            let candidate = i < 0 ? stages[Int(pass)] : try? HLSLTranslator.native(input, stage: stage, language: language)
+            guard let shader = candidate,
                   shader.source.withCString({ compile(output.user, pass, $0) != 0 }) else { continue }
             if input != source { fallback = true }
             var dimensions = [SIMD2<Float>]()
@@ -114,6 +158,9 @@ public func renderFrame(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointe
         let values = old ? active.equations.values : plan.mixed
         let vertices = comp ? engine.compVertices(active, blend: blend) : engine.mesh.vertices(alpha: blend)
         var uniforms = ShaderUniforms(engine.shaderFrame(values, active, mins: mins, maxs: maxs, user: active.compiled.sizes[comp ? 1 : 0]))
+        if !comp && plan.old == nil && active.compiled.preset.warp.isEmpty && engine.mesh.reflectsHorizontally {
+            uniforms.compB.z = 1
+        }
         let wrap = (values["wrap"] ?? 1) != 0
         vertices.withUnsafeBufferPointer { buffer in
             withUnsafePointer(to: &uniforms) {

@@ -26,12 +26,12 @@ let package = Package(
             "PresetCyclerTests.swift", "MoodMatchingTests.swift", "PresetLookTests.swift", "FlashReportTests.swift"
         ]),
         .target(name: "Playback", dependencies: ["Support", "VisualizerDSP"], sources: [
-            "PlayQueue.swift", "QueueSnapshot.swift", "QueueSync.swift", "ResumePoint.swift", "Transition.swift", "AutoMix/SongAnalysis.swift", "AutoMix/AutoMix.swift",
+            "Visualizer/ProjectorSchedule.swift", "PlayQueue.swift", "QueueSnapshot.swift", "QueueSync.swift", "ResumePoint.swift", "Transition.swift", "AutoMix/SongAnalysis.swift", "AutoMix/AutoMix.swift",
             "AutoMix/Beat.swift", "AutoMix/Loudness.swift", "AutoMix/Sections.swift", "AutoMix/SignalMath.swift",
             "AutoMix/MoodFrames.swift", "AutoMix/MoodMeter.swift", "AutoMix/AnalysisCache.swift", "Equalizer/EqualizerPreset.swift"
         ]),
         .testTarget(name: "PlaybackTests", dependencies: ["Playback", "Support"], sources: [
-            "QueueTests.swift", "ResumePointTests.swift", "AnalysisTests.swift", "SectionsTests.swift", "MoodTests.swift", "ClickTrack.swift", "Slow.swift"
+            "ProjectorScheduleTests.swift", "QueueTests.swift", "ResumePointTests.swift", "AnalysisTests.swift", "SectionsTests.swift", "MoodTests.swift", "ClickTrack.swift", "Slow.swift"
         ]),
         .target(name: "Remote", dependencies: [.product(name: "Crypto", package: "swift-crypto")], exclude: ["RemoteServer.swift"]),
         .target(name: "Artwork", dependencies: ["Support"]),

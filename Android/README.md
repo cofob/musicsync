@@ -2,16 +2,16 @@
 
 ![Android projector connected to the Windows sender](../docs/projector.png)
 
-The Android receiver runs fullscreen on Android 11 or later with OpenGL ES 3.0. It connects to one Mac or Windows PC on the same LAN. MusicSync sends samples from its own player, the selected preset and the settings it needs to draw. Server jukebox playback and the standalone microphone or other-app visualizer are outside this session.
+The Android receiver runs fullscreen on Android 11 or later with OpenGL ES 3.0. It accepts a connection from one Mac or Windows PC on the same LAN. MusicSync sends samples from its own player, the selected preset and the settings it needs to draw. Server jukebox playback and the standalone microphone or other-app visualizer are outside this session.
 
 ## Pairing
 
-1. Open MusicSync on the Mac or Windows PC. Open **Settings → Projector** and enable it. Allow local network access and incoming TCP connections on port 8687.
-2. Install the APK and open MusicSync on the projector. The first matching desktop discovered over Bonjour fills the address field. You can also enter its LAN IPv4 address or hostname.
-3. Click **Pair a projector** on the desktop. Enter the 12 hexadecimal characters of the certificate prefix and the six-digit pairing code on Android. Click **Connect**. A black screen is normal when music is paused.
+1. Update both apps. The new connection direction requires Android 1.1 and Windows 0.1.2 or the updated macOS build. Open MusicSync on the projector and keep it in the foreground.
+2. On the computer, open **Settings → Projector**. Enable projection on macOS. Select the projector from the mDNS list or enter the IP shown on Android. The desktop initiates TCP 8687 to Android. No inbound TCP rule is needed on the computer.
+3. Check that the same 12 characters appear on both screens. Select **Allow** on the projector, then **Codes match** on the computer. Reject unexpected requests. A black screen is normal when music is paused.
 4. Start playback on the desktop. Use **Settings → Visualizer** and the normal desktop visualizer controls to change the picture. The Mac window can be closed. Press Menu or the D-pad center to open connection settings, and Info for display diagnostics.
 
-Pairing replaces the previous device. **Forget** revokes its display credential. The receiver saves the full TLS certificate fingerprint after pairing. If the desktop address changes, edit the address and reconnect. If its identity changes, enter the new prefix and pair again. Keep the projector on a trusted LAN. Even with **Desktop only**, the paired device receives reconstructable music samples. Only pair a device you control.
+Both devices remember the other device’s TLS certificate. To change computers, choose **Forget computer** on Android. To change projectors, forget the saved projector on the desktop. Keep the projector on a trusted LAN. Even with **Desktop only**, the paired device receives reconstructable music samples. Only pair a device you control.
 
 ## Audio and power
 
@@ -19,7 +19,7 @@ On Windows the player feeds the receiver through its audio mixer. Choose the com
 
 On macOS, Desktop only is the default. Visualizer lead adjusts the sample window in milliseconds. A positive value advances the picture where the Mac has buffered samples ahead. Projector only and Both use a macOS Core Audio tap scoped to MusicSync. Grant audio recording access to MusicSync if asked. Projector only waits for an Android audio write acknowledgement before muting the Mac. The Mac resumes local output when acknowledgements stop. Network and audio hardware delays can make Both audible as an echo.
 
-The receiver stops drawing on pause and releases the keep-awake flag after the configured delay. Android or projector firmware controls actual sleep. If the firmware stops the activity, the wake script may also need to relaunch it. The launcher component is `dev.cofob.projector/.Receiver`.
+On pause, the receiver immediately clears the audio queue and keeps animating the current visualization with silent input. After the configured pause delay (60 seconds by default), it stops drawing and releases the keep-awake flag. Set the delay to zero for immediate blanking. Resume cancels the timer. Disconnect stops drawing immediately. Android or projector firmware controls actual sleep. If the firmware stops the activity, the wake script may also need to relaunch it. The launcher component is `dev.cofob.projector/.Receiver`.
 
 ### Playback scripts
 
@@ -72,16 +72,16 @@ A preset running below 20 FPS for five seconds at the lowest automatic setting, 
 
 ## Protocol and checks
 
-The receiver opens a pinned WSS connection to `_msprojector._tcp` on port 8687. JSON hello v1 exchanges the short-lived pairing code for a projector-only token. Reconnection uses that token. State snapshots carry playback status, mode, caption, asset digest, audio routing and display options. An asset request can only retrieve the currently advertised SHA-256 digest. The decoded package contains the preset followed by zero or more filename and image pairs. Each field starts with a big-endian unsigned 32-bit length.
+Android advertises `_msdisplay._tcp` via DNS-SD. The Mac or PC connects with mutual TLS. Compare the first six bytes of SHA-256 over the desktop and receiver DER certificates in that order. Both sides save the full peer fingerprint. Each frame starts with a signed big-endian 32-bit length. Positive lengths carry UTF-8 JSON, starting with hello v2 and sync 1. A length of −3864 identifies a PCM packet. State snapshots carry playback status, mode, caption, asset digest, audio routing and display options. An asset request can only retrieve the currently advertised SHA-256 digest. The decoded package contains the preset followed by zero or more filename and image pairs. Each field starts with a big-endian unsigned 32-bit length.
 
-Each binary audio message contains a big-endian 64-bit frame counter and 64-bit monotonic send time in milliseconds, then 960 interleaved stereo frames of 48 kHz signed 16-bit little-endian PCM. Counter discontinuities flush buffered samples. Clock round trips estimate packet age. Performance reports identify the rendered asset and report FPS, width, PSS memory, thermal status and failure or overload.
+Each PCM packet has three big-endian 64-bit values. These are the frame counter, monotonic send time and first-sample presentation time in desktop milliseconds. The payload holds 960 interleaved stereo frames at 48 kHz, signed 16-bit little-endian. Counter discontinuities flush buffered samples. Android measures clock offset, round trip, jitter, render time and audio output delay. It requests 40–240 ms of lead and corrects drift gradually. Positive estimated skew means Android expects to play late. Extra processing inside the projector or speakers can still add delay. Performance reports identify the rendered asset and report FPS, width, PSS memory, thermal status and failure or overload.
 
 For hardware acceptance, try all three modes, manual and automatic preset changes, pause/resume, a seek, loss of Wi-Fi and projector sleep. Check audio fallback by disconnecting during projector-only playback. Record `adb shell dumpsys meminfo dev.cofob.projector` while idle, after startup and after two hours of cycling. Compare PSS with the intended 30 MiB idle, 80 MiB active and 120 MiB peak targets. Measure on the target GPU before relying on these budgets.
 
 ## Windows desktop
 
-Open **Settings → Projector**, choose a private IPv4 address and enable the server. Enter the displayed address, certificate prefix and code on Android. Allow TCP 8687 on your private network. If you enable automatic startup, select a new address when your network changes.
+Enable **Connect at startup** to reconnect using the saved address. If the address changes, disconnect and select the projector again.
 
 Projection uses the Windows mixer with FFmpeg. Pairing during a track switches to the mixer and restores the playback position and pause state. Press **Ctrl+T** to open the visualizer. The arrow keys step through presets, **B** opens the preset browser and **F** toggles full screen. Mode and preset changes also reach the receiver. **Ctrl+Shift+T** starts an independent local visualizer for a microphone or system audio.
 
-Under **Settings → Projector**, select a local .exe or .ps1 file and save. PowerShell scripts use the normal Windows execution policy. The same three environment variables as on the Mac are available. The projector server must be enabled for automatic hook execution.
+Under **Settings → Projector**, select a local .exe or .ps1 file and save. PowerShell scripts use the normal Windows execution policy. The same three environment variables as on the Mac are available. The projector connection must be enabled for automatic hook execution.

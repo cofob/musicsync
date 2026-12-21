@@ -132,13 +132,13 @@ JNI(void) METHOD(resize)(JNIEnv*, jclass, jlong ptr, jint w, jint h) {
     engine->width = w;
     engine->height = h;
 }
-JNI(jint) METHOD(load)(JNIEnv* e, jclass, jlong ptr, jstring path, jdouble blend, jboolean custom) {
+JNI(jint) METHOD(load)(JNIEnv* e, jclass, jlong ptr, jstring path, jdouble blend, jboolean custom, jboolean preload) {
     try {
         auto* engine = reinterpret_cast<Engine*>(ptr);
         auto file = pathString(e, path);
         auto folders = engine->assets;
         if (custom) folders.add(file + ".textures");
-        auto status = engine->compiler.poll(engine->scene,file,blend,folders,decode);
+        auto status = engine->compiler.poll(engine->scene,file,blend,folders,decode,preload);
         if (status && !engine->compiler.log.empty()) report(engine->compiler.log.c_str());
         return status;
     } catch (const std::exception& ex) { report(ex.what()); return -1; }
@@ -157,7 +157,7 @@ JNI(void) METHOD(title)(JNIEnv* e, jclass, jlong ptr, jint w, jint h, jbyteArray
     } catch (const std::exception& ex) { report(ex.what()); }
 }
 JNI(jboolean) METHOD(draw)(JNIEnv* e, jclass, jlong ptr, jshortArray pcm, jboolean limit,
-                          jint style, jboolean peaks, jboolean segments, jfloat falloff, jfloat scale, jint palette) {
+                          jint style, jboolean peaks, jboolean segments, jfloat falloff, jfloat scale, jint palette, jboolean fast) {
     auto* engine = reinterpret_cast<Engine*>(ptr);
     if (!engine || !pcm || e->GetArrayLength(pcm) < 4096) return false;
     jshort samples[4096];
@@ -169,6 +169,7 @@ JNI(jboolean) METHOD(draw)(JNIEnv* e, jclass, jlong ptr, jshortArray pcm, jboole
             return engine->scene.classic(engine->stereo,engine->width,engine->height,48000,seconds(),config)
                 && glGetError() == GL_NO_ERROR;
         }
+        engine->gpu.fastFeedback = fast;
         engine->gpu.limitBrightness(limit);
         if (!engine->scene.render(engine->stereo + 2048, engine->width, engine->height, 48000, seconds())) return false;
         return glGetError() == GL_NO_ERROR;

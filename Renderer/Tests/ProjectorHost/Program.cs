@@ -1,5 +1,4 @@
-// End-to-end test fixture. Kestrel listens only on loopback. adb reverse
-// maps the receiver's localhost:8687 to this ephemeral port.
+// Outbound fixture. adb forward maps a loopback port to Android TCP 8687.
 using MusicSync;
 using System.Net;
 using System.Security.Cryptography;
@@ -12,8 +11,7 @@ var cert = X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pfx),
 var root = Directory.CreateTempSubdirectory("ms-projector-").FullName;
 try
 {
-    await using var server = new Projector(root,cert);
-    await server.Start(IPAddress.Loopback,0);
+    await using var server = new Projector(cert);
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
     int reports = 0, failures = 0;
     server.PresetPerformance += (_,failed,metrics) => {
@@ -21,7 +19,12 @@ try
         Interlocked.Increment(ref reports);
         Console.WriteLine($"Performance {metrics} {(failed ? "overload" : "ok")}");
     };
-    Console.WriteLine($"Waiting {new Uri(server.Address).Port} {server.Pin} {server.Pair()}");
+    server.Start("127.0.0.1",port:args.Length > 0 ? int.Parse(args[0]) : 8687);
+    while (server.Code == "") await Task.Delay(100,timeout.Token);
+    Console.WriteLine($"Check {server.Code} on Android and allow. Type the same code here to proceed.");
+    if (!string.Equals(Console.ReadLine(),server.Code,StringComparison.OrdinalIgnoreCase)) return 1;
+    while (!server.CanConfirm) await Task.Delay(100,timeout.Token);
+    server.Confirm();
     while (!server.Connected) await Task.Delay(100,timeout.Token);
     var files = Directory.GetFiles("Sources/MilkDropKit/Resources/Presets","*.milk").Order(StringComparer.Ordinal).ToArray();
     var audio = new float[1764];
@@ -30,7 +33,7 @@ try
     async Task Play(string path, int profile, int seconds, bool limit,string style = "milkdrop",string title = "")
     {
         var asset = style == "milkdrop" ? PresetAsset.Load(path,root,File.ReadAllBytes) : null;
-        server.State = new(true,title,style,profile,Asset:asset,Limit:limit,Blend:.75,
+        server.State = new(true,title,style,profile,Audio:true,Volume:0,Asset:asset,Limit:limit,Blend:.75,
             CaptionSeconds:title.Length == 0 ? 4 : 6.25,Palette:style == "scope" ? 1 : 0);
         Console.WriteLine($"Play {style} {Path.GetFileName(path)} {profile}");
         for (int i = 0; i < 50*seconds; ++i)
@@ -43,7 +46,10 @@ try
                 audio[2*j] = (float)(.45*Math.Sin(440*t)+.18*Math.Sin(5100*t));
                 audio[2*j+1] = (float)(.4*Math.Sin(460*t)*Math.Cos(3*t)+.08*Math.Sin(21000*t));
             }
-            server.Push(audio,stamp);
+            // Vary delivery time without moving the presentation deadline.
+            long deadline = Projector.Clock + 160;
+            if (i % 3 != 0) await Task.Delay((i % 3)*5,timeout.Token);
+            server.Push(audio,stamp,deadline);
             stamp += 960;
         }
     }
@@ -70,10 +76,13 @@ try
         comp_4=`}
         """);
     await Play(quad,5,8,false);
+    bool audible = server.Audible;
+    string timing = server.Timing;
     server.State = new();
     await Task.Delay(500,timeout.Token);
     Console.WriteLine($"{reports} performance reports, {failures} failed or slow");
-    if (reports < 4 || failures > 0) return 1;
+    Console.WriteLine($"Timing {timing}, audio acknowledged {audible}");
+    if (reports < 4 || failures > 0 || !server.Synchronized || !timing.Contains("skew") || !audible) return 1;
     return 0;
 }
 finally { Directory.Delete(root,true); }

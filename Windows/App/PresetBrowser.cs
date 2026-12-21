@@ -20,7 +20,7 @@ sealed partial class MainWindow
             host.CheckPresets();
             browsing = Embedded.Held = true;
             WakeOverlay();
-            Browser = new PresetBrowser(Embedded,() =>
+            Browser = new PresetBrowser(Embedded,host.ToggleFavoritePreset,() =>
             {
                 if (Embedded != null)
                 {
@@ -42,7 +42,7 @@ sealed partial class MainWindow
     sealed class PresetBrowser
     {
         record Entry(string Path,string Name,string Category);
-        sealed record Card(Button Button,Grid Surface,CancellationTokenSource Cancel);
+        sealed record Card(Grid Container,Button Button,Grid Surface,CancellationTokenSource Cancel);
         public readonly Grid Panel = new() { RequestedTheme = ElementTheme.Dark };
         readonly TextBox search = new() { PlaceholderText = "Search presets", CornerRadius = new(9),
             Padding = new(33,6,9,7), VerticalAlignment = VerticalAlignment.Center };
@@ -61,7 +61,8 @@ sealed partial class MainWindow
         readonly Entry[] entries;
         readonly PresetPreview.Keys keys = new();
         Entry[] shown = [];
-        const string All = "All presets";
+        readonly Action<string> toggleFavorite;
+        const string All = "All presets", Favorites = "Favorites";
         string category = All;
         int columns;
         int deferredFocus = -1;
@@ -87,8 +88,9 @@ sealed partial class MainWindow
         public string Query { get => search.Text; set => search.Text = value; }
         public int Loaded { get; private set; }
 
-        public PresetBrowser(MilkDrop viewer,Action close)
+        public PresetBrowser(MilkDrop viewer,Action<string> toggleFavorite,Action close)
         {
+            this.toggleFavorite = toggleFavorite;
             Panel.TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Cycle;
             renderer = viewer;
             closed = close;
@@ -97,7 +99,7 @@ sealed partial class MainWindow
                 : path.StartsWith(MilkDrop.UserPresets+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ? "My presets" : "Built-in";
             entries = MilkDrop.PresetFiles().Select(path => new Entry(path,Path.GetFileNameWithoutExtension(path),Category(path)))
                 .OrderBy(e => e.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
-            var names = entries.Select(e => e.Category).Distinct().Append(All).OrderBy(c => c switch { All => 0,"Built-in" => 1,"My presets" => 2,_ => 3 })
+            var names = entries.Select(e => e.Category).Append(All).Append(Favorites).Distinct().OrderBy(c => c switch { All => 0,Favorites => 1,"Built-in" => 2,"My presets" => 3,_ => 4 })
                 .ThenBy(c => c,StringComparer.CurrentCultureIgnoreCase).ToArray();
             foreach (var name in names)
             {
@@ -109,7 +111,7 @@ sealed partial class MainWindow
                 item.Padding = new(11,8,11,8);
                 item.CornerRadius = new(8);
                 item.BorderThickness = new(0);
-                if (name == All) item.Margin = new(0,0,0,10);
+                if (name == Favorites) item.Margin = new(0,0,0,10);
                 menu.Children.Add(item);
                 categories.Add(name,item);
             }
@@ -214,10 +216,13 @@ sealed partial class MainWindow
                 PresetCatalog.Allowed(e.Path,renderer.Settings) && !renderer.Skipped.Contains(e.Path)).ToArray();
             var total = available.GroupBy(e => e.Category).ToDictionary(g => g.Key,g => g.Count());
             total[All] = available.Length;
+            var favorites = available.Where(e => renderer.Settings.FavoritePresets.Contains(e.Name)).ToArray();
+            total[Favorites] = favorites.Length;
             foreach (var (name,label) in counts) label.Text = total.GetValueOrDefault(name).ToString("N0");
-            shown = category == All ? available : available.Where(e => category == e.Category).ToArray();
+            shown = category == All ? available : category == Favorites ? favorites : available.Where(e => category == e.Category).ToArray();
             empty.Text = renderer.Settings.FilterFlashing && PresetCatalog.Busy && query.Length == 0 ?
-                "Checking presets for flashing…" : "No matching presets";
+                "Checking presets for flashing…" : category == Favorites && query.Length == 0 ?
+                "Star a preset to see it here" : "No matching presets";
             empty.Visibility = shown.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             summary.Text = (shown.Length == 1 ? "1 preset" : $"{shown.Length:N0} presets")+
                 (shown.Length == 0 || viewport.ActualWidth < 325 ? "" : viewport.ActualWidth < 540 ? "  ·  Hover to preview" : "  ·  Hover or use arrow keys to preview  ·  Enter to select")+
@@ -225,7 +230,11 @@ sealed partial class MainWindow
             Resize();
             int index = center ? Array.FindIndex(shown,x => x.Path == renderer.Current) : -1;
             grid.UpdateLayout();
-            if (anchor != null) index = Array.FindIndex(shown,x => x.Path == anchor);
+            if (anchor != null)
+            {
+                index = Array.FindIndex(shown,x => x.Path == anchor);
+                if (index < 0) index = Math.Min(first,shown.Length-1);
+            }
             viewport.ChangeView(null,index < 0 ? 0 : Math.Max(0,index/columns*rowHeight+(preserve ? offset : -viewport.ActualHeight*.32)),null,true);
             if (focused != null) FocusCard(Array.FindIndex(shown,x => x.Path == focused));
             Fill();
@@ -326,11 +335,27 @@ sealed partial class MainWindow
                 b.LostFocus += (_,_) => StopPreview(surface);
                 b.PointerEntered += (_,_) => Hover(surface,entry.Path);
                 b.PointerExited += (_,_) => StopPreview(surface);
-                Canvas.SetLeft(b,i%columns*cellWidth);
-                Canvas.SetTop(b,i/columns*rowHeight);
+                bool favorite = renderer.Settings.FavoritePresets.Contains(entry.Name);
+                var star = Glyph(favorite ? "\uE735" : "\uE734",15);
+                star.Foreground = favorite ? Paint(255,209,87) : White;
+                var mark = IconButton(star,(favorite ? "Remove from favorites · " : "Add to favorites · ")+entry.Name,() =>
+                {
+                    toggleFavorite(entry.Name);
+                    Refresh();
+                });
+                mark.HorizontalAlignment = HorizontalAlignment.Left;
+                mark.VerticalAlignment = VerticalAlignment.Top;
+                mark.Margin = new(10,10,0,0);
+                mark.Background = new SolidColorBrush(Color.FromArgb(190,16,16,20));
+                mark.Width = mark.Height = 30;
+                mark.Padding = new(0);
+                mark.CornerRadius = new(15);
+                var container = new Grid { Children = { b,mark } };
+                Canvas.SetLeft(container,i%columns*cellWidth);
+                Canvas.SetTop(container,i/columns*rowHeight);
                 var token = new CancellationTokenSource();
-                visible[i] = new(b,surface,token);
-                grid.Children.Add(b);
+                visible[i] = new(container,b,surface,token);
+                grid.Children.Add(container);
                 _ = Load(entry.Path,image,wait,token.Token);
             }
             if (deferredFocus >= 0 && visible.TryGetValue(deferredFocus,out var target))
@@ -407,7 +432,7 @@ sealed partial class MainWindow
             StopPreview(card.Surface);
             card.Cancel.Cancel();
             card.Cancel.Dispose();
-            grid.Children.Remove(card.Button);
+            grid.Children.Remove(card.Container);
             visible.Remove(index);
         }
         void ResetCards() { foreach (int i in visible.Keys.ToArray()) Recycle(i); }

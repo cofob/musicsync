@@ -9,37 +9,63 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
-import java.security.*;
-import java.security.cert.*;
-import java.util.concurrent.TimeUnit;
-import javax.net.ssl.*;
-import okhttp3.*;
-import okio.ByteString;
+import android.app.AlertDialog;
+import java.net.*;
+import java.util.Collections;
 import org.json.*;
 
 public final class Receiver extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private Display display;
+    private VideoReceiver video;
+    private int videoWidth;
+    void videoReport(int width,int fps,int queued,int late) {
+        if (socket != null && videoWidth == width)
+            socket.send(new JSONObjectBuilder().add("type","avc").add("width",width).add("fps",fps).add("queued",queued).add("late",late).toString());
+    }
+    private void setVideo(int width) {
+        if (videoWidth == width) return;
+        videoWidth = width;
+        if (width != 0) {
+            display.prepare("");
+            display.stopRendering();
+        }
+        video.configure(width);
+    }
     private TextView overlay, status;
-    private EditText address, pin, code;
+    private Button forget;
     private LinearLayout form;
     private NsdManager discovery;
-    private NsdManager.DiscoveryListener scan;
-    private volatile WebSocket socket;
-    private OkHttpClient client;
+    private NsdManager.RegistrationListener registration;
+    private ProjectorListener listener;
+    private volatile ProjectorListener.Link socket;
+    private ProjectorListener.Link pending;
+    private AlertDialog confirmation;
     private boolean running, playing, diagnostics;
-    private int retry = 1;
+    private String address = "";
+    private long rejectedAt = -10000;
     private String hash = "", rendered = "", metrics = "", caption = "";
     private JSONObject state;
     private AudioTrack audio;
-    private long lastStamp;
+    private volatile Playout playout;
+    private boolean scheduled;
+    private int probes;
     private volatile long lastPacket;
     private long lastReady;
-    private volatile long clockOffset = Long.MIN_VALUE;
     private long lastSync;
-    private final Runnable sleep =
-        () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private boolean animatingPause;
+    private void cancelPause() {
+        animatingPause = false;
+        ui.removeCallbacks(finishPause);
+    }
+    private final Runnable finishPause = () -> {
+        animatingPause = false;
+        Choreographer.getInstance().removeFrameCallback(this.frame);
+        display.stopRendering();
+        setVideo(0);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    };
 
     @Override
     public void onCreate(Bundle b) {
@@ -47,8 +73,11 @@ public final class Receiver extends Activity {
         prefs = getSharedPreferences("projector", MODE_PRIVATE);
         FrameLayout root = new FrameLayout(this);
         display = new Display(this);
+        playout = new Playout(ui, display, this::ready);
         root.addView(display);
         root.addView(display.classic);
+        video = new VideoReceiver(this);
+        root.addView(video);
         overlay = new TextView(this);
         overlay.setTextColor(Color.WHITE);
         overlay.setTextSize(26);
@@ -61,29 +90,23 @@ public final class Receiver extends Activity {
         form.setBackgroundColor(0xee101218);
         form.setPadding(30, 8, 30, 8);
         status = new TextView(this);
-        status.setText("MusicSync  •  Projector settings on your computer");
+        status.setText("MusicSync  •  Starting projector…");
+        status.setTextSize(20);
         status.setTextColor(Color.WHITE);
+        status.setPadding(20, 20, 20, 20);
         form.addView(status);
-        address = field("Computer IP address or hostname", "host");
-        pin = field("Certificate prefix", "pin");
-        code = field("Pairing code", "");
-        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        Button pair = new Button(this);
-        pair.setText("Connect");
-        pair.setOnClickListener(v -> {
-            String prefix = pin.getText().toString().trim().toLowerCase(java.util.Locale.US);
-            String host = address.getText().toString().trim();
-            if (!prefix.matches("[a-f0-9]{12}|[a-f0-9]{64}") || !host.matches("[a-zA-Z0-9.:-]+")) {
-                status.setText("Check the computer address and certificate prefix");
-                return;
-            }
-            if (!prefix.equals(prefs.getString("pin", "")) || code.length() > 0)
-                prefs.edit().remove("token").apply();
-            prefs.edit().putString("host", host).putString("pin", prefix).apply();
-            disconnect();
-            connect();
-        });
-        form.addView(pair);
+        forget = new Button(this);
+        forget.setText("Forget computer");
+        forget.setVisibility(View.GONE);
+        forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Forget this computer?")
+            .setMessage("Playback will stop. You can then pair another computer.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Forget", (dialog, which) -> {
+                prefs.edit().remove("desktopPin").remove("desktopName").apply();
+                disconnect();
+                waiting();
+            }).show());
+        form.addView(forget);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(form);
         root.addView(scroll,
@@ -93,15 +116,6 @@ public final class Receiver extends Activity {
         root.setOnClickListener(v -> options());
         discovery = getSystemService(NsdManager.class);
         new Thread(this::textures, "Textures").start();
-    }
-
-    private EditText field(String hint, String key) {
-        EditText edit = new EditText(this);
-        edit.setHint(hint);
-        edit.setSingleLine();
-        edit.setText(prefs.getString(key, ""));
-        form.addView(edit);
-        return edit;
     }
 
     private void textures() {
@@ -125,10 +139,8 @@ public final class Receiver extends Activity {
 
     private void options() {
         form.setVisibility(form.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-        if (form.isShown())
-            address.requestFocus();
-        else
-            hideKeyboard();
+        if (form.isShown()) forget.requestFocus();
+        else hideKeyboard();
     }
     private void hideKeyboard() {
         form.clearFocus();
@@ -153,16 +165,18 @@ public final class Receiver extends Activity {
         running = true;
         display.onResume();
         getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
-        if (prefs.contains("token")) {
-            form.setVisibility(View.GONE);
-            connect();
-        } else
-            discover();
+        startReceiver();
     }
     @Override
     protected void onPause() {
         running = false;
-        stopScan();
+        ui.removeCallbacks(restart);
+        if (registration != null) {
+            try { discovery.unregisterService(registration); } catch (RuntimeException ignored) {}
+            registration = null;
+        }
+        if (listener != null) listener.close();
+        listener = null;
         disconnect();
         display.onPause();
         super.onPause();
@@ -173,156 +187,176 @@ public final class Receiver extends Activity {
         if (running && level >= TRIM_MEMORY_RUNNING_LOW)
             display.memoryPressure();
     }
-    private void discover() {
-        if (scan != null)
-            return;
-        scan = new NsdManager.DiscoveryListener() {
-            public void onDiscoveryStarted(String t) {}
-            public void onDiscoveryStopped(String t) {}
-            public void onStartDiscoveryFailed(String t, int e) {}
-            public void onStopDiscoveryFailed(String t, int e) {}
-            public void onServiceLost(NsdServiceInfo s) {}
-            public void onServiceFound(NsdServiceInfo s) {
-                discovery.resolveService(s, new NsdManager.ResolveListener() {
-                    public void onResolveFailed(NsdServiceInfo i, int e) {}
-                    public void onServiceResolved(NsdServiceInfo i) {
-                        ui.post(() -> {
-                            if (address.length() == 0 && i.getHost() != null)
-                                address.setText(i.getHost().getHostAddress());
-                        });
+    private void waiting() {
+        String name = prefs.getString("desktopName", "");
+        status.setText("MusicSync   •   " + Build.MODEL + "\n" +
+            (name.isEmpty() ? "Open Settings → Projector on your computer.\nChoose this device and compare the code."
+                            : "Waiting for " + name) + "\n" + address);
+        forget.setVisibility(prefs.contains("desktopPin") ? View.VISIBLE : View.GONE);
+        form.setVisibility(View.VISIBLE);
+    }
+
+    private void advertise() {
+        if (registration != null) return;
+        NsdServiceInfo service = new NsdServiceInfo();
+        service.setServiceType(ProjectorListener.SERVICE);
+        service.setServiceName("MusicSync " + Build.MODEL);
+        service.setPort(ProjectorListener.PORT);
+        service.setAttribute("v","2");
+        registration = new NsdManager.RegistrationListener() {
+            public void onServiceRegistered(NsdServiceInfo info) {}
+            public void onRegistrationFailed(NsdServiceInfo info, int error) {
+                ui.post(() -> {
+                    if (registration == this) {
+                        registration = null;
+                        if (running) ui.postDelayed(() -> { if (running && listener != null) advertise(); }, 5000);
                     }
                 });
             }
+            public void onServiceUnregistered(NsdServiceInfo info) {}
+            public void onUnregistrationFailed(NsdServiceInfo info, int error) {}
         };
-        discovery.discoverServices("_msprojector._tcp.", NsdManager.PROTOCOL_DNS_SD, scan);
-    }
-    private void stopScan() {
-        if (scan != null) {
-            try {
-                discovery.stopServiceDiscovery(scan);
-            } catch (IllegalArgumentException ignored) {
-            }
-            scan = null;
-        }
+        try { discovery.registerService(service, NsdManager.PROTOCOL_DNS_SD, registration); }
+        catch (RuntimeException ex) { registration = null; }
     }
 
-    private final Runnable reconnect = this::connect;
-    private void connect() {
-        if (!running || socket != null)
-            return;
-        ui.removeCallbacks(reconnect);
-        String expected = prefs.getString("pin", "");
-        String auth = prefs.getString("token", code.getText().toString().trim());
-        status.setText("Connecting…");
+    private static String addresses() {
+        StringBuilder text = new StringBuilder();
         try {
-            Pin trust = new Pin(expected);
-            SSLContext tls = SSLContext.getInstance("TLS");
-            tls.init(null, new TrustManager[] {trust}, null);
-            client = new OkHttpClient.Builder()
-                         .sslSocketFactory(tls.getSocketFactory(), trust)
-                         .hostnameVerifier((name, session) -> trust.full != null)
-                         .proxy(java.net.Proxy.NO_PROXY)
-                         .followRedirects(false)
-                         .pingInterval(5, TimeUnit.SECONDS)
-                         .build();
-            HttpUrl endpoint =
-                new HttpUrl.Builder().scheme("https").host(prefs.getString("host", "")).port(8687).build();
-            socket =
-                client.newWebSocket(new Request.Builder().url(endpoint).build(), new WebSocketListener() {
-                    @Override
-                    public void onOpen(WebSocket ws, Response r) {
-                        ws.send(new JSONObjectBuilder()
-                                    .add("type", "hello")
-                                    .add("v", 1)
-                                    .add("auth", auth)
-                                    .add("name", Build.MODEL)
-                                    .toString());
+            for (NetworkInterface nic : Collections.list(NetworkInterface.getNetworkInterfaces()))
+                for (InetAddress ip : Collections.list(nic.getInetAddresses()))
+                    if (ip.isSiteLocalAddress() && ip instanceof Inet4Address) {
+                        if (text.length() > 0) text.append("   •   ");
+                        text.append(ip.getHostAddress());
                     }
-                    @Override
-                    public void onMessage(WebSocket ws, String text) {
-                        if (socket != ws)
-                            return;
-                        try {
-                            JSONObject msg = new JSONObject(text);
-                            if ("asset".equals(msg.optString("type")))
-                                savePreset(msg);
-                            ui.post(() -> {
-                                if (socket == ws)
-                                    receive(msg, trust.full);
-                            });
-                        } catch (Exception ex) {
-                            ws.cancel();
-                        }
-                    }
-                    @Override
-                    public void onMessage(WebSocket ws, ByteString bytes) {
-                        if (socket == ws && bytes.size() == 3856)
-                            pcm(ws, bytes.toByteArray());
-                    }
-                    @Override
-                    public void onFailure(WebSocket ws, Throwable e, Response response) {
-                        lost(ws, e.getMessage());
-                    }
-                    @Override
-                    public void onClosing(WebSocket ws, int c, String reason) {
-                        lost(ws, reason);
-                    }
-                });
-        } catch (Exception ex) {
-            status.setText(ex.getMessage());
-            form.setVisibility(View.VISIBLE);
-        }
+        } catch (Exception ignored) {}
+        return text.toString();
     }
 
-    private static final class Pin implements X509TrustManager {
-        final String expected;
-        volatile String full;
-        Pin(String prefix) {
-            expected = prefix;
+    private final Runnable restart = this::startReceiver;
+    private void startReceiver() {
+        if (!running || listener != null) return;
+        final class Callbacks implements ProjectorListener.Events {
+            final ProjectorListener owner = new ProjectorListener(this);
+            public void listening() {
+                String hosts = addresses();
+                ui.post(() -> {
+                    if (listener != owner) return;
+                    address = hosts;
+                    waiting();
+                    advertise();
+                });
+            }
+            public void unavailable() {
+                ui.post(() -> {
+                    if (listener != owner) return;
+                    listener = null;
+                    status.setText("Unable to start projector. Retrying…");
+                    form.setVisibility(View.VISIBLE);
+                    ui.postDelayed(restart, 5000);
+                });
+            }
+            public void request(ProjectorListener.Link link, String name, String pin, String code) {
+                ui.post(() -> {
+                    if (listener != owner) { link.decide(false); return; }
+                    String saved = prefs.getString("desktopPin", "");
+                    if (!saved.isEmpty()) {
+                        if (saved.equals(pin)) accept(link, prefs.getString("desktopName", name), pin);
+                        else link.decide(false);
+                        return;
+                    }
+                    if (SystemClock.elapsedRealtime() - rejectedAt < 5000) { link.decide(false); return; }
+                    pending = link;
+                    confirmation = new AlertDialog.Builder(Receiver.this)
+                        .setTitle("Pair with " + name + "?")
+                        .setMessage("Allow only if your computer shows this code\n\n" +
+                            code.substring(0,4) + "  " + code.substring(4,8) + "  " + code.substring(8))
+                        .setNegativeButton("Reject", (d, w) -> reject(link))
+                        .setPositiveButton("Allow", (d, w) -> accept(link, name, pin))
+                        .setOnCancelListener(d -> reject(link)).show();
+                    confirmation.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+                });
+            }
+            public void closed(ProjectorListener.Link link) {
+                ui.post(() -> {
+                    if (pending == link) reject(link);
+                    if (socket == link) { disconnect(); waiting(); }
+                });
+            }
+            public void message(ProjectorListener.Link link, JSONObject msg) throws Exception {
+                if (socket != link) return;
+                long arrival = SystemClock.elapsedRealtime();
+                if ("asset".equals(msg.optString("type"))) savePreset(msg);
+                if ("ping".equals(msg.optString("type"))) { link.send("{\"type\":\"pong\"}"); return; }
+                ui.post(() -> { if (socket == link) receive(msg, arrival); });
+            }
+            public void video(ProjectorListener.Link link, byte[] frame,long sent,long at) {
+                long now = SystemClock.elapsedRealtime();
+                if (socket == link) video.submit(frame,at == 0 ? now : playout.clock.deadline(sent,at,now,1000));
+            }
+            public void audio(ProjectorListener.Link link, byte[] block) {
+                long arrival = SystemClock.elapsedRealtime();
+                ui.post(() -> {
+                    if (socket != link || state == null || !state.optBoolean("playing")) return;
+                    if (!playing) apply(); // First packet after a buffering gap.
+                    pcm(block, arrival);
+                });
+            }
         }
-        public X509Certificate[] getAcceptedIssuers() {
-            return new X509Certificate[0];
-        }
-        public void checkClientTrusted(X509Certificate[] chain, String type) throws CertificateException {
-            throw new CertificateException();
-        }
-        public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
-            String digest = ByteString.of(chain[0].getEncoded()).sha256().hex();
-            if (expected.length() < 12 || !digest.startsWith(expected))
-                throw new CertificateException("Certificate mismatch");
-            full = digest;
-        }
+        listener = new Callbacks().owner;
+        listener.start();
     }
-    private void lost(WebSocket ws, String reason) {
-        ui.post(() -> {
-            if (socket != ws)
-                return;
-            disconnect();
-            status.setText("Disconnected • " + reason);
-            if (running && prefs.contains("token")) {
-                ui.postDelayed(reconnect, retry * 1000L);
-                retry = Math.min(30, retry * 2);
-            } else
-                form.setVisibility(View.VISIBLE);
-        });
+
+    private void reject(ProjectorListener.Link link) {
+        if (pending != link) return;
+        pending = null;
+        rejectedAt = SystemClock.elapsedRealtime();
+        if (confirmation != null) confirmation.dismiss();
+        confirmation = null;
+        link.decide(false);
     }
+
+    private void accept(ProjectorListener.Link link, String name, String pin) {
+        if (!running || link.socket.isClosed() || (pending != link && !prefs.contains("desktopPin"))) {
+            link.decide(false);
+            return;
+        }
+        pending = null;
+        confirmation = null;
+        prefs.edit().putString("desktopPin", pin).putString("desktopName", name).apply();
+        socket = link;
+        scheduled = true;
+        lastReady = 0;
+        playout = new Playout(ui, display, this::ready);
+        status.setText("Connected to " + name + "\n" + address + "\nMenu to hide");
+        forget.setVisibility(View.VISIBLE);
+        hideKeyboard();
+        form.setVisibility(View.GONE);
+        link.decide(true);
+        probes = 3;
+        probe.run();
+    }
+
     private void disconnect() {
-        ui.removeCallbacks(reconnect);
-        WebSocket old = socket;
+        if (pending != null) reject(pending);
+        ProjectorListener.Link old = socket;
         socket = null;
-        clockOffset = Long.MIN_VALUE;
-        if (old != null)
-            old.cancel();
-        if (client != null) {
-            client.connectionPool().evictAll();
-            client.dispatcher().executorService().shutdown();
-            client = null;
-        }
+        scheduled = false;
+        ui.removeCallbacks(probe);
+        if (old != null) old.cancel();
         state = null;
+        upcoming = "";
+        display.prepare("");
         hash = "";
         idle();
     }
 
+    private String upcoming = "";
+    void prepared(String path, boolean ready) {
+        if (socket == null || upcoming.isEmpty() || !preset(upcoming).getPath().equals(path)) return;
+        socket.send(new JSONObjectBuilder().add("type","prepared").add("id",upcoming)
+            .add("ok",ready ? 1 : 0).toString());
+    }
     private File preset(String id) {
         return new File(getCacheDir(), id + ".milk");
     }
@@ -334,35 +368,25 @@ public final class Receiver extends Activity {
         Assets.store(preset(id), bytes);
     }
 
-    private void receive(JSONObject msg, String fingerprint) {
+    private void receive(JSONObject msg, long arrival) {
         switch (msg.optString("type")) {
-            case "denied":
-                prefs.edit().remove("token").apply();
-                disconnect();
-                form.setVisibility(View.VISIBLE);
-                status.setText("Pair again on the computer");
-                return;
             case "clock": {
-                long now = SystemClock.elapsedRealtime(), sent = msg.optLong("sent");
-                if (now >= sent && now - sent < 150)
-                    clockOffset = (sent + now) / 2 - msg.optLong("mac");
+                if (playout.clock.sample(msg.optLong("sent", -1), msg.optLong("mac", -1), arrival))
+                    reportTiming();
                 return;
             }
-            case "hello":
-                SharedPreferences.Editor edit = prefs.edit().putString("pin", fingerprint);
-                if (msg.has("token"))
-                    edit.putString("token", msg.optString("token"));
-                edit.apply();
-                pin.setText(fingerprint);
-                code.setText("");
-                status.setText("Connected • Menu to hide");
-                hideKeyboard();
-                form.setVisibility(View.GONE);
-                syncClock();
-                retry = 1;
-                stopScan();
+            case "prepare": {
+                String id = msg.optString("id", "");
+                if (!id.matches("[a-f0-9]{64}") || id.equals(hash)) return;
+                upcoming = id;
+                File file = preset(id);
+                display.prepare(file.isFile() ? file.getPath() : "");
+                if (!file.isFile()) socket.send(new JSONObjectBuilder().add("type","asset").add("id",id).toString());
                 return;
+            }
             case "asset":
+                if (!upcoming.isEmpty() && upcoming.equals(msg.optString("id")))
+                    display.prepare(preset(upcoming).getPath());
                 if (state != null && hash.equals(msg.optString("id")))
                     apply();
                 return;
@@ -371,6 +395,10 @@ public final class Receiver extends Activity {
                 hash = msg.optString("id", "");
                 if (!hash.matches("[a-f0-9]{64}"))
                     hash = "";
+                if (hash.equals(upcoming)) {
+                    upcoming = "";
+                    display.prepare("");
+                }
                 if (!hash.isEmpty() && !preset(hash).exists())
                     socket.send(new JSONObjectBuilder().add("type", "asset").add("id", hash).toString());
                 apply();
@@ -381,21 +409,31 @@ public final class Receiver extends Activity {
             idle();
             return;
         }
-        ui.removeCallbacks(sleep);
+        int requestedWidth = state.optInt("videoWidth",0);
+        if (requestedWidth != 640 && requestedWidth != 854 && requestedWidth != 1280) requestedWidth = 0;
+        boolean hasVisual = videoWidth == 0 && (playing || animatingPause);
+        setVideo(requestedWidth);
+        cancelPause();
         if (state.optBoolean("awake", true))
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         File file = preset(hash);
-        if (!hash.isEmpty() && !file.isFile() && playing)
-            return;
-        rendered = hash;
-        display.configure(state, !hash.isEmpty() && file.isFile() ? file.getPath() : "");
-        caption = state.optString("mode").equals("milkdrop") ? "" : state.optString("caption");
-        label();
-        boolean audible = state.optBoolean("audio");
-        sound(audible, (float) state.optDouble("volume", 1));
+        sound(state.optBoolean("audio"), (float) state.optDouble("volume", 1));
+        // A new track can resume before the new preset finishes downloading.
+        // Keep the previous renderer and start consuming PCM immediately.
+        boolean available = !hash.isEmpty() && file.isFile();
+        if (videoWidth != 0) {
+            caption = state.optString("mode").equals("milkdrop") ? "" : state.optString("caption");
+            label();
+        } else if (!hasVisual || available || hash.isEmpty()) {
+            rendered = hash;
+            display.configure(state, available ? file.getPath() : "");
+            caption = state.optString("mode").equals("milkdrop") ? "" : state.optString("caption");
+            label();
+        }
         if (!playing) {
+            Choreographer.getInstance().removeFrameCallback(frame);
             playing = true;
             lastPacket = SystemClock.elapsedRealtime();
             display.resetStats(3);
@@ -404,32 +442,61 @@ public final class Receiver extends Activity {
         }
     }
     private void idle() {
-        boolean wasPlaying = playing;
+        // A paused state can arrive again on a settings or asset update.
+        // Leave the original deadline intact. Disconnect clears state first.
+        if (!playing && state != null) return;
         playing = false;
         Choreographer.getInstance().removeFrameCallback(frame);
         ui.removeCallbacks(stats);
-        display.stopRendering();
-        display.flush();
+        playout.reset(null);
         sound(false, 0);
-        ui.removeCallbacks(sleep);
-        if (state != null && wasPlaying && state.optBoolean("awake", true))
-            ui.postDelayed(sleep, state.optInt("idle", 60) * 1000L);
-        else
-            sleep.run();
+        cancelPause();
+        // reset() clears queued samples and the renderer's PCM ring. Keep the
+        // existing preset running without an AudioTrack or packet watchdog.
+        int seconds = state == null ? 0 : Math.min(600, state.optInt("idle", 60));
+        if (seconds > 0) {
+            animatingPause = true;
+            Choreographer.getInstance().postFrameCallback(frame);
+            ui.postDelayed(finishPause, seconds * 1000L);
+        } else
+            finishPause.run();
         caption = "";
         label();
+    }
+    private final Runnable probe = new Runnable() {
+        public void run() {
+            if (socket == null) return;
+            syncClock();
+            if (--probes > 0) ui.postDelayed(this, 160);
+        }
+    };
+    private void reportTiming() {
+        SyncClock c = playout.clock;
+        if (!scheduled || socket == null || !c.valid(SystemClock.elapsedRealtime())) return;
+        int render = display.renderDelay(), sound = playout.audioDelay();
+        socket.send(new JSONObjectBuilder().add("type", "timing").add("rtt", c.rtt)
+                    .add("jitter", c.variation()).add("render", render).add("audio", sound)
+                    .add("skew", playout.audioSkew()).add("buffer",c.buffer(SystemClock.elapsedRealtime())).add("lead", c.lead(render, sound)).toString());
+        if (diagnostics) label();
     }
     private void syncClock() {
         lastSync = SystemClock.elapsedRealtime();
         socket.send(new JSONObjectBuilder().add("type", "clock").add("sent", lastSync).toString());
     }
     private void label() {
-        overlay.setText(diagnostics ? metrics + "\n" + caption : caption);
+        SyncClock c = playout.clock;
+        String sync = scheduled && c.valid(SystemClock.elapsedRealtime()) ?
+            "\nRTT " + c.rtt + " ms • jitter " + c.variation() + " ms • lead " +
+            c.lead(display.renderDelay(), playout.audioDelay()) + " ms" : "";
+        if (!sync.isEmpty() && playout.audioSkew() != null)
+            sync += " • est. skew " + playout.audioSkew() + " ms";
+        overlay.setText(diagnostics ? metrics + sync + "\n" + caption : caption);
     }
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
         public void doFrame(long vsync) {
-            if (!playing) return;
-            display.tick(vsync);
+            if (!playing && !animatingPause) return;
+            if (playing) playout.frame(SystemClock.elapsedRealtime());
+            if (videoWidth == 0) display.tick(vsync);
             Choreographer.getInstance().postFrameCallback(this);
         }
     };
@@ -437,13 +504,16 @@ public final class Receiver extends Activity {
         public void run() {
             if (!playing)
                 return;
-            if (SystemClock.elapsedRealtime() - lastPacket > 4500) {
-                socket.cancel();
+            if (videoWidth == 0 && SystemClock.elapsedRealtime() - lastPacket > 4500) {
+                // Track decoding can pause PCM while TLS pings still arrive.
+                // The socket read timeout handles a lost connection separately.
+                idle();
                 return;
             }
-            if (SystemClock.elapsedRealtime() - lastSync > 10000 || clockOffset == Long.MIN_VALUE)
+            if (SystemClock.elapsedRealtime() - lastSync >= 4000 || !playout.clock.valid(SystemClock.elapsedRealtime()))
                 syncClock();
-            display.measure();
+            reportTiming();
+            if (videoWidth == 0) display.measure();
             ui.postDelayed(this, 2000);
         }
     };
@@ -464,6 +534,7 @@ public final class Receiver extends Activity {
     }
     private synchronized void sound(boolean enabled, float volume) {
         if (!enabled && audio != null) {
+            playout.reset(null);
             audio.pause();
             audio.flush();
             audio.release();
@@ -477,39 +548,38 @@ public final class Receiver extends Activity {
                                                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                                 .build())
+                            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                             .setBufferSizeInBytes(Math.max(19200, AudioTrack.getMinBufferSize(48000, 12, 2)))
                             .build();
-                audio.play();
+                playout.reset(audio);
+                reportTiming();
             } catch (RuntimeException error) {
+                playout.reset(null);
+                if (audio != null) audio.release();
                 audio = null;
             }
         }
         if (audio != null)
             audio.setVolume(volume);
     }
-    private synchronized void pcm(WebSocket ws, byte[] packet) {
-        if (ws != socket)
-            return;
+    private void ready() {
+        long now = SystemClock.elapsedRealtime();
+        if (socket != null && now - lastReady >= 500) {
+            lastReady = now;
+            socket.send("{\"type\":\"ready\"}");
+        }
+    }
+
+    private void pcm(byte[] packet, long arrival) {
+        if (packet.length != (scheduled ? 3864 : 3856)) return;
         java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(packet);
-        long stamp = header.getLong(), sent = header.getLong(), offset = clockOffset;
-        if (offset != Long.MIN_VALUE && SystemClock.elapsedRealtime() - sent - offset > 200)
-            return;
-        if (stamp - lastStamp != 960) {
-            display.flush();
-            if (audio != null) {
-                audio.pause();
-                audio.flush();
-                audio.play();
-            }
-        }
-        lastStamp = stamp;
-        lastPacket = SystemClock.elapsedRealtime();
-        display.push(packet, 16);
-        if (audio != null && audio.write(packet, 16, 3840, AudioTrack.WRITE_NON_BLOCKING) == 3840
-            && lastPacket - lastReady >= 500) {
-            lastReady = lastPacket;
-            ws.send("{\"type\":\"ready\"}");
-        }
+        long stamp = header.getLong(), sent = header.getLong();
+        SyncClock c = playout.clock;
+        long now = SystemClock.elapsedRealtime();
+        long at = scheduled ? c.deadline(sent, header.getLong(), arrival) : arrival;
+        if (now - arrival > 250 || (scheduled ? now - at > 120 : c.age(sent, now) > 200)) return;
+        lastPacket = now;
+        playout.packet(packet, header.position(), stamp, at);
     }
 
     private static final class JSONObjectBuilder extends JSONObject {

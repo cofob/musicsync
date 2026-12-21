@@ -21,6 +21,20 @@ struct WarpMesh {
         alphas = Array(repeating: 1, count: count)
     }
 
+    // Only stabilize a near-unit, full-screen reflection. Check the
+    // interior too so kaleidoscopes and folded meshes keep their motion.
+    var reflectsHorizontally: Bool {
+        for row in 0...size.y {
+            let y = 1 - Float(row) / Float(size.y)
+            for col in 0...size.x {
+                let uv = uvs[row * (size.x + 1) + col]
+                let x = 1 - Float(col) / Float(size.x)
+                guard abs(uv.x - x) < 0.005, abs(uv.y - y) < 0.005 else { return false }
+            }
+        }
+        return true
+    }
+
     /// Computes the uvs of `eq` (its per-frame `values`); runs its per-pixel code when it has any.
     /// `blend`: this is the old preset; mix its uvs into those there (the new preset's) by the new one's share.
     mutating func update(_ eq: PresetEquations, time: Double, aspect: SIMD2<Double>, blend: (BlendPattern, Float)? = nil) {
@@ -33,12 +47,12 @@ struct WarpMesh {
         let slots = names.map(scope.slot), frame = names.map { v[$0] ?? 0 }
         let xs = scope.slot("x"), ys = scope.slot("y"), rads = scope.slot("rad"), angs = scope.slot("ang")
         let runs = !eq.preset.pixelCode.isEmpty
+        var p = frame
         var i = 0
         for row in 0...h {
             for col in 0...w {
                 let px = Double(col) / Double(w) * 2 - 1, py = Double(row) / Double(h) * 2 - 1
                 let rad = (px * px * ax * ax + py * py * ay * ay).squareRoot()
-                var p = frame
                 if runs {
                     var ang = atan2(py * ay, px * ax)
                     if ang < 0 { ang += 2 * .pi }
@@ -49,7 +63,7 @@ struct WarpMesh {
                     scope[angs] = ang
                     for (slot, value) in zip(slots, frame) { scope[slot] = value }
                     scope.run(eq.pixel)
-                    p = slots.map { scope[$0] }
+                    for index in slots.indices { p[index] = scope[slots[index]] }
                 }
                 let (zoom, zoomexp, rot, warp, cx, cy, dx, dy, sx, sy) = (p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
                 let z = 1 / pow(zoom, pow(zoomexp, 2 * rad - 1))

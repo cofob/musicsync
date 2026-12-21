@@ -17,7 +17,7 @@ sealed partial class MainWindow
     bool artistSplit,choosingArtist,updatingArtists;
     string? lastArtist;
 
-    Grid BuildArtistArea(ScrollViewer content)
+    Grid BuildArtistArea(FrameworkElement content)
     {
         artistRows.ItemTemplate = (DataTemplate)XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">

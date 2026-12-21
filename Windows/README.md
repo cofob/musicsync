@@ -86,9 +86,17 @@ Run `-SmokeTest` on an interactive desktop for an isolated test of WinUI, settin
 ## Playback and remotes
 
 - Select a WASAPI output in **Settings → Playback**. These modes, device conversion and Android projection require FFmpeg beside the executable or on PATH. The mixer decodes tracks into memory, which can be expensive for long recordings.
-- Open **Settings → Projector** on a trusted LAN. Select a local address and pair the [Android receiver](../Android/README.md) using the displayed certificate prefix and code. Pairing during a track hands playback to the mixer. The receiver uses TCP 8687 and receives audio samples even in desktop-only mode. Projector scripts are optional local programs.
+- In MilkDrop, open **Presets → Browse presets** and star any thumbnail. Choose **Favorites** to search your saved presets. The Presets menu also lets you star the current preset and enable **Rotate favorites only**. Manual selection stays available for other presets. If no favorites are eligible, rotation uses the available library.
+- Open **Settings → Projector** on a trusted LAN. Open [Android receiver 1.1](../Android/README.md), choose its name from the mDNS list or enter its address. Compare the codes, select **Allow** on the projector, then **Codes match** on Windows. The PC initiates TLS to TCP 8687 on Android. No inbound desktop TCP rule is needed. The receiver gets audio samples even in desktop-only mode. Projector scripts are optional local programs.
+- With Android receiver 1.1, the mixer reads ahead automatically and uses the WASAPI playback position to schedule sound and visuals. Projector settings show the round trip, jitter and requested lead in milliseconds. Estimated skew is positive when Android expects to play late. Extra processing inside the display or speakers can still add delay. Older receivers continue to work without scheduled playback.
 - Browser remote uses unencrypted HTTP on TCP 49807. Use only on a trusted network. Swift is required for pairing.
 - Open **Manage queue → Server queue** to save or restore a queue. Saving replaces the server queue. Automatic queue saving is opt-in. The player can offer to resume a newer server queue and remembers dismissed offers.
+
+## Projector presets
+
+Use **Settings → Visualizer → Preset library → Import…** to select a .milk file and its PNG, JPEG or BMP textures together. Files with existing names are skipped. **Get more presets** downloads additional collections. Select an entry and choose **Show on projector**. In **Settings → Projector → Projector presets**, search or double-click a preset, step backward or forward, or choose Random. The rotation schedule, favorites, blending and brightness controls also affect the desktop visualizer.
+
+Android requests the selected preset over the paired connection on a cache miss. The receiver caches up to 16 packages. The desktop can include up to eight referenced textures from the import folder in a 2 MiB package. **Compile ahead** prepares the desktop renderer only. Android starts shader preparation after selection. It does not preload the next rotation entry.
 
 ## Device testing
 

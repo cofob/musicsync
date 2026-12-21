@@ -11,13 +11,21 @@ public final class DisplayProfileTest {
         assertArrayEquals(new int[] {3440, 1440}, DisplayProfile.dimensions(3440, 1440, 5));
         assertArrayEquals(new int[] {3840, 2160}, DisplayProfile.dimensions(7680, 4320, 5));
     }
+    @Test public void targetsStableCadenceBeforeReducingResolution() {
+        assertTrue(DisplayProfile.overloaded(2, 60, 26));
+        assertTrue(DisplayProfile.overloaded(2, 60, 30));
+        assertFalse(DisplayProfile.overloaded(1, 60, 40));
+        assertFalse(DisplayProfile.overloaded(2, 24, 24));
+        assertTrue(DisplayProfile.overloaded(1, 30, 26));
+        assertTrue(DisplayProfile.overloaded(3, 60, 42));
+    }
     @Test public void schedulesOnVsyncWithoutDrift() {
         for (int q = 0; q <= 5; q++) {
             DisplayProfile profile = new DisplayProfile();
             int rendered = 0;
             for (int tick = 0; tick < 1200; tick++)
                 if (profile.due(1234567890L + tick * 8_333_333L, q, false)) rendered++;
-            assertEquals(new int[]{240,300,600,1200,1200,1200}[q], rendered);
+            assertEquals(new int[]{600,600,600,1200,1200,1200}[q], rendered);
             assertTrue(profile.due(99000000000L, q, true));
             assertFalse(profile.due(99008000000L, q, true));
         }

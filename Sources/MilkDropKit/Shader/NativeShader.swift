@@ -7,8 +7,24 @@ import Foundation
 enum ShaderLanguage { case metal, d3d, gles }
 
 extension HLSLTranslator {
+    // A horizontal reflection in the feedback loop alternates the image
+    // every frame. Average the two orientations before decay, without
+    // another framebuffer, presentation delay or extra render pass.
+    private static let mobileWarp = """
+    shader_body {
+        if (mirror_feedback > 0.5) {
+            float2 other = float2(1.0 - uv.x, uv.y);
+            ret = (tex2Dlod(sampler_main, float4(uv, 0.0, 0.0)).rgb
+                 + tex2Dlod(sampler_main, float4(other, 0.0, 0.0)).rgb) * (0.5 * decay);
+        } else {
+            ret = tex2D(sampler_main, uv).rgb * decay;
+        }
+    }
+    """
+
     static func native(_ hlsl: String, stage: ShaderStage, language: ShaderLanguage) throws -> TranslatedShader {
-        let source = hlsl.isEmpty ? (stage == .warp ? defaultWarp : defaultComp) : hlsl
+        let warp = language == .gles ? mobileWarp : defaultWarp
+        let source = hlsl.isEmpty ? (stage == .warp ? warp : defaultComp) : hlsl
         let generator = MSLGenerator(allowInternal: hlsl.isEmpty, language: language)
         let code = try generator.generate(try HLSLParser.parse(source))
         return TranslatedShader(source: code, userTextures: generator.userTextures, blurLevel: generator.blurLevel)

@@ -21,9 +21,9 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private static native long create(String textures);
     private static native void destroy(long engine);
     private static native void resize(long engine, int w, int h);
-    private static native int load(long engine, String path, double blend, boolean custom);
+    private static native int load(long engine, String path, double blend, boolean custom, boolean preload);
     private static native boolean draw(long engine, short[] samples, boolean limit, int mode, boolean peaks,
-                                       boolean segments, float falloff, float scale, int palette);
+                                       boolean segments, float falloff, float scale, int palette, boolean fast);
     private static native void title(long engine, int width, int height, byte[] rgba, double duration);
     static native void spectrum(short[] samples, float[] levels);
 
@@ -37,6 +37,8 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private int profile = -1;
     private volatile String current = "";
     private int displayedStyle;
+    private volatile String preview = "";
+    void prepare(String path) { preview = path; }
     private volatile String wanted = "", failed = "";
     private volatile double blend;
     private volatile boolean active, limit;
@@ -46,12 +48,21 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private String previousText = "";
     private volatile float scale = 1;
     private final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
     private long sampleStart, slowSince, goodSince;
     private boolean hot;
     private long warmupUntil;
     private long lastMemoryCheck;
     private int memoryMiB;
-    private boolean automatic = true;
+    private volatile boolean automatic = true;
+    private long windowStart, retryHigher;
+    private int windowFrames;
+    private int learnedCeiling = 4;
+    private void reduce(long now) {
+        learnedCeiling = quality - 1;
+        retryHigher = now + 90000;
+        setQuality(quality - 1);
+    }
     final Classic classic;
 
     Display(Receiver context) {
@@ -67,6 +78,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private void setQuality(int value) {
         quality = value;
+        windowStart = 0;
         goodSince = 0;
         sizeBuffer(getWidth(), getHeight());
         resetStats(1);
@@ -100,7 +112,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (p != profile) {
             profile = p;
             automatic = p < 0;
-            setQuality(automatic ? 2 : Math.min(p, DisplayProfile.NATIVE));
+            setQuality(automatic ? 1 : Math.min(p, DisplayProfile.NATIVE));
         }
         String mode = s.optString("mode", "spectrum");
         boolean milk = mode.equals("milkdrop") && !path.isEmpty();
@@ -149,10 +161,34 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             setQuality(quality - 1);
     }
 
+    private volatile double drawMs;
+    private volatile long requested;
+    int renderDelay() {
+        float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
+        return (int) Math.round(1000 / Math.max(24, hz) + Math.min(60, drawMs));
+    }
+
     void tick(long vsync) {
+        // Short window includes blends and swap stalls ignored by the slower telemetry.
+        if (automatic && active && quality > 0 && failed.isEmpty()) {
+            long now = SystemClock.elapsedRealtime();
+            int count = completed.get();
+            if (windowStart == 0 || now - windowStart > 1000) {
+                windowStart = now;
+                windowFrames = count;
+            } else if (now - windowStart >= 350) {
+                float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
+                if ((count-windowFrames)*1000 < Math.min(34f,hz*.92f)*(now-windowStart))
+                    reduce(now);
+                windowStart = now;
+                windowFrames = count;
+            }
+        }
         if (!pacing.due(vsync, quality, hot)) return;
-        if (active && failed.isEmpty())
+        if (active && failed.isEmpty()) {
+            requested = System.nanoTime();
             requestRender();
+        }
         else
             classic.invalidate();
     }
@@ -161,8 +197,6 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (!active || !failed.isEmpty() || (style == 2 && !current.equals(wanted)))
             return;
         long now = SystemClock.elapsedRealtime(), dt = now - sampleStart;
-        if (now < warmupUntil)
-            return;
         if (sampleStart == 0) {
             sampleStart = now;
             frames.set(0);
@@ -172,18 +206,18 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             return;
         int fps = Math.round(frames.getAndSet(0) * 1000f / dt);
         sampleStart = now;
-        boolean slow = fps < 20;
+        boolean slow = fps < (automatic && !hot ? 30 : 20);
         if (!slow)
             slowSince = 0;
         else if (slowSince == 0)
             slowSince = now - dt;
         float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-        float goal = Math.min(refresh, quality == 0 ? 24 : quality == 1 ? 30 : 60);
+        float goal = Math.min(refresh, 60);
         if (fps < .90f * goal)
             goodSince = 0;
         else if (goodSince == 0)
             goodSince = now;
-        boolean heavy = slow && now - slowSince >= 5000 && (!automatic || quality == 0);
+        boolean heavy = slow && now - slowSince >= (automatic ? 2000 : 5000) && now >= warmupUntil && (!automatic || quality == 0);
         if (now - lastMemoryCheck > 15000) {
             lastMemoryCheck = now;
             memoryMiB = (int) (android.os.Debug.getPss() / 1024);
@@ -191,9 +225,10 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         int thermal = host.getSystemService(android.os.PowerManager.class).getCurrentThermalStatus();
         hot = thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE;
         host.report(fps, width, heavy, false, memoryMiB, thermal);
-        if (automatic && (fps < Math.min(23, goal * .75f) || (quality > 2 && fps < goal * .65f) || hot) && quality > 0)
-            setQuality(quality - 1);
-        else if (automatic && !hot && goodSince > 0 && now - goodSince > 15000 && quality < 4
+        if (automatic && (DisplayProfile.overloaded(quality, goal, fps) || hot) && quality > 0)
+            reduce(now);
+        else if (automatic && !hot && goodSince > 0 && now - goodSince > 20000 && quality < 4
+            && (quality < learnedCeiling || now >= retryHigher)
             && (width < getWidth() || height < getHeight()))
             setQuality(quality + 1);
     }
@@ -257,18 +292,27 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             engine = create(new File(host.getFilesDir(), "textures").getPath());
             if (engine != 0) resize(engine, width, height);
         }
+        long request = requested;
         copy(pcm);
         int mode = style;
         // Continue animating the previous mode while the shared EGL worker
         // links shaders and decodes custom textures for the requested preset.
         int prepared = 1;
         if (engine != 0 && mode == 2 && !current.equals(next)) {
-            prepared = load(engine, next, current.isEmpty() ? 0 : blend, new File(next + ".textures").isDirectory());
+            prepared = load(engine, next, current.isEmpty() ? 0 : automatic && quality == 0 ? Math.min(.25,blend) : blend, new File(next + ".textures").isDirectory(), false);
             if (prepared == 0) mode = displayedStyle;
+        }
+        String upcoming = preview;
+        if (engine != 0 && mode == 2 && prepared > 0 && !upcoming.isEmpty() && !upcoming.equals(next)) {
+            int result = load(engine, upcoming, 0, new File(upcoming + ".textures").isDirectory(), true);
+            if (result != 0 && preview.equals(upcoming)) {
+                preview = "";
+                post(() -> host.prepared(upcoming, result > 0));
+            }
         }
         if (engine != 0 && prepared > 0) updateTitle();
         if (engine == 0 || prepared < 0
-            || !draw(engine, pcm, limit, mode, classic.caps, classic.segmented, classic.fall, scale, palette)) {
+            || !draw(engine, pcm, limit, mode, classic.caps, classic.segmented, classic.fall, scale, palette, automatic && quality <= 2)) {
             release();
             failed = next;
             post(() -> {
@@ -283,7 +327,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             displayedStyle = mode;
             current = mode == 2 ? next : "";
         }
+        if (request != 0) {
+            double elapsed = (System.nanoTime() - request) / 1e6;
+            if (elapsed > 0 && elapsed < 100) drawMs += (elapsed - drawMs) / 8;
+        }
         frames.incrementAndGet();
+        completed.incrementAndGet();
     }
     @Override
     public void onPause() {

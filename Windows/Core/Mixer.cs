@@ -128,7 +128,15 @@ public sealed class Mixer(Deck first) : ISampleProvider
     public volatile bool ProjectorOnly;
     readonly float[] packet = new float[1764];
     int filled;
-    long stamp;
+    long stamp, packetStart, submitted;
+    // The device clock advances independently of song time, seeks and tempo.
+    public Func<double>? OutputMilliseconds { get; set; }
+    readonly float[] ahead = new float[2*Deck.Hz];
+    long pendingAt;
+    int pending;
+    int prefetch;
+    Projector? lastProjector;
+    int generation;
     public event Action? Advanced;
     readonly object gate = new();
     readonly float[] waveform = new float[4096];
@@ -143,12 +151,13 @@ public sealed class Mixer(Deck first) : ISampleProvider
     public double Duration { get { lock (gate) return current.Duration; } }
     public double Position
     {
-        get { lock (gate) return current.Time; }
+        get { lock (gate) return Math.Max(0,current.Time-pending*speed*current.Rate/(2*Deck.Hz)); }
         set
         {
             lock (gate)
             {
                 current.Frame = Math.Clamp(value*Deck.Hz,0,current.Length);
+                pending = prefetch = 0;
                 stamp += 48000;
                 filled = 0;
                 if (next != null) next.Frame = offset * Deck.Hz;
@@ -198,51 +207,121 @@ public sealed class Mixer(Deck first) : ISampleProvider
     public int Read(float[] buffer,int start,int count)
     {
         bool advanced = false;
-        int written = 0;
+        int written;
         lock (gate)
         {
-            while (written+1 < count)
+            var projector = Display;
+            double queued = 0;
+            if (projector?.Synchronized == true)
             {
-                if (current.Frame >= current.Length || next != null && current.Time >= at+fade*current.Rate)
+                if (OutputMilliseconds != null)
                 {
-                    if (next == null) break;
-                    current = next;
-                    next = null;
-                    advanced = true;
-                }
-                bool mixing = next != null && current.Time >= at && fade > 0;
-                var angle = mixing ? (current.Time-at)/current.Rate/fade*Math.PI/2 : 0;
-                for (int c = 0; c < 2; c++)
-                {
-                    var x = current.Sample(c);
-                    if (mixing) x = (float)(x*Math.Cos(angle)+next!.Sample(c)*Math.Sin(angle));
-                    foreach (var filter in filters[c]) x = filter.Transform(x);
-                    buffer[start+written++] = Math.Clamp(x*Volume*equalizerGain,-1,1);
-                }
-                waveform[head++ & 4095] = buffer[start+written-2];
-                waveform[head++ & 4095] = buffer[start+written-1];
-                if (Display is { Connected: true } projector)
-                {
-                    packet[filled++] = buffer[start+written-2];
-                    packet[filled++] = buffer[start+written-1];
-                    if (filled == packet.Length)
-                    {
-                        projector.Push(packet,stamp);
-                        stamp += 960;
-                        filled = 0;
+                    try {
+                        double difference = submitted * 1000.0 / Deck.Hz - OutputMilliseconds();
+                        if (double.IsFinite(difference) && difference is >= -10 and <= 250)
+                            queued = Math.Max(0,difference);
                     }
-                    if (ProjectorOnly && projector.Audible)
-                    {
-                        buffer[start+written-2] = 0;
-                        buffer[start+written-1] = 0;
-                    }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
                 }
-                current.Frame += current.Rate*speed;
-                if (mixing) next!.Frame += next.Rate*speed;
+                // Read ahead once, then retain that margin. Never discard local
+                // samples when the network gets faster or the receiver leaves.
+                int target = Math.Clamp((int)(projector.LeadMs + 20 - queued),0,660);
+                prefetch = Math.Max(prefetch,2*(target*Deck.Hz/1000));
             }
+            else prefetch = 0;
+            long first = Projector.Clock + (long)Math.Round(queued);
+            int revision = projector?.Generation ?? 0;
+            if (projector != lastProjector || revision != generation)
+            {
+                filled = 0;
+                generation = revision;
+                lastProjector = projector;
+                stamp += 48000;
+                if (projector?.Synchronized == true && pending > 0)
+                    Forward(ahead.AsSpan(0,pending),first);
+            }
+            if (pending == 0 && prefetch == 0)
+                written = Mix(buffer,start,count,first,ref advanced);
+            else
+            {
+                int need = Math.Min(count+prefetch,ahead.Length);
+                if (need > pending)
+                    pending += Mix(ahead,pending,need-pending,first+pending*500L/Deck.Hz,ref advanced);
+                written = Math.Min(pending,count);
+                // NAudio can overlay float samples on a byte[] via WaveBuffer.
+                // Work in samples even when the underlying array is byte-backed.
+                ahead.AsSpan(0,written).CopyTo(buffer.AsSpan(start,written));
+                pending -= written;
+                Array.Copy(ahead,written,ahead,0,pending);
+            }
+            // The local visualizer must not see the projector's look-ahead.
+            for (int i=0;i<written;i++) waveform[head++ & 4095] = buffer[start+i];
+            pendingAt = first + written*500L/Deck.Hz;
+            submitted += written/2;
+            if (ProjectorOnly && projector?.Audible == true) buffer.AsSpan(start,written).Clear();
         }
         if (advanced) Advanced?.Invoke();
         return written;
+    }
+
+    int Mix(float[] buffer,int start,int count,long first,ref bool advanced)
+    {
+        int written = 0;
+        while (written+1 < count)
+        {
+            if (current.Frame >= current.Length || next != null && current.Time >= at+fade*current.Rate)
+            {
+                if (next == null) break;
+                current = next;
+                next = null;
+                advanced = true;
+            }
+            bool mixing = next != null && current.Time >= at && fade > 0;
+            var angle = mixing ? (current.Time-at)/current.Rate/fade*Math.PI/2 : 0;
+            for (int c = 0; c < 2; c++)
+            {
+                var x = current.Sample(c);
+                if (mixing) x = (float)(x*Math.Cos(angle)+next!.Sample(c)*Math.Sin(angle));
+                foreach (var filter in filters[c]) x = filter.Transform(x);
+                buffer[start+written++] = Math.Clamp(x*Volume*equalizerGain,-1,1);
+            }
+            current.Frame += current.Rate*speed;
+            if (mixing) next!.Frame += next.Rate*speed;
+        }
+        Forward(buffer.AsSpan(start,written),first);
+        return written;
+    }
+
+    void Forward(ReadOnlySpan<float> data,long first)
+    {
+        if (Display is not { Connected: true } projector || !projector.State.Playing) return;
+        int offset = 0;
+        while (offset < data.Length)
+        {
+            if (filled == 0) packetStart = first+offset*500L/Deck.Hz;
+            int n = Math.Min(packet.Length-filled,data.Length-offset);
+            data.Slice(offset,n).CopyTo(packet.AsSpan(filled));
+            offset += n;
+            filled += n;
+            if (filled < packet.Length) break;
+            projector.Push(packet,stamp,packetStart);
+            stamp += 960;
+            filled = 0;
+        }
+    }
+
+    // Snapshot audio that WASAPI will play at the requested instant, without consuming it.
+    public long ReadFuture(float[] samples,long at)
+    {
+        if (samples.Length != waveform.Length) throw new ArgumentException("Expected 2048 stereo frames.");
+        lock (gate)
+        {
+            int end = 2*(int)Math.Clamp((at-pendingAt)*Deck.Hz/1000,0,pending/2);
+            int history = Math.Max(0,samples.Length-end);
+            for (int i=0;i<history;i++) samples[i] = waveform[(head-history+i)&4095];
+            ahead.AsSpan(Math.Max(0,end-samples.Length),samples.Length-history).CopyTo(samples.AsSpan(history));
+            return pendingAt+end*500L/Deck.Hz;
+        }
     }
 
     public void ReadStereo(float[] samples)

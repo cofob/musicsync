@@ -50,6 +50,15 @@ import CoreAudio
         }
     }
 
+    #if os(macOS)
+    /// Capture only MusicSync for optional projector audio, including both decks during fades.
+    public func startPlayer(muted: Bool) throws {
+        stop()
+        tap = try SystemTap(samples, playerOnly: true, muted: muted)
+        samples.isOn = true
+    }
+    #endif
+
     public func stop() {
         samples.isOn = false
         error = nil
@@ -164,15 +173,17 @@ private final class SystemTap {
     private var deviceID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
 
-    init(_ samples: SampleTap) throws {
+    init(_ samples: SampleTap, playerOnly: Bool = false, muted: Bool = false) throws {
         func check(_ status: OSStatus) throws { if status != noErr { throw CaptureError() } }
         // This process, so that the player's own sound is left out.
         var pid = getpid(), own = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
         var address = AudioCapture.address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &pid, &size, &own))
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: own == kAudioObjectUnknown ? [] : [own])
+        if playerOnly, own == kAudioObjectUnknown { throw CaptureError() }
+        let description = playerOnly ? CATapDescription(stereoMixdownOfProcesses: [own])
+            : CATapDescription(stereoGlobalTapButExcludeProcesses: own == kAudioObjectUnknown ? [] : [own])
         description.isPrivate = true
-        description.muteBehavior = .unmuted
+        description.muteBehavior = muted ? .mutedWhenTapped : .unmuted
         try check(AudioHardwareCreateProcessTap(description, &tapID))
 
         var format = AudioStreamBasicDescription()

@@ -62,7 +62,9 @@ import Observation
 
     public func configure(_ options: PresetCycler.Options) {
         let lists = options.builtIn != cycler.options.builtIn || options.reduceFlashing != cycler.options.reduceFlashing
+        let previous = cycler.upcoming
         cycler.setOptions(options)
+        if previous != cycler.upcoming { prepare(cycler.upcoming) }
         if lists || listing == nil { reload() }
     }
 
@@ -72,12 +74,15 @@ import Observation
     /// Shows a preset whose mood is close to `target` and was not shown by a mood lately; one of the closest few, at
     /// random. False (and nothing changes) when too few presets have a mood.
     @discardableResult public func random(matching target: Mood) -> Bool {
-        let known = entries.compactMap { entry in moods[entry.name].map { (name: entry.name, mood: $0) } }
+        let eligible = Set(cycler.automaticNames)
+        let known = entries.filter { eligible.contains($0.name) }.compactMap { entry in
+            moods[entry.name].map { (name: entry.name, mood: $0) }
+        }
         guard known.count >= Self.fewestMoods,
               let name = MoodMatcher.pick(known, near: target, avoiding: Set(recent + [current].compactMap { $0 }), random: .random(in: 0..<1))
         else { return false }
         recent = Array((recent + [name]).suffix(Self.fewestMoods / 2))
-        select(name)
+        apply(cycler.select(name, now: now, automatic: true))
         return true
     }
 
@@ -105,7 +110,7 @@ import Observation
             presets = cycler.names
             entries = presets.compactMap { library.entries[$0] }
             prepare(cycler.upcoming)
-            if cycler.options.reduceFlashing, let current, !cycler.names.contains(current) { random() }  // it may flash
+            if cycler.options.reduceFlashing, let current, !cycler.names.contains(current) { advance() }
         }
     }
 
@@ -114,6 +119,20 @@ import Observation
     public func step(_ by: Int) { apply(cycler.step(by, now: now)) }
     public func random() { apply(cycler.random(now: now)) }
     public func select(_ name: String) { apply(cycler.select(name, now: now)) }
+
+    /// The projector follows the selection even when there is no local Metal surface.
+    public var selectedEntry: PresetLibrary.Entry? {
+        guard let name = cycler.current, cycler.names.contains(name) else { return nil }
+        return library.entries[name]
+    }
+    public var manuallySelected: Bool { cycler.manual }
+    public var hasAutomaticPreset: Bool { cycler.upcoming != nil }
+    public func excludeFromRotation(_ names: Set<String>) { cycler.excludeFromRotation(names) }
+    public func advance() { apply(cycler.advance(now: now)) }
+    public func tick() {
+        if selectedEntry == nil { advance() }
+        else { apply(cycler.tick(now: now)) }
+    }
 
     /// MilkDrop's song title animation; the text flies in and melts into the picture.
     public func title(_ text: String, seconds: Double = 4) {
@@ -174,6 +193,9 @@ import Observation
             Task.detached(priority: .utility) { index.save() }  // all records as JSON: ~40 ms with thousands
         }
         guard let result else { return fail(name) }
+        // A projector-only session can cycle indefinitely before the first local draw.
+        guard name == waiting?.name || name == current || name == cycler.upcoming else { return }
+        compiled = compiled.filter { $0.key == waiting?.name || $0.key == current || $0.key == cycler.upcoming }
         compiled[name] = result
         if waiting?.name == name, let waiting, hasRenderer { show(result, waiting) }
     }
@@ -204,8 +226,9 @@ import Observation
             loop.queue.async { loop.renderer = Renderer(device: device, textureFolders: folders) }
             if let (text, seconds) = pendingTitle { pendingTitle = nil; title(text, seconds: seconds) }
         }
-        if current == nil, waiting == nil { random() }
-        apply(cycler.tick(now: now))
+        if let waiting, let ready = compiled[waiting.name] { show(ready, waiting) }
+        if current == nil, waiting == nil { advance() }
+        else { apply(cycler.tick(now: now)) }
         guard current != nil, let metalLayer = view.layer as? CAMetalLayer else { return }
         let scale = view.bounds.width > 0 ? Double(view.drawableSize.width / view.bounds.width) : 1
         let quality = min(cycler.options.quality, scale)

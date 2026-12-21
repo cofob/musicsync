@@ -2,6 +2,22 @@ import MilkDropKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Library names are unique across built-in presets, imports and packs.
+@MainActor @Observable final class PresetFavorites {
+    static let shared = PresetFavorites()
+    private(set) var names = Set(UserDefaults.app.stringArray(forKey: "favoriteMilkDropPresets") ?? [])
+    var rotate = UserDefaults.app.bool(forKey: "rotateFavoriteMilkDropPresets") {
+        didSet { UserDefaults.app.set(rotate, forKey: "rotateFavoriteMilkDropPresets") }
+    }
+    var rotation: Set<String> { rotate ? names : [] }
+
+    func toggle(_ name: String) {
+        if !names.insert(name).inserted { names.remove(name) }
+        if names.isEmpty { rotate = false }
+        UserDefaults.app.set(names.sorted(), forKey: "favoriteMilkDropPresets")
+    }
+}
+
 /// Keys and defaults of the visualizer options; the window and Settings > Visualizer share them through `@AppStorage(store: .app)`.
 enum VisualizerSettings {
     static let mode = "visualizerMode"

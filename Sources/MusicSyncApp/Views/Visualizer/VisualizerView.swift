@@ -55,7 +55,26 @@ struct VisualizerView: View {
     /// Color scheme of the spectrum and the oscilloscope; the next one at each new part of the song.
     @State private var palette = 0
     @State private var lyrics: Lyrics?
-    @State private var milkDrop = MilkDrop.app()
+    @State private var localMilkDrop = MilkDrop.app()
+    private var projecting: Bool {
+        #if os(macOS)
+        !standalone && model.projector.enabled && model.projector.server.connected
+        #else
+        false
+        #endif
+    }
+    private var displayMode: VisualizerMode {
+        #if os(macOS)
+        if projecting, model.projector.fallback, mode == .milkdrop { return .spectrum }
+        #endif
+        return mode
+    }
+    private var milkDrop: MilkDrop {
+        #if os(macOS)
+        if !standalone, model.projector.enabled { return model.projector.controller }
+        #endif
+        return localMilkDrop
+    }
     @State private var hovering = false
     @State private var hideTask: Task<Void, Never>?
     @State private var overControls = false
@@ -76,10 +95,10 @@ struct VisualizerView: View {
         let section = followsSections && !standalone ? player.sections.map { s in s.lastIndex { $0 <= player.elapsed } ?? -1 } : nil
         ZStack {
             Color.black
-            switch mode {
+            switch displayMode {
             case .spectrum: SpectrumVisualizer(input: input, palette: palette, limitsBrightness: limitsBrightness)
             case .scope: ScopeVisualizer(input: input, palette: palette)
-            case .milkdrop: MilkDropView(input: input, milkDrop: milkDrop)
+            case .milkdrop: MilkDropView(input: input, milkDrop: milkDrop).id(ObjectIdentifier(milkDrop))
             }
             if standalone, let error = capture.error {
                 Text(error).font(.headline).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center).padding()
@@ -124,6 +143,7 @@ struct VisualizerView: View {
             #endif
         }
         .onChange(of: config, initial: true) { milkDrop.configure(config) }
+        .onChange(of: ObjectIdentifier(milkDrop)) { milkDrop.configure(config) }
         .onReceive(NotificationCenter.default.publisher(for: VisualizerSettings.presetsChanged)) { _ in milkDrop.loadUserPresets() }
         // MilkDrop draws the song title and the lyrics into the preset, as it announced songs in Winamp.
         // Only moving on into the next part counts, not a seek.
@@ -135,7 +155,7 @@ struct VisualizerView: View {
         .onChange(of: needsMeasures, initial: true) { if needsMeasures { measurePresets() } }
         // The analysis came in during the song: its part gets a preset by mood (a song start, or the mode just on).
         .onChange(of: player.analysis?.mood) { old, new in
-            if old == nil, new != nil, matchesMood, mode == .milkdrop { showMoodPreset() }
+            if !projecting, old == nil, new != nil, matchesMood, mode == .milkdrop { showMoodPreset() }
         }
         .onChange(of: player.current?.id, initial: true) { old, _ in
             if followsSections, old != nil, old != player.current?.id { partStarted() }  // a new song is a new part too
@@ -268,6 +288,15 @@ struct VisualizerView: View {
     private var presetsMenu: some View {
         Menu {
             Button("Browse Presets…") { browsing = true }
+            if let current = milkDrop.current {
+                let favorite = PresetFavorites.shared.names.contains(current)
+                Button(favorite ? "Remove Preset from Favorites" : "Add Preset to Favorites",
+                       systemImage: favorite ? "star.fill" : "star") { PresetFavorites.shared.toggle(current) }
+            }
+            if !PresetFavorites.shared.names.isEmpty {
+                Toggle("Rotate Favorites Only", isOn: Binding(
+                    get: { PresetFavorites.shared.rotate }, set: { PresetFavorites.shared.rotate = $0 }))
+            }
             Button("Random Preset") { milkDrop.random() }
             Divider()
             Picker("Change Presets", selection: VisualizerChange.binding(cycle: $cycles, parts: $followsSections, mood: $matchesMoodSetting)) {
@@ -305,6 +334,7 @@ struct VisualizerView: View {
         var options = PresetCycler.Options()
         (options.cycle, options.seconds, options.blend) = (cycles && !byParts, cycleSeconds, blend)
         (options.shuffle, options.builtIn, options.quality) = (shuffle, builtIn, backdrop ? min(quality, 0.5) : quality)
+        options.favorites = PresetFavorites.shared.rotation
         options.reduceFlashing = reducesFlashing
         options.limitBrightness = limitsBrightness
         return options
@@ -333,10 +363,11 @@ struct VisualizerView: View {
     /// A new part of the song: MilkDrop shows a preset of the part's mood, else the next one (compiled ahead); the
     /// others their next colors.
     private func partStarted() {
+        if projecting, mode == .milkdrop { return }
         guard mode == .milkdrop else { palette += 1; return }
         // A song not analyzed yet waits: its mood picks the preset when it comes (`onChange` of the analysis).
         if matchesMood, showMoodPreset() || model.player.analysis?.mood == nil { return }
-        shuffle ? milkDrop.random() : milkDrop.step(1)
+        milkDrop.advance()
     }
 
     private func toggleFullScreen() {

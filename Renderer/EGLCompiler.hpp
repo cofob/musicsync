@@ -14,7 +14,8 @@ class Compiler {
     EGLSurface surface = EGL_NO_SURFACE;
     using Result = std::unique_ptr<Compiled>;
     std::future<Result> pending;
-    fs::path compiling;
+    fs::path compiling, stagedFile;
+    Result staged;
     bool separate = false;
 
     void open() {
@@ -84,8 +85,16 @@ public:
 
     // 0 keeps the previous frame source alive, -1 rejects a bad preset.
     // 1 and 2 have the same meaning as md_show.
-    int poll(Engine& scene, const fs::path& file, double blend, const Textures& folders, const Loader& loader) {
+    int poll(Engine& scene, const fs::path& file, double blend, const Textures& folders, const Loader& loader,
+             bool preload = false) {
         Result prepared;
+        if (staged) {
+            if (stagedFile == file) {
+                if (preload) return 1;
+                prepared = std::move(staged);
+            } else staged.reset();
+            stagedFile.clear();
+        }
         if (pending.valid()) {
             if (pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
             try {
@@ -109,6 +118,13 @@ public:
                 });
                 return 0;
             } catch (const std::system_error&) { separate = false; }
+        }
+        // Speculative work must never block the render thread.
+        if (preload) {
+            if (!prepared) return -1;
+            stagedFile = file;
+            staged = std::move(prepared);
+            return 1;
         }
         if (!prepared) prepared = prepare(file,folders,loader);
         if (!prepared) return -1;

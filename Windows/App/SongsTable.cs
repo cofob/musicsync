@@ -14,22 +14,30 @@ sealed partial class MainWindow
     readonly Grid tableHeader = new() {
         Visibility = Visibility.Collapsed, Padding = new(16,0,16,0),
         BorderBrush = Palette.Rule, BorderThickness = new(0,0,0,1) };
-    readonly ScrollViewer tableScroll = new() {
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        VerticalScrollMode = ScrollMode.Disabled, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        VerticalContentAlignment = VerticalAlignment.Stretch };
+    readonly Canvas headerViewport = new() { Height = 36 };
+    readonly RectangleGeometry headerClip = new();
+    ScrollViewer? songViewport;
     readonly TextBlock selectionStatus = Label("",13,true);
     Grid tableBody = null!;
     string? draggedColumn;
     string? tableKey;
     TrackColumns.Column[] columns = [];
 
-    ScrollViewer BuildTable()
+    Grid BuildTable()
     {
-        tableBody = Layout(true,(tableHeader,false),(list,true));
+        headerViewport.Children.Add(tableHeader);
+        headerViewport.Clip = headerClip;
+        headerViewport.Visibility = Visibility.Collapsed;
+        tableBody = Layout(true,(headerViewport,false),(list,true));
         tableBody.RowSpacing = 0;
-        tableScroll.Content = tableBody;
-        tableScroll.SizeChanged += (_,_) => FitColumns();
+        // A collapsed song list must not leave a transparent hit target over
+        // Albums, Genres or any other grid sharing this part of the window.
+        tableBody.Visibility = list.Visibility;
+        list.RegisterPropertyChangedCallback(UIElement.VisibilityProperty,(_,_) => tableBody.Visibility = list.Visibility);
+        list.Loaded += (_,_) => AttachSongViewport();
+        list.SizeChanged += (_,_) => AttachSongViewport();
+        headerViewport.SizeChanged += (_,_) =>
+            headerClip.Rect = new(0,0,headerViewport.ActualWidth,headerViewport.ActualHeight);
         list.SelectionMode = ListViewSelectionMode.Extended;
         list.SelectionChanged += (_,_) =>
         {
@@ -49,24 +57,72 @@ sealed partial class MainWindow
             else return;
             args.Handled = true;
         };
-        return tableScroll;
+        return tableBody;
+    }
+
+    void AttachSongViewport()
+    {
+        // The list's own ScrollViewer keeps both axes within the visible
+        // window and preserves ListView row virtualization.
+        static ScrollViewer? FindViewport(DependencyObject parent)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); ++i)
+            {
+                var child = VisualTreeHelper.GetChild(parent,i);
+                if (child is ScrollViewer scroll) return scroll;
+                if (FindViewport(child) is { } nested) return nested;
+            }
+            return null;
+        }
+        if (FindViewport(list) is not { } viewer) return;
+        if (songViewport != viewer)
+        {
+            if (songViewport != null) songViewport.ViewChanged -= AlignTableHeader;
+            songViewport = viewer;
+            viewer.ViewChanged += AlignTableHeader;
+        }
+        FitColumns();
+    }
+
+    void AlignTableHeader(object? sender,ScrollViewerViewChangedEventArgs args) =>
+        Canvas.SetLeft(tableHeader,-(songViewport?.HorizontalOffset ?? 0));
+
+    void ScrollColumns(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    {
+        if (args.KeyModifiers != VirtualKeyModifiers.Shift || songViewport is not { ScrollableWidth: > 0 } viewer) return;
+        var wheel = args.GetCurrentPoint(viewer).Properties;
+        if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0) return;
+        viewer.ChangeView(Math.Clamp(viewer.HorizontalOffset - wheel.MouseWheelDelta * .8,0,viewer.ScrollableWidth),null,null,true);
+        args.Handled = true;
     }
 
     void UseTable(bool active)
     {
-        tableHeader.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        tableScroll.HorizontalScrollMode = active ? ScrollMode.Auto : ScrollMode.Disabled;
-        tableScroll.HorizontalScrollBarVisibility = active ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        tableScroll.ChangeView(0,null,null,true);
+        tableHeader.Visibility = headerViewport.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        tableBody.Margin = new(0,0,0,active ? 80 : 0);
+        list.Padding = new(0,0,0,active ? 12 : 86);
+        songViewport?.ChangeView(0,null,null,true);
+        Canvas.SetLeft(tableHeader,0);
         tableKey = null;
         if (active) RebuildTable();
-        else { tableBody.MinWidth = 0; list.ItemTemplate = inDetail && AlbumPage ? albumTemplate : songsTemplate; }
+        else
+        {
+            FitColumns();
+            list.ItemTemplate = inDetail && AlbumPage ? albumTemplate : songsTemplate;
+        }
     }
 
     void FitColumns()
     {
-        if (tableHeader.Visibility == Visibility.Visible)
-            tableBody.MinWidth = Math.Max(tableScroll.ActualWidth,32+columns.Sum(c => c.Width));
+        bool active = tableHeader.Visibility == Visibility.Visible;
+        double minimum = 32 + columns.Sum(c => c.Width);
+        bool overflow = active && minimum > list.ActualWidth;
+        ScrollViewer.SetHorizontalScrollMode(list,overflow ? ScrollMode.Enabled : ScrollMode.Disabled);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list,overflow ? ScrollBarVisibility.Visible : ScrollBarVisibility.Disabled);
+        if (songViewport?.Content is FrameworkElement presenter)
+            presenter.Width = active ? Math.Max(list.ActualWidth,minimum) : double.NaN;
+        tableHeader.Width = Math.Max(list.ActualWidth,minimum);
+        if (!overflow) Canvas.SetLeft(tableHeader,0);
     }
 
     void RebuildTable()
@@ -203,6 +259,7 @@ sealed partial class MainWindow
     {
         if (row.Tag is not Action<Song> bind)
         {
+            row.PointerWheelChanged += ScrollColumns;
             var setters = new List<Action<Song>>();
             foreach (var c in columns)
             {

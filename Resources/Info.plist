@@ -16,8 +16,8 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsArbitraryLoads</key><true/></dict>
-	<key>NSLocalNetworkUsageDescription</key><string>MusicSync connects to your Navidrome server on the local network and lets your iPhone control playback.</string>
-	<key>NSBonjourServices</key><array><string>_musicsync._tcp</string><string>_http._tcp</string></array>
+	<key>NSLocalNetworkUsageDescription</key><string>MusicSync connects to your Navidrome server on the local network and lets your iPhone control playback and sends visuals to a paired projector.</string>
+	<key>NSBonjourServices</key><array><string>_musicsync._tcp</string><string>_msdisplay._tcp</string><string>_http._tcp</string></array>
 	<key>CFBundleURLTypes</key>
 	<array><dict>
 		<key>CFBundleURLName</key><string>dev.cofob.musicsync</string>
@@ -26,7 +26,7 @@
 	<key>NSUserActivityTypes</key>
 	<array><string>dev.cofob.musicsync.browse</string></array>
 	<key>NSMicrophoneUsageDescription</key><string>The standalone visualizer shows the sound of the microphone.</string>
-	<key>NSAudioCaptureUsageDescription</key><string>The standalone visualizer shows the sound of other apps.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>The standalone visualizer shows other apps’ sound. Projector audio captures MusicSync playback for the paired receiver.</string>
 	<key>NSRemovableVolumesUsageDescription</key><string>MusicSync reads and writes music on your iPod.</string>
 </dict>
 </plist>

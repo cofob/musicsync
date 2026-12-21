@@ -65,8 +65,9 @@ struct SettingsView: View {
         case .sync: SyncSettingsView()
         #if os(macOS)
         case .shortcuts: ShortcutsSettingsView()
+        case .projector: ProjectorSettingsView()
         #else
-        case .shortcuts: EmptyView()
+        case .shortcuts, .projector: EmptyView()
         #endif
         case .remote: RemoteSettingsView()
         case .sharing: SharesSettingsView()

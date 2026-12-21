@@ -93,6 +93,9 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var system = SystemServices(app: self)
     /// The web remote for iPhone, iPad and Apple Watch (Settings > Remote).
     @ObservationIgnored private(set) lazy var remote = RemoteControl(app: self)
+    #if os(macOS)
+    @ObservationIgnored lazy var projector = Projector(app: self)
+    #endif
     @ObservationIgnored private(set) lazy var queueKeeper = QueueKeeper(app: self)
     @ObservationIgnored private(set) lazy var serverQueue = ServerQueue(app: self)
     /// The server's own audio output as a player output (Subsonic jukebox).

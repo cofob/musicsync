@@ -54,4 +54,4 @@ To compare two runs, copy the frame folders to one machine and run
 `swift Renderer/Tests/CompareFrames.swift build/frames-d3d build/frames-android`.
 The report excludes alpha and measures channel differences on a scale of 0–255. Signed bias is reference minus candidate. Small differences can compound across many frames of feedback. The comparison is diagnostic and does not establish pixel equivalence with Metal.
 
-For the network path, `Tests/ProjectorHost` starts a loopback-only Windows sender with a temporary identity, synthetic PCM and controlled mode changes. It prints a temporary port, certificate prefix and code for an isolated receiver. Forward device port 8687 to the printed host port with `adb reverse` and pair using 127.0.0.1. Do not publish the connection details.
+For the network path, `Tests/ProjectorHost` starts a loopback-only Windows sender with a temporary identity, synthetic PCM and controlled mode changes. Use `adb forward tcp:8687 tcp:8687` on an isolated receiver. Compare the displayed codes, approve the computer on Android and enter the code in the fixture. Forget the temporary computer on Android after the run.
