@@ -11,8 +11,15 @@ import simd
 /// Draws MilkDrop frames as butterchurn's `render()`: equations, warp of the last frame, blur, shapes and waves,
 /// title, then the comp pass to the screen. While two presets blend, both run and mix.
 public final class Renderer {
+    #if os(Android)
+    // The projector evaluates EEL per vertex on the CPU, twice during a blend.
+    // Keep an even grid with a center vertex for radial effects.
+    public static let meshSize = SIMD2(32, 24)
+    static let compSize = SIMD2(24, 18)
+    #else
     public static let meshSize = SIMD2(48, 36)
     static let compSize = SIMD2(32, 24)
+    #endif
 
     #if canImport(Metal)
     public let device: MTLDevice

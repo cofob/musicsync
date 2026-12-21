@@ -3,7 +3,10 @@ package dev.cofob.projector;
 import android.content.Context;
 import android.graphics.*;
 import android.opengl.GLES30;
+import android.opengl.EGL14;
+import android.opengl.EGLExt;
 import android.opengl.GLSurfaceView;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import java.io.File;
@@ -27,7 +30,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private static native void title(long engine, int width, int height, byte[] rgba, double duration);
     static native void spectrum(short[] samples, float[] levels);
 
-    private final DisplayProfile pacing = new DisplayProfile();
+    private final DisplayProfile pacing = new DisplayProfile(android.os.Build.DEVICE, android.os.Build.MODEL);
     private final short[] ring = new short[4096], pcm = new short[4096];
     private final Receiver host;
     private long engine;
@@ -51,12 +54,22 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
     private long sampleStart, slowSince, goodSince;
     private boolean hot;
+    private final PowerManager power;
+    private int thermalStatus;
+    private float headroom = Float.NaN;
+    private long nextHeadroom;
+    private boolean listening;
+    private final PowerManager.OnThermalStatusChangedListener thermalListener = status -> {
+        thermalStatus = status;
+        hot = DisplayProfile.hot(status, headroom, hot);
+    };
     private long warmupUntil;
     private long lastMemoryCheck;
     private int memoryMiB;
     private volatile boolean automatic = true;
     private long windowStart, retryHigher;
     private int windowFrames;
+    private long settleUntil;
     private int learnedCeiling = 4;
     private void reduce(long now) {
         learnedCeiling = quality - 1;
@@ -68,17 +81,19 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     Display(Receiver context) {
         super(context);
         host = context;
+        power = context.getSystemService(PowerManager.class);
         classic = new Classic(context);
         setEGLContextClientVersion(3);
         setEGLConfigChooser(8, 8, 8, 0, 0, 0);
         setRenderer(this);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
-        setQuality(2);
+        setQuality(1);
     }
 
     private void setQuality(int value) {
         quality = value;
         windowStart = 0;
+        settleUntil = SystemClock.elapsedRealtime() + 200;
         goodSince = 0;
         sizeBuffer(getWidth(), getHeight());
         resetStats(1);
@@ -128,6 +143,11 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         palette = s.optInt("palette", 0);
         titleDuration = Math.max(2, Math.min(10, s.optDouble("captionSeconds", 4)));
         caption = milk ? s.optString("caption", "") : "";
+        if (!active) {
+            // Exclude only the initial EGL creation and shader compile, never a live transition.
+            settleUntil = SystemClock.elapsedRealtime() + 750;
+            windowStart = 0;
+        }
         active = s.optBoolean("playing");
         classic.setVisibility(failed.isEmpty() ? INVISIBLE : VISIBLE);
         if (!active)
@@ -163,7 +183,11 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     private volatile double drawMs;
     private volatile long requested;
+    private volatile boolean presentation;
+    // Ask for the fourth compositor tick. Give SurfaceFlinger some latch slack.
+    private static final long PRESENT_NS = 62_000_000L;
     int renderDelay() {
+        if (presentation) return 66;
         float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
         return (int) Math.round(1000 / Math.max(24, hz) + Math.min(60, drawMs));
     }
@@ -173,12 +197,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (automatic && active && quality > 0 && failed.isEmpty()) {
             long now = SystemClock.elapsedRealtime();
             int count = completed.get();
-            if (windowStart == 0 || now - windowStart > 1000) {
+            if (now < settleUntil || windowStart == 0 || now - windowStart > 1000) {
                 windowStart = now;
                 windowFrames = count;
-            } else if (now - windowStart >= 350) {
+            } else if (now - windowStart >= (pacing.panel30 ? 500 : 350)) {
                 float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-                if ((count-windowFrames)*1000 < Math.min(34f,hz*.92f)*(now-windowStart))
+                if (DisplayProfile.missesBudget(count-windowFrames, now-windowStart, pacing.goal(hz)))
                     reduce(now);
                 windowStart = now;
                 windowFrames = count;
@@ -186,7 +210,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         if (!pacing.due(vsync, quality, hot)) return;
         if (active && failed.isEmpty()) {
-            requested = System.nanoTime();
+            requested = vsync;
             requestRender();
         }
         else
@@ -206,28 +230,34 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             return;
         int fps = Math.round(frames.getAndSet(0) * 1000f / dt);
         sampleStart = now;
-        boolean slow = fps < (automatic && !hot ? 30 : 20);
+        // Some projector firmware has no thermal HAL. Keep FPS control independent.
+        if (now >= nextHeadroom) {
+            nextHeadroom = now + 10000;
+            try { headroom = power.getThermalHeadroom(10); }
+            catch (RuntimeException unavailable) { headroom = Float.NaN; }
+            hot = DisplayProfile.hot(thermalStatus, headroom, hot);
+        }
+        boolean slow = fps < (automatic && !hot ? (pacing.panel30 ? 28 : 30) : 20);
         if (!slow)
             slowSince = 0;
         else if (slowSince == 0)
             slowSince = now - dt;
         float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-        float goal = Math.min(refresh, 60);
-        if (fps < .90f * goal)
+        float goal = pacing.goal(refresh);
+        if (fps < (pacing.panel30 ? .97f : .90f) * goal || hot)
             goodSince = 0;
         else if (goodSince == 0)
             goodSince = now;
-        boolean heavy = slow && now - slowSince >= (automatic ? 2000 : 5000) && now >= warmupUntil && (!automatic || quality == 0);
+        boolean heavy = slow && !hot && now >= warmupUntil && (!automatic || quality == 0)
+            && now - slowSince >= (automatic ? 2000 : 5000);
         if (now - lastMemoryCheck > 15000) {
             lastMemoryCheck = now;
             memoryMiB = (int) (android.os.Debug.getPss() / 1024);
         }
-        int thermal = host.getSystemService(android.os.PowerManager.class).getCurrentThermalStatus();
-        hot = thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE;
-        host.report(fps, width, heavy, false, memoryMiB, thermal);
+        host.report(fps, width, heavy, false, memoryMiB, thermalStatus);
         if (automatic && (DisplayProfile.overloaded(quality, goal, fps) || hot) && quality > 0)
             reduce(now);
-        else if (automatic && !hot && goodSince > 0 && now - goodSince > 20000 && quality < 4
+        else if (automatic && !hot && goodSince > 0 && now - goodSince > 20000 && quality < (pacing.panel30 ? 1 : 4)
             && (quality < learnedCeiling || now >= retryHigher)
             && (width < getWidth() || height < getHeight()))
             setQuality(quality + 1);
@@ -236,6 +266,8 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
         release();
+        String extensions = EGL14.eglQueryString(EGL14.eglGetCurrentDisplay(), EGL14.EGL_EXTENSIONS);
+        presentation = pacing.panel30 && extensions != null && extensions.contains("EGL_ANDROID_presentation_time");
         GLES30.glClearColor(0, 0, 0, 1);
     }
     @Override
@@ -299,7 +331,9 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         // links shaders and decodes custom textures for the requested preset.
         int prepared = 1;
         if (engine != 0 && mode == 2 && !current.equals(next)) {
-            prepared = load(engine, next, current.isEmpty() ? 0 : automatic && quality == 0 ? Math.min(.25,blend) : blend, new File(next + ".textures").isDirectory(), false);
+            double duration = current.isEmpty() ? 0 : blend;
+            if (automatic && quality <= 1) duration = Math.min(duration, quality == 0 ? .25 : .65);
+            prepared = load(engine, next, duration, new File(next + ".textures").isDirectory(), false);
             if (prepared == 0) mode = displayedStyle;
         }
         String upcoming = preview;
@@ -328,6 +362,9 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             current = mode == 2 ? next : "";
         }
         if (request != 0) {
+            if (presentation && !EGLExt.eglPresentationTimeANDROID(EGL14.eglGetCurrentDisplay(),
+                    EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW), request + PRESENT_NS))
+                presentation = false;
             double elapsed = (System.nanoTime() - request) / 1e6;
             if (elapsed > 0 && elapsed < 100) drawMs += (elapsed - drawMs) / 8;
         }
@@ -335,7 +372,27 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         completed.incrementAndGet();
     }
     @Override
+    public void onResume() {
+        super.onResume();
+        if (!listening) {
+            try {
+                power.addThermalStatusListener(thermalListener);
+                listening = true;
+            } catch (RuntimeException unavailable) {
+                android.util.Log.w("MusicSync.Display", "Thermal status unavailable", unavailable);
+            }
+        }
+    }
+
+    @Override
     public void onPause() {
+        if (listening) {
+            try { power.removeThermalStatusListener(thermalListener); }
+            catch (RuntimeException unavailable) {
+                android.util.Log.w("MusicSync.Display", "Thermal listener unavailable", unavailable);
+            }
+            listening = false;
+        }
         queueEvent(this::release);
         super.onPause();
     }

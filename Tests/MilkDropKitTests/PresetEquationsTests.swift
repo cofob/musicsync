@@ -100,12 +100,24 @@ import Testing
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "milk" }
         let globals = EELGlobals()
         var mesh = WarpMesh(size: SIMD2(48, 36))
+        var reference = WarpMesh(size: mesh.size)
+        var parallelCount = 0
         let start = Date()
         for file in files {
             let eq = try PresetEquations(PresetFile.load(file), globals: globals, frame: FrameGlobals())
             eq.runFrame(FrameGlobals(time: 1, frame: 2))
             mesh.update(eq, time: 1, aspect: SIMD2(1, 0.75))
+            if eq.pixel.code.count >= 16, eq.pixelScopes(WarpMesh.threads) != nil {
+                parallelCount += 1
+                reference.update(eq, time: 1, aspect: SIMD2(1, 0.75), parallel: false)
+                // Compare bit patterns so a preset that generates NaNs can also be checked.
+                let identical = zip(reference.uvs, mesh.uvs).allSatisfy {
+                    $0.x.bitPattern == $1.x.bitPattern && $0.y.bitPattern == $1.y.bitPattern
+                }
+                #expect(identical, "Warp mismatch in \(file.lastPathComponent)")
+            }
         }
+        print("Compared \(parallelCount) parallel meshes to serial output")
         print("frame + mesh for \(files.count) presets: \(Date().timeIntervalSince(start)) s")
     }
 
@@ -115,5 +127,32 @@ import Testing
         eq.runFrame(FrameGlobals())
         #expect(eq.values["zoom"] == 2 && eq.q[0] == 0)
         #expect(eq.scope.skipped.count == 1)
+    }
+
+    @Test func parallelBandsMatchSerialAcrossFrames() throws {
+        let p = preset("per_pixel_1=t=sin(4*x+time)+cos(7*y);dx=t*0.02;zoom=zoom+0.01*t;rot=ang*0.1;")
+        let eq = try PresetEquations(p, globals: EELGlobals(), frame: FrameGlobals())
+        #expect(eq.pixel.code.count >= 16)
+        #expect(eq.pixelScopes(4) != nil)
+        for size in [SIMD2(32,24), SIMD2(48,36)] {
+            var serial = WarpMesh(size: size), bands = WarpMesh(size: size)
+            for i in 0..<5 {
+                let frame = FrameGlobals(time: Double(i), meshSize: size)
+                eq.runFrame(frame)
+                serial.update(eq, time: frame.time, aspect: frame.aspect, parallel: false)
+                bands.update(eq, time: frame.time, aspect: frame.aspect)
+                #expect(serial.uvs == bands.uvs)
+                #expect(serial.alphas == bands.alphas)
+            }
+        }
+    }
+
+    @Test func perPixelCodeRunsOnThreadsOnlyWhenVerticesAreIndependent() throws {
+        for (code, independent) in [("t=sin(x*4);zoom=zoom+0.05*t;", true), ("n=n+1;dx=0.001*n;", false), ("rot=rand(2)*0.01;", false),
+                                   ("reg01=1;", false), ("megabuf(0)=x;", false),
+                                   ("t=if(x,t+1,0);dx=t;", false), ("dx=x+dx;", true)] {
+            let eq = try PresetEquations(preset("per_pixel_1=" + code), globals: EELGlobals(), frame: FrameGlobals())
+            #expect((eq.pixelScopes(WarpMesh.threads) != nil) == independent)
+        }
     }
 }

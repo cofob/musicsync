@@ -9,6 +9,27 @@ public struct EELProgram: Sendable {
     public var isEmpty: Bool { code.isEmpty }
 }
 
+extension EELProgram {
+    /// Whether runs on copies of one scope give the same results as runs one after another on that scope: the code
+    /// writes no registers or memory, takes no random numbers, and reads no variable it writes unless that variable
+    /// is in `fresh` (set before each run) or was written before any branch or loop (so on every path) earlier.
+    func isIndependent(fresh: Set<Int>) -> Bool {
+        let stored = Set(code.lazy.filter { $0.op == .store || $0.op == .storePop }.map { Int($0.arg) })
+        var written = fresh, straight = true
+        for i in code {
+            switch i.op {
+            case .storeReg, .storeRegPop, .storeMem, .storeGMem, .memcpy, .memset, .rand: return false
+            case .load, .addV, .subV, .mulV, .divV:
+                if stored.contains(Int(i.arg)) && !written.contains(Int(i.arg)) { return false }
+            case .store, .storePop: if straight { written.insert(Int(i.arg)) }
+            case .jump, .jumpIfFalse, .jumpIfTrue, .and, .or, .loopStart, .loopNext: straight = false
+            default: break
+            }
+        }
+        return true
+    }
+}
+
 /// A compile error, with the line in the message.
 public struct EELError: Error, CustomStringConvertible {
     public let message: String

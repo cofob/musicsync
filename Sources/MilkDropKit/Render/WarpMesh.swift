@@ -3,6 +3,7 @@ import Android
 #else
 import Foundation
 #endif
+import Dispatch
 
 /// The warp mesh: per vertex, where the last frame is sampled from (zoom, rotation, stretch, warp waves, per-pixel
 /// code), as butterchurn's `runPixelEquations`. Vertices go out as `MDVertex` (12 floats) for the warp shader.
@@ -35,62 +36,85 @@ struct WarpMesh {
         return true
     }
 
+    /// Variables set before each vertex's per-pixel code: the position, then the per-frame motion values.
+    static let pixelInputs = ["x", "y", "rad", "ang", "zoom", "zoomexp", "rot", "warp", "cx", "cy", "dx", "dy", "sx", "sy"]
+    /// Bands of rows computed at once. Per-pixel code is most of the CPU time of a frame on weak devices.
+    static let threads = 4
+
     /// Computes the uvs of `eq` (its per-frame `values`); runs its per-pixel code when it has any.
     /// `blend`: this is the old preset; mix its uvs into those there (the new preset's) by the new one's share.
-    mutating func update(_ eq: PresetEquations, time: Double, aspect: SIMD2<Double>, blend: (BlendPattern, Float)? = nil) {
-        let v = eq.values, scope = eq.scope
+    /// Rows run in bands on several threads unless per-pixel code must see the vertices one after another; the
+    /// results are the same either way.
+    mutating func update(_ eq: PresetEquations, time: Double, aspect: SIMD2<Double>, blend: (BlendPattern, Float)? = nil, parallel: Bool = true) {
+        let v = eq.values
         let (w, h) = (size.x, size.y), (ax, ay) = (aspect.x, aspect.y)
         let t = time * (v["warpanimspeed"] ?? 1), scale = 1 / (v["warpscale"] ?? 1)
         let f0 = 11.68 + 4 * cos(1.413 * t + 10), f1 = 8.77 + 3 * cos(1.113 * t + 7)
         let f2 = 10.54 + 3 * cos(1.233 * t + 3), f3 = 11.49 + 4 * cos(0.933 * t + 5)
-        let names = ["zoom", "zoomexp", "rot", "warp", "cx", "cy", "dx", "dy", "sx", "sy"]
-        let slots = names.map(scope.slot), frame = names.map { v[$0] ?? 0 }
-        let xs = scope.slot("x"), ys = scope.slot("y"), rads = scope.slot("rad"), angs = scope.slot("ang")
+        let slots = Self.pixelInputs.map(eq.scope.slot), frame = Self.pixelInputs.dropFirst(4).map { v[$0] ?? 0 }
         let runs = !eq.preset.pixelCode.isEmpty
-        var p = frame
-        var i = 0
-        for row in 0...h {
-            for col in 0...w {
-                let px = Double(col) / Double(w) * 2 - 1, py = Double(row) / Double(h) * 2 - 1
-                let rad = (px * px * ax * ax + py * py * ay * ay).squareRoot()
-                if runs {
-                    var ang = atan2(py * ay, px * ax)
-                    if ang < 0 { ang += 2 * .pi }
-                    if row * 2 == h && col * 2 == w { ang = 0 }
-                    scope[xs] = 0.5 * px * ax + 0.5
-                    scope[ys] = -0.5 * py * ay + 0.5
-                    scope[rads] = rad
-                    scope[angs] = ang
-                    for (slot, value) in zip(slots, frame) { scope[slot] = value }
-                    scope.run(eq.pixel)
-                    for index in slots.indices { p[index] = scope[slots[index]] }
+        let pixel = eq.pixel
+        // Skip worker scheduling for simple transforms. Shared state stays on the render thread.
+        let workers = parallel && runs && pixel.code.count >= 16 ? eq.pixelScopes(Self.threads) : nil
+        uvs.withUnsafeMutableBufferPointer { uvBuffer in
+            alphas.withUnsafeMutableBufferPointer { alphaBuffer in
+                // Each band owns disjoint rows. concurrentPerform joins all workers before
+                // these buffers expire. Never make EELScope generally Sendable.
+                nonisolated(unsafe) let uvs = uvBuffer.baseAddress!
+                nonisolated(unsafe) let alphas = alphaBuffer.baseAddress!
+                @Sendable func rows(_ band: Range<Int>, _ scope: EELScope) {
+                    var p = frame
+                    for row in band {
+                        for col in 0...w {
+                            let i = row * (w + 1) + col
+                            let px = Double(col) / Double(w) * 2 - 1, py = Double(row) / Double(h) * 2 - 1
+                            let rad = (px * px * ax * ax + py * py * ay * ay).squareRoot()
+                            if runs {
+                                var ang = atan2(py * ay, px * ax)
+                                if ang < 0 { ang += 2 * .pi }
+                                if row * 2 == h && col * 2 == w { ang = 0 }
+                                scope[slots[0]] = 0.5 * px * ax + 0.5
+                                scope[slots[1]] = -0.5 * py * ay + 0.5
+                                scope[slots[2]] = rad
+                                scope[slots[3]] = ang
+                                for (slot, value) in zip(slots.dropFirst(4), frame) { scope[slot] = value }
+                                scope.run(pixel)
+                                for index in p.indices { p[index] = scope[slots[index + 4]] }
+                            }
+                            let (zoom, zoomexp, rot, warp, cx, cy, dx, dy, sx, sy) = (p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
+                            let z = 1 / pow(zoom, pow(zoomexp, 2 * rad - 1))
+                            var u = 0.5 * px * ax * z + 0.5, vv = -0.5 * py * ay * z + 0.5
+                            u = (u - cx) / sx + cx
+                            vv = (vv - cy) / sy + cy
+                            if warp != 0 {
+                                u += 0.0035 * warp * sin(0.333 * t + scale * (px * f0 - py * f3))
+                                vv += 0.0035 * warp * cos(0.375 * t - scale * (px * f2 + py * f1))
+                                u += 0.0035 * warp * cos(0.753 * t - scale * (px * f1 - py * f2))
+                                vv += 0.0035 * warp * sin(0.825 * t + scale * (px * f0 + py * f3))
+                            }
+                            let du = u - cx, dv = vv - cy, c = cos(rot), s = sin(rot)
+                            u = du * c - dv * s + cx
+                            vv = du * s + dv * c + cy
+                            u = (u - dx - 0.5) / ax + 0.5
+                            vv = (vv - dy - 0.5) / ay + 0.5
+                            let uv = SIMD2(Float(u), Float(vv))
+                            if let (pattern, progress) = blend {
+                                let share = pattern.newShare(i, progress: progress)
+                                uvs[i] = uvs[i] * share + uv * (1 - share)
+                                alphas[i] = share
+                            } else {
+                                uvs[i] = uv
+                                alphas[i] = 1
+                            }
+                        }
+                    }
                 }
-                let (zoom, zoomexp, rot, warp, cx, cy, dx, dy, sx, sy) = (p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
-                let z = 1 / pow(zoom, pow(zoomexp, 2 * rad - 1))
-                var u = 0.5 * px * ax * z + 0.5, vv = -0.5 * py * ay * z + 0.5
-                u = (u - cx) / sx + cx
-                vv = (vv - cy) / sy + cy
-                if warp != 0 {
-                    u += 0.0035 * warp * sin(0.333 * t + scale * (px * f0 - py * f3))
-                    vv += 0.0035 * warp * cos(0.375 * t - scale * (px * f2 + py * f1))
-                    u += 0.0035 * warp * cos(0.753 * t - scale * (px * f1 - py * f2))
-                    vv += 0.0035 * warp * sin(0.825 * t + scale * (px * f0 + py * f3))
+                guard let workers else { return rows(0..<h + 1, eq.scope) }
+                // Independent bytecode reads shared memory only. Each worker owns a scope.
+                nonisolated(unsafe) let scopes = workers
+                DispatchQueue.concurrentPerform(iterations: scopes.count) { k in
+                    rows((h + 1) * k / scopes.count ..< (h + 1) * (k + 1) / scopes.count, scopes[k])
                 }
-                let du = u - cx, dv = vv - cy, c = cos(rot), s = sin(rot)
-                u = du * c - dv * s + cx
-                vv = du * s + dv * c + cy
-                u = (u - dx - 0.5) / ax + 0.5
-                vv = (vv - dy - 0.5) / ay + 0.5
-                let uv = SIMD2(Float(u), Float(vv))
-                if let (pattern, progress) = blend {
-                    let share = pattern.newShare(i, progress: progress)
-                    uvs[i] = uvs[i] * share + uv * (1 - share)
-                    alphas[i] = share
-                } else {
-                    uvs[i] = uv
-                    alphas[i] = 1
-                }
-                i += 1
             }
         }
         if runs { eq.endPixels() }

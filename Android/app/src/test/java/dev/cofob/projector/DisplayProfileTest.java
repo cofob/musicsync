@@ -19,6 +19,33 @@ public final class DisplayProfileTest {
         assertTrue(DisplayProfile.overloaded(1, 30, 26));
         assertTrue(DisplayProfile.overloaded(3, 60, 42));
     }
+    @Test public void usesHeadroomOnlyWhenKnown() {
+        assertFalse(DisplayProfile.hot(0, Float.NaN, true));
+        assertTrue(DisplayProfile.hot(3, Float.NaN, false));
+        assertTrue(DisplayProfile.hot(0, .9f, false));
+        assertFalse(DisplayProfile.hot(0, .8f, false));
+        assertTrue(DisplayProfile.hot(0, .8f, true));
+        assertFalse(DisplayProfile.hot(0, .7f, true));
+    }
+
+    @Test public void respondsDuringABlend() {
+        assertTrue(DisplayProfile.missesBudget(6,400,60));
+        assertTrue(DisplayProfile.missesBudget(12,400,60));
+        assertFalse(DisplayProfile.missesBudget(15,400,60));
+        assertFalse(DisplayProfile.missesBudget(10,400,24));
+    }
+    @Test public void panelUsesEveryOtherTickEvenAfterAStall() {
+        DisplayProfile profile = new DisplayProfile("rk3326_rgo", "Projector");
+        assertEquals(30,profile.goal(60),0);
+        assertEquals(60,new DisplayProfile("other","Projector").goal(60),0);
+        for (int tick = 0; tick < 6000; tick++)
+            assertEquals(tick%2 == 0,profile.due(tick*16_555_555L, tick%6, false));
+        assertTrue(profile.due(6001*16_555_555L,1,false));
+        assertFalse(profile.due(6002*16_555_555L,1,false));
+        assertFalse(DisplayProfile.missesBudget(14,500,profile.goal(60)));
+        assertTrue(DisplayProfile.missesBudget(12,500,profile.goal(60)));
+    }
+
     @Test public void schedulesOnVsyncWithoutDrift() {
         for (int q = 0; q <= 5; q++) {
             DisplayProfile profile = new DisplayProfile();

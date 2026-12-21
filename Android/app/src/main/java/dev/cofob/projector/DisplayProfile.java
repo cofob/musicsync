@@ -6,6 +6,17 @@ final class DisplayProfile {
     static final int NATIVE = MAX_EDGE.length - 1;
     private static final long MAX_PIXELS = 3840L * 2160;
     private long next;
+    private long lastPanelFrame = -1;
+    final boolean panel30;
+
+    DisplayProfile() { this("", ""); }
+
+    DisplayProfile(String device, String model) {
+        // This projector reports a 60 Hz compositor in front of a 30 Hz panel.
+        panel30 = "rk3326_rgo".equals(device) && "Projector".equals(model);
+    }
+
+    float goal(float hz) { return Math.min(hz, panel30 ? 30 : 60); }
 
     static int[] dimensions(int width, int height, int quality) {
         double scale = Math.min(1.0, MAX_EDGE[quality] / (double) Math.max(width, height));
@@ -22,9 +33,29 @@ final class DisplayProfile {
         return fps < threshold;
     }
 
+    // A value of 1 means severe throttling. NaN means the forecast is unavailable.
+    static boolean hot(int status, float headroom, boolean wasHot) {
+        return status >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+            || (Float.isFinite(headroom) && headroom >= (wasHot ? .75f : .85f));
+    }
+
+    static boolean missesBudget(int frames, long elapsedMs, float refresh) {
+        return frames * 1000L < Math.min(34f, refresh * .92f) * elapsedMs;
+    }
+
     // Schedule on display ticks. At 59.94 and 119.88 Hz, allow a little
     // jitter so an almost-on-time frame never incurs a full extra refresh.
     boolean due(long vsync, int quality, boolean hot) {
+        if (panel30 && !hot) {
+            // Use every other 60 Hz tick. Do not accumulate phase error or
+            // submit a catch-up frame on the tick following a missed deadline.
+            next = 0;
+            if (lastPanelFrame >= 0 && vsync >= lastPanelFrame && vsync-lastPanelFrame < 25_000_000L)
+                return false;
+            lastPanelFrame = vsync;
+            return true;
+        }
+        lastPanelFrame = -1;
         int cap = hot ? 24 : quality <= 2 ? 60 : 0;
         if (cap == 0) {
             next = 0;
