@@ -24,10 +24,24 @@ public final class DisplayProfileTest {
             DisplayProfile profile = new DisplayProfile();
             int rendered = 0;
             for (int tick = 0; tick < 1200; tick++)
-                if (profile.due(1234567890L + tick * 8_333_333L, q, false)) rendered++;
+                if (profile.due(1234567890L + tick * 8_333_333L, DisplayProfile.cap(q, false, false))) rendered++;
             assertEquals(new int[]{600,600,600,1200,1200,1200}[q], rendered);
-            assertTrue(profile.due(99000000000L, q, true));
-            assertFalse(profile.due(99008000000L, q, true));
+            assertTrue(profile.due(99000000000L, DisplayProfile.cap(q, true, false)));
+            assertFalse(profile.due(99008000000L, DisplayProfile.cap(q, true, false)));
         }
+    }
+    @Test public void capsWeakAndHotDevices() {
+        assertEquals(30, DisplayProfile.cap(1, false, true));
+        assertEquals(30, DisplayProfile.cap(4, false, true));
+        assertEquals(24, DisplayProfile.cap(4, true, true));
+        assertEquals(0, DisplayProfile.cap(4, false, false));
+    }
+    @Test public void usesHeadroomOnlyWhenKnown() {
+        assertFalse(DisplayProfile.hot(0, Float.NaN, true));
+        assertTrue(DisplayProfile.hot(3, Float.NaN, false));
+        assertTrue(DisplayProfile.hot(0, .9f, false));
+        assertFalse(DisplayProfile.hot(0, .8f, false));
+        assertTrue(DisplayProfile.hot(0, .8f, true));
+        assertFalse(DisplayProfile.hot(0, .7f, true));
     }
 }

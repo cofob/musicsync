@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.*;
 import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import java.io.File;
@@ -50,7 +51,13 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
     private long sampleStart, slowSince, goodSince;
-    private boolean hot;
+    private boolean hot, weak;
+    // Thermal status comes from a listener, headroom is polled: Android may
+    // return NaN when it is asked more often than about once a second.
+    private volatile int thermalStatus;
+    private final PowerManager.OnThermalStatusChangedListener thermalListener = s -> thermalStatus = s;
+    private float headroom = Float.NaN;
+    private long lastHeadroom;
     private long warmupUntil;
     private long lastMemoryCheck;
     private int memoryMiB;
@@ -74,6 +81,18 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         setRenderer(this);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
         setQuality(2);
+        // Steady clocks the SoC can hold, instead of bursts and throttling.
+        if (power().isSustainedPerformanceModeSupported())
+            context.getWindow().setSustainedPerformanceMode(true);
+    }
+
+    private PowerManager power() { return host.getSystemService(PowerManager.class); }
+
+    // A 30 FPS cap on weak devices also keeps the resolution steps from
+    // treating 30 FPS as overload.
+    private float goal() {
+        float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
+        return Math.min(refresh, weak ? 30 : 60);
     }
 
     private void setQuality(int value) {
@@ -177,14 +196,13 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
                 windowStart = now;
                 windowFrames = count;
             } else if (now - windowStart >= 350) {
-                float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-                if ((count-windowFrames)*1000 < Math.min(34f,hz*.92f)*(now-windowStart))
+                if ((count-windowFrames)*1000 < Math.min(34f,goal()*.92f)*(now-windowStart))
                     reduce(now);
                 windowStart = now;
                 windowFrames = count;
             }
         }
-        if (!pacing.due(vsync, quality, hot)) return;
+        if (!pacing.due(vsync, DisplayProfile.cap(quality, hot, weak))) return;
         if (active && failed.isEmpty()) {
             requested = System.nanoTime();
             requestRender();
@@ -206,13 +224,16 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             return;
         int fps = Math.round(frames.getAndSet(0) * 1000f / dt);
         sampleStart = now;
-        boolean slow = fps < (automatic && !hot ? 30 : 20);
+        boolean slow = fps < (automatic && !hot && !weak ? 30 : 20);
         if (!slow)
             slowSince = 0;
         else if (slowSince == 0)
             slowSince = now - dt;
-        float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-        float goal = Math.min(refresh, 60);
+        // Frame time at the lowest automatic size marks a weak GPU (or CPU):
+        // from then on automatic quality aims at 30 FPS.
+        if (automatic && quality == 0 && now >= warmupUntil && drawMs > 1000 / 45.0)
+            weak = true;
+        float goal = goal();
         if (fps < .90f * goal)
             goodSince = 0;
         else if (goodSince == 0)
@@ -222,8 +243,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             lastMemoryCheck = now;
             memoryMiB = (int) (android.os.Debug.getPss() / 1024);
         }
-        int thermal = host.getSystemService(android.os.PowerManager.class).getCurrentThermalStatus();
-        hot = thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE;
+        int thermal = thermalStatus;
+        if (now - lastHeadroom >= 10000) {
+            lastHeadroom = now;
+            headroom = power().getThermalHeadroom(10);
+        }
+        hot = DisplayProfile.hot(thermal, headroom, hot);
         host.report(fps, width, heavy, false, memoryMiB, thermal);
         if (automatic && (DisplayProfile.overloaded(quality, goal, fps) || hot) && quality > 0)
             reduce(now);
@@ -335,7 +360,13 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         completed.incrementAndGet();
     }
     @Override
+    public void onResume() {
+        super.onResume();
+        power().addThermalStatusListener(thermalListener);
+    }
+    @Override
     public void onPause() {
+        power().removeThermalStatusListener(thermalListener);
         queueEvent(this::release);
         super.onPause();
     }

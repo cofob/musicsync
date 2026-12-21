@@ -22,10 +22,22 @@ final class DisplayProfile {
         return fps < threshold;
     }
 
+    // Frame cap, 0 for display refresh. A weak device (frames slow even at
+    // the lowest automatic size) runs at 30 FPS to keep the SoC cooler.
+    static int cap(int quality, boolean hot, boolean weak) {
+        return hot ? 24 : weak ? 30 : quality <= 2 ? 60 : 0;
+    }
+
+    // Thermal headroom: 1 means severe throttling, NaN means unknown (many
+    // projectors have no thermal HAL). Step down before the SoC throttles.
+    static boolean hot(int status, float headroom, boolean wasHot) {
+        return status >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+            || headroom >= (wasHot ? .75f : .85f);
+    }
+
     // Schedule on display ticks. At 59.94 and 119.88 Hz, allow a little
     // jitter so an almost-on-time frame never incurs a full extra refresh.
-    boolean due(long vsync, int quality, boolean hot) {
-        int cap = hot ? 24 : quality <= 2 ? 60 : 0;
+    boolean due(long vsync, int cap) {
         if (cap == 0) {
             next = 0;
             return true;
