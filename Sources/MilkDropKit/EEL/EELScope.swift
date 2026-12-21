@@ -88,6 +88,20 @@ public final class EELScope {
         }.joined()
     }
 
+    /// Number of variable slots (regNN not included).
+    var variableCount: Int { count }
+
+    /// A scope with the same slots and values that shares memory, globals and random numbers, so programs compiled
+    /// here also run there. For running independent code on other threads (`EELProgram.isIndependent`).
+    func copy() -> EELScope {
+        let other = EELScope(memory: memory, globals: globals, random: random)
+        other.vars.deallocate()
+        other.vars = .allocate(capacity: capacity)
+        other.vars.initialize(from: vars, count: count)
+        (other.slots, other.count, other.capacity) = (slots, count, capacity)
+        return other
+    }
+
     /// Copy of all variable values (regNN not included).
     public func snapshot() -> [Double] { Array(UnsafeBufferPointer(start: vars, count: count)) }
 

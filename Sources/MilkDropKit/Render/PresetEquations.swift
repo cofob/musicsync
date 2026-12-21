@@ -38,6 +38,9 @@ final class PresetEquations {
     private(set) var values: [String: Double] = [:]
     private var valueSlots: [(String, Int)] = []
     private var afterFrame: [Double] = []
+    /// Per-pixel code may run on copies of `scope` (`EELProgram.isIndependent`); the copies are kept between frames.
+    private let pixelIndependent: Bool
+    private var pixelCopies: [EELScope] = []
 
     init(_ preset: Preset, globals: EELGlobals, frame now: FrameGlobals, random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
         self.preset = preset
@@ -49,6 +52,7 @@ final class PresetEquations {
         pixel = scope.compileOrSkip(preset.pixelCode)
         base = preset.values.map { (scope.slot($0.key), $0.value) }
         qSlots = Self.qNames.map(scope.slot)
+        pixelIndependent = pixel.isIndependent(fresh: Set(WarpMesh.pixelInputs.map(scope.slot)))
         valueSlots = (Set(preset.values.keys).union(PresetKeys.preset.keys).union(Self.qNames).union(["old_wave_mode"]))
             .map { ($0, scope.slot($0)) }
         qInit = Array(repeating: 0, count: 32)
@@ -67,6 +71,17 @@ final class PresetEquations {
         q = qSlots.map { scope[$0] }
         values = Dictionary(uniqueKeysWithValues: valueSlots.map { ($0.0, scope[$0.1]) })
         afterFrame = scope.snapshot()
+    }
+
+    /// `count` scopes holding this frame's per-frame results, one per thread, or nil when per-pixel code must run
+    /// vertex after vertex on `scope`.
+    func pixelScopes(_ count: Int) -> [EELScope]? {
+        guard pixelIndependent, count > 1 else { return nil }
+        if pixelCopies.count != count || pixelCopies.first?.variableCount != scope.variableCount {
+            pixelCopies = (0..<count).map { _ in scope.copy() }
+        }
+        for copy in pixelCopies { copy.restore(afterFrame) }
+        return pixelCopies
     }
 
     /// Undoes what per-pixel code changed, so the next frame starts from the per-frame results.

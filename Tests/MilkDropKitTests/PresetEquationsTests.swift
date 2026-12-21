@@ -116,4 +116,11 @@ import Testing
         #expect(eq.values["zoom"] == 2 && eq.q[0] == 0)
         #expect(eq.scope.skipped.count == 1)
     }
+
+    @Test func perPixelCodeRunsOnThreadsOnlyWhenVerticesAreIndependent() throws {
+        for (code, independent) in [("t=sin(x*4);zoom=zoom+0.05*t;", true), ("n=n+1;dx=0.001*n;", false), ("rot=rand(2)*0.01;", false)] {
+            let eq = try PresetEquations(preset("per_pixel_1=" + code), globals: EELGlobals(), frame: FrameGlobals())
+            #expect((eq.pixelScopes(WarpMesh.threads) != nil) == independent)
+        }
+    }
 }
