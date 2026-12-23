@@ -96,7 +96,9 @@ Run `-SmokeTest` on an interactive desktop for an isolated test of WinUI, settin
 
 Use **Settings → Visualizer → Preset library → Import…** to select a .milk file and its PNG, JPEG or BMP textures together. Files with existing names are skipped. **Get more presets** downloads additional collections. Select an entry and choose **Show on projector**. In **Settings → Projector → Projector presets**, search or double-click a preset, step backward or forward, or choose Random. The rotation schedule, favorites, blending and brightness controls also affect the desktop visualizer.
 
-Android requests the selected preset over the paired connection on a cache miss. The receiver caches up to 16 packages. The desktop can include up to eight referenced textures from the import folder in a 2 MiB package. **Compile ahead** prepares the desktop renderer only. Android starts shader preparation after selection. It does not preload the next rotation entry.
+Android requests the selected preset over the paired connection on a cache miss. The receiver caches up to 16 packages. The desktop can include up to eight referenced textures from the import folder in a 2 MiB package. **Compile ahead** prepares the desktop renderer. With a compatible receiver, Windows also predicts the next rotation entry, translates the shader stages for GLES, and sends the package in the background. The Android GPU driver links the program. Check **Next preset ready** in projector settings.
+
+For native rendering, choose **Automatic** under **Quality**. The mixer prepares 300–480 ms of audio for the paired receiver. To render on the PC, enable **Stream video from this PC** and select 640 × 360, 854 × 480, or 1280 × 720. The PC uses H.264 at 30 FPS. With PC-only audio and a compatible receiver it renders 460–640 ms ahead of playback. Live loopback cannot supply future samples. The video status shows queued frames and late frames discarded in the latest reporting period. Lower the resolution if the link cannot sustain the stream.
 
 ## Device testing
 

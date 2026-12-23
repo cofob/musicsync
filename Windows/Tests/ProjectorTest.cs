@@ -60,7 +60,7 @@ static class ProjectorTest
                 return result;
             }
         }
-        async Task<SslStream> Accept(bool pairing)
+        async Task<SslStream> Accept(bool pairing,int buffered = 0)
         {
             var tcp = await listener.AcceptTcpClientAsync(stop);
             var stream = new SslStream(tcp.GetStream(),false,(_,remote,_,_) =>
@@ -69,7 +69,7 @@ static class ProjectorTest
                 ServerCertificate = cert, ClientCertificateRequired = true
             },stop);
             if ((await Message(stream,"hello")).Num("v") != 2) throw new Exception("TLS negotiation");
-            await Send(stream,new {type = "hello",v = 2,sync = 1,prepare = pairing ? 0 : 1,name = "Android"});
+            await Send(stream,new {type = "hello",v = 2,sync = 1,prepare = pairing ? 0 : 1,avc = buffered,buffered,name = "Android"});
             if (pairing)
             {
                 while (!server.CanConfirm) await Task.Delay(10,stop);
@@ -171,6 +171,24 @@ static class ProjectorTest
         server.State = server.State with { Playing = true };
         mixer.Read(local,0,1764);
         if (local[0] != input[10584]) throw new Exception("Lost buffered samples after pause");
-        Console.WriteLine("Passed outbound projector TLS, confirmation, clock, asset, PCM and reconnect.");
+        reconnected.Close();
+        server.State = new(true,"Test","spectrum",VideoWidth:640);
+        using var video = await Accept(false,1);
+        if ((await Message(video,"state")).Num("videoWidth") != 640 || server.LeadMs != 460)
+            throw new Exception("Timed AVC negotiation");
+        await Send(video,new { type = "timing", buffer = 9999 });
+        await Send(video,new { type = "clock", sent = 99 });
+        await Message(video,"clock");
+        if (server.LeadMs != 640) throw new Exception("Video lead exceeded its bound");
+        long deadline = Projector.Clock+server.LeadMs;
+        byte[] idr = [0,0,0,1,0x65];
+        if (!server.VideoFrame(640,idr,deadline)) throw new Exception("Rejected frame");
+        var wire = new byte[20+idr.Length];
+        await video.ReadExactlyAsync(wire,stop);
+        if (BinaryPrimitives.ReadInt32BigEndian(wire) != -2097152-idr.Length ||
+            BinaryPrimitives.ReadInt64BigEndian(wire.AsSpan(4)) <= 0 ||
+            BinaryPrimitives.ReadInt64BigEndian(wire.AsSpan(12)) != deadline ||
+            !wire.AsSpan(20).SequenceEqual(idr)) throw new Exception("Timed AVC framing");
+        Console.WriteLine("Passed projector TLS, confirmation, clock, asset, PCM, reconnect and timed AVC.");
     }
 }
