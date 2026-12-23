@@ -222,8 +222,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             .asShortBuffer()
             .get(ring, ring.length - n, n);
     }
+    private volatile StreamPcm stream;
+    void stream(StreamPcm value) { stream = value; }
     synchronized void copy(short[] dst) {
-        System.arraycopy(ring, 0, dst, 0, ring.length);
+        StreamPcm source = stream;
+        if (source != null) source.read(dst, renderDelay());
+        else System.arraycopy(ring, 0, dst, 0, ring.length);
     }
     synchronized void flush() {
         java.util.Arrays.fill(ring, (short) 0);

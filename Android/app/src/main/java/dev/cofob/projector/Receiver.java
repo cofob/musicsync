@@ -42,6 +42,8 @@ public final class Receiver extends Activity {
     }
     private TextView overlay, status;
     private Button forget;
+    private LinearLayout sources;
+    private Station station;
     private LinearLayout form;
     private NsdManager discovery;
     private NsdManager.RegistrationListener registration;
@@ -102,6 +104,14 @@ public final class Receiver extends Activity {
         status.setTextColor(Color.WHITE);
         status.setPadding(20, 20, 20, 20);
         form.addView(status);
+        sources = new LinearLayout(this);
+        for (boolean server : new boolean[]{false, true}) {
+            Button button = new Button(this);
+            button.setText(server ? "MPD" : "Internet radio");
+            button.setOnClickListener(v -> Station.setup(this, prefs, server));
+            sources.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        form.addView(sources);
         forget = new Button(this);
         forget.setText("Forget computer");
         forget.setVisibility(View.GONE);
@@ -146,8 +156,45 @@ public final class Receiver extends Activity {
 
     private void options() {
         form.setVisibility(form.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-        if (form.isShown()) forget.requestFocus();
+        if (form.isShown()) form.requestFocus(View.FOCUS_DOWN);
         else hideKeyboard();
+    }
+    void hideOptions() {
+        form.setVisibility(View.GONE);
+        hideKeyboard();
+    }
+    void stationCaption(String text) {
+        caption = text;
+        label();
+    }
+    void listen(String url, String host, int port, String password) {
+        if (!running) return;
+        stopReceiver();
+        hideKeyboard();
+        form.setVisibility(View.VISIBLE);
+        sources.setVisibility(View.GONE);
+        forget.setVisibility(View.GONE);
+        station = new Station(this, prefs, display, form, status, url, host, port, password);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        playing = true;
+        Choreographer.getInstance().postFrameCallback(frame);
+        ui.postDelayed(stats, 1000);
+    }
+    void desktop() {
+        if (station == null) return;
+        station.close();
+        station = null;
+        sources.setVisibility(View.VISIBLE);
+        idle();
+        if (running) {
+            waiting();
+            startReceiver();
+        }
+    }
+    @Override public void onBackPressed() {
+        if (station == null) super.onBackPressed();
+        else if (!form.isShown()) options();
+        else desktop();
     }
     private void hideKeyboard() {
         form.clearFocus();
@@ -159,6 +206,7 @@ public final class Receiver extends Activity {
             options();
             return true;
         }
+        if (station != null && !form.isShown() && station.key(k)) return true;
         if (k == KeyEvent.KEYCODE_INFO) {
             diagnostics = !diagnostics;
             label();
@@ -177,6 +225,12 @@ public final class Receiver extends Activity {
     @Override
     protected void onPause() {
         running = false;
+        desktop();
+        stopReceiver();
+        display.onPause();
+        super.onPause();
+    }
+    private void stopReceiver() {
         ui.removeCallbacks(restart);
         if (registration != null) {
             try { discovery.unregisterService(registration); } catch (RuntimeException ignored) {}
@@ -185,8 +239,6 @@ public final class Receiver extends Activity {
         if (listener != null) listener.close();
         listener = null;
         disconnect();
-        display.onPause();
-        super.onPause();
     }
     @Override
     public void onTrimMemory(int level) {
@@ -242,7 +294,7 @@ public final class Receiver extends Activity {
 
     private final Runnable restart = this::startReceiver;
     private void startReceiver() {
-        if (!running || listener != null) return;
+        if (!running || station != null || listener != null) return;
         final class Callbacks implements ProjectorListener.Events {
             final ProjectorListener owner = new ProjectorListener(this);
             public void listening() {
@@ -502,7 +554,7 @@ public final class Receiver extends Activity {
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
         public void doFrame(long vsync) {
             if (videoWidth != 0 || (!playing && !animatingPause)) return;
-            if (playing) playout.frame(SystemClock.elapsedRealtime());
+            if (playing && station == null) playout.frame(SystemClock.elapsedRealtime());
             display.tick(vsync);
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -511,6 +563,11 @@ public final class Receiver extends Activity {
         public void run() {
             if (!playing)
                 return;
+            if (station != null) {
+                display.measure();
+                ui.postDelayed(this, 2000);
+                return;
+            }
             if (videoWidth == 0 && SystemClock.elapsedRealtime() - lastPacket > 4500) {
                 // Track decoding can pause PCM while TLS pings still arrive.
                 // The socket read timeout handles a lost connection separately.

@@ -4,6 +4,29 @@
 
 The Android receiver runs fullscreen on Android 11 or later with OpenGL ES 3.0. It accepts a connection from one Mac or Windows PC on the same LAN. MusicSync sends samples from its own player, the selected preset and the settings it needs to draw. Server jukebox playback and the standalone microphone or other-app visualizer are outside this session.
 
+## Internet radio and MPD on Android 1.3
+
+Open **Internet radio** on the receiver and enter a direct HTTP or HTTPS audio URL or an HLS playlist ending in `.m3u8`. A web player page will not work. The app remembers the last URL on this device. Radio Play returns to the live stream after a pause.
+
+For **MPD**, enter the server name or IP and control port (usually 6600). Enter an optional password for this session. Use a trusted network because MPD commands and the password travel in plain text. The audio URL must point to a separate stream. Leave it empty to use `http://<host>:8000/`. One example for an MPD build with the LAME encoder is
+
+```conf
+audio_output {
+    type "httpd"
+    name "MusicSync"
+    encoder "lame"
+    port "8000"
+    bitrate "192"
+    format "48000:16:2"
+}
+```
+
+Enable the output and make sure the receiver can reach both ports. See the [MPD HTTP output reference](https://mpd.readthedocs.io/en/stable/plugins.html#httpd). Connect follows the current MPD state. Play, Pause, Previous and Next affect the server queue. **Stop listening** only disconnects this receiver.
+
+Press OK or Menu to show controls. Cycle between MilkDrop, Spectrum and Oscilloscope with the visualizer button. Choose **Preset** to browse the bundled library. Left and Right change the MilkDrop preset in full screen. The visualizer samples decoded PCM using the audio output clock. No microphone permission is needed.
+
+Standalone playback runs in the foreground. It suspends desktop discovery and playback until you stop listening. Back opens the controls, then Back again returns to the paired receiver. Pairing is preserved.
+
 ## Pairing
 
 1. Update both apps. The new connection direction requires Android 1.1 and Windows 0.1.2 or the updated macOS build. Open MusicSync on the projector and keep it in the foreground.

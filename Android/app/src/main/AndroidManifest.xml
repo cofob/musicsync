@@ -3,8 +3,9 @@
     <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
-    <application android:icon="@drawable/musicsync" android:banner="@drawable/banner" android:allowBackup="false" android:label="MusicSync" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <activity android:name=".Receiver" android:screenOrientation="landscape" android:exported="true"
+    <!-- Many user-selected radio stations and local MPD httpd outputs only support HTTP. -->
+    <application android:usesCleartextTraffic="true" android:icon="@drawable/musicsync" android:banner="@drawable/banner" android:allowBackup="false" android:label="MusicSync" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name=".Receiver" android:launchMode="singleTop" android:screenOrientation="landscape" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

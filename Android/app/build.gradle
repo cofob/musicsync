@@ -25,6 +25,14 @@ android {
         }
     }
 }
+// Standalone playback has no desktop to supply presets.
+def stationPresets = tasks.register("stationPresets", Sync) {
+    from('../../Sources/MilkDropKit/Resources/Presets') { include '*.milk' }
+    into layout.buildDirectory.dir('stationAssets/presets')
+}
+android.sourceSets.main.assets.srcDir layout.buildDirectory.dir('stationAssets')
+tasks.named('preBuild').configure { dependsOn stationPresets }
+
 // The ABI-specific Swift libraries are imported by CMake and packaged by AGP.
 // Windows build hosts can prepare them with the same script in WSL.
 def swiftRenderer = tasks.register("buildSwiftRenderer") {
@@ -49,6 +57,8 @@ tasks.configureEach {
     if (name.startsWith('buildCMake') || name.startsWith('configureCMake')) dependsOn(swiftRenderer)
 }
 dependencies {
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
     implementation 'com.squareup.okio:okio:1.17.2'
     testImplementation 'junit:junit:4.13.2'
 }
