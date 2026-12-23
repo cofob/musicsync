@@ -78,15 +78,20 @@ int main(int argc, char** argv) try {
         }
     }
     std::cout << "All four corners correct after 7 aspect/size changes" << std::endl;
-    tests::scenes(engine,frame,load,[&](bool limit) { gpu.limitBrightness(limit); },[&] {
-        tests::Frame data(tests::W*tests::H*4);
-        glReadPixels(0,0,tests::W,tests::H,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
-        require(glGetError() == GL_NO_ERROR,"Failed GLES readback");
-        for (int y=0;y<tests::H/2;y++)
-            for (int i=0;i<tests::W*4;i++)
-                std::swap(data[y*tests::W*4+i],data[(tests::H-1-y)*tests::W*4+i]);
-        return data;
-    });
+    auto validate = [&](bool fast) {
+        gpu.fastFeedback = fast;
+        tests::scenes(engine,frame,load,[&](bool limit) { gpu.limitBrightness(limit); },[&] {
+            tests::Frame data(tests::W*tests::H*4);
+            glReadPixels(0,0,tests::W,tests::H,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
+            require(glGetError() == GL_NO_ERROR,"Failed GLES readback");
+            for (int y=0;y<tests::H/2;y++)
+                for (int i=0;i<tests::W*4;i++)
+                    std::swap(data[y*tests::W*4+i],data[(tests::H-1-y)*tests::W*4+i]);
+            return data;
+        });
+    };
+    validate(true);
+    validate(false);
     std::vector<fs::path> paths;
     for (auto& f : fs::directory_iterator("Sources/MilkDropKit/Resources/Presets"))
         if (f.path().extension() == ".milk") paths.push_back(f.path());

@@ -70,7 +70,7 @@ Automatic starts at a 640-pixel long edge. During playback it checks short windo
 
 Independent per-pixel equations can run in four parallel row bands. Programs that depend on the previous vertex, write shared state or use random numbers run sequentially. Simple transforms also stay on the render thread.
 
-Android uses a 32 × 24 warp grid and a 24 × 18 composition grid. Automatic up to 854 px skips the mip chain on the feedback surface. This can change fine details in effects that sample smaller mip levels. The brightness limiter keeps its own full chain. Automatic shortens blends to at most 650 ms at 640 px and 250 ms at 426 px.
+Android uses a 32 × 24 warp grid and a 24 × 18 composition grid. Automatic up to 854 px skips the mip chain on the feedback surface. This can change fine details in effects that sample smaller mip levels. In this mode the brightness limiter builds its mip chain from a filtered image at one quarter of each dimension. The final limit still applies to every pixel of the original frame. Other profiles use the full mip chain. Automatic shortens blends to at most 650 ms at 640 px and 250 ms at 426 px.
 
 At the lowest automatic tier a sustained rate below 30 FPS (28 FPS on this projector) can trigger a slow preset report after warm-up. Fixed profiles use 20 FPS for five seconds. Manual selections stay until the next selection or scheduled change. An unavailable preset falls back to Spectrum. Reset history after replacing an excluded preset or changing projector hardware.
 

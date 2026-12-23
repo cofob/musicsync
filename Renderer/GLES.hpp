@@ -232,13 +232,13 @@ struct Programs {
 
 class GPU {
     GLuint shaderGeometry = 0, shaderBlur = 0;
-    GLuint samplers[4]{}, vaos[3]{}, buffers[5]{};
+    GLuint samplers[5]{}, vaos[3]{}, buffers[5]{};
     int indexCount[2]{};
     std::array<ImagePtr, 9> images{};
     std::array<ImagePtr, 3> temp{};
     ImagePtr target, title;
-    ImagePtr frame, history[2], level[2];
-    GLuint levelPixel = 0, limitPixel = 0;
+    ImagePtr frame, meter, history[2], level[2];
+    GLuint meterPixel = 0, levelPixel = 0, limitPixel = 0;
     GLint mipLocation = -1, stepLocation = -1, firstLocation = -1;
     double last = 0;
     bool limit = false, first = true;
@@ -253,19 +253,27 @@ class GPU {
     }
     void resetLimit() {
         frame.reset();
+        meter.reset();
         for (auto& i : history) i.reset();
         for (auto& i : level) i.reset();
         first = true;
     }
     void applyLimit(double now) {
-        level[1]->drawTo();
-        frame->mips();
         glBindVertexArray(vaos[2]);
+        if (meter) {
+            meter->drawTo();
+            glUseProgram(meterPixel);
+            frame->bind(0,samplers[4]);
+            glDrawArrays(GL_TRIANGLES,0,3);
+        }
+        const auto& average = meter ? meter : frame;
+        level[1]->drawTo();
+        average->mips();
         glUseProgram(levelPixel);
-        glUniform1i(mipLocation,int(std::log2(std::max(width,height))));
+        glUniform1i(mipLocation,int(std::log2(std::max(average->width,average->height))));
         glUniform1f(stepLocation,.8f * float(std::clamp(now-last,0.,.1)));
         glUniform1i(firstLocation,first);
-        frame->bind(0,samplers[3]);
+        average->bind(0,samplers[3]);
         level[0]->bind(1,samplers[3]);
         glDrawArrays(GL_TRIANGLES,0,3);
 
@@ -273,6 +281,7 @@ class GPU {
         // Draw into the next history image, then present with one blit.
         history[1]->drawTo();
         glUseProgram(limitPixel);
+        if (meter) frame->bind(0,samplers[3]);
         history[0]->bind(1,samplers[3]);
         level[1]->bind(2,samplers[3]);
         glDrawArrays(GL_TRIANGLES,0,3);
@@ -335,11 +344,12 @@ public:
     GPU(const GPU&) = delete;
     GPU& operator=(const GPU&) = delete;
     ~GPU() {
-        glDeleteSamplers(4, samplers);
+        glDeleteSamplers(5, samplers);
         glDeleteVertexArrays(3, vaos);
         glDeleteBuffers(5, buffers);
         if (shaderGeometry) glDeleteProgram(shaderGeometry);
         if (shaderBlur) glDeleteProgram(shaderBlur);
+        if (meterPixel) glDeleteProgram(meterPixel);
         if (levelPixel) glDeleteProgram(levelPixel);
         if (limitPixel) glDeleteProgram(limitPixel);
     }
@@ -347,6 +357,7 @@ public:
     void initialize() {
         shaderGeometry = link(geometryVS, geometryFS);
         shaderBlur = link(quadVS, blurFS);
+        meterPixel = link(quadVS, meterFS);
         levelPixel = link(quadVS, levelFS);
         limitPixel = link(quadVS, limitFS);
         mipLocation = glGetUniformLocation(levelPixel,"mipLevel");
@@ -363,13 +374,13 @@ public:
         textured = glGetUniformLocation(shaderGeometry, "textured");
         blurParams = glGetUniformLocation(shaderBlur, "params");
         blurEdge = glGetUniformLocation(shaderBlur, "edge");
-        glGenSamplers(4, samplers);
-        for (int i = 0; i < 4; ++i) {
-            GLint address = (i & 1) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+        glGenSamplers(5, samplers);
+        for (int i = 0; i < 5; ++i) {
+            GLint address = (i & 1) || i == 4 ? GL_CLAMP_TO_EDGE : GL_REPEAT;
             for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
                 glSamplerParameteri(samplers[i], axis, address);
-            glSamplerParameteri(samplers[i], GL_TEXTURE_MIN_FILTER, i < 2 ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST);
-            glSamplerParameteri(samplers[i], GL_TEXTURE_MAG_FILTER, i < 2 ? GL_LINEAR : GL_NEAREST);
+            glSamplerParameteri(samplers[i], GL_TEXTURE_MIN_FILTER, i == 4 ? GL_LINEAR : i < 2 ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST);
+            glSamplerParameteri(samplers[i], GL_TEXTURE_MAG_FILTER, i < 2 || i == 4 ? GL_LINEAR : GL_NEAREST);
         }
         glGenBuffers(5, buffers);
         glGenVertexArrays(3, vaos);
@@ -453,17 +464,15 @@ public:
         const auto& source = level == 0 ? target : images[level];
         temp[level]->drawTo();
         // Force LOD zero on a pyramid that hasn't been refreshed yet.
-        source->bind(0, samplers[1]);
-        glSamplerParameteri(samplers[1], GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        source->bind(0, samplers[4]);
         glUniform4f(blurParams, 1.f / source->width, 0, scale, bias);
         glUniform1f(blurEdge, 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         images[level + 1]->drawTo();
-        temp[level]->bind(0, samplers[1]);
+        temp[level]->bind(0, samplers[4]);
         glUniform4f(blurParams, 0, 1.f / temp[level]->height, 0, 0);
         glUniform1f(blurEdge, edge);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        glSamplerParameteri(samplers[1], GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         unitsUsed = 1;
     }
     void geometry(const void* vertices, int count, const MDDraw* draws, int n, bool classic = false, bool text = false) {
@@ -490,7 +499,8 @@ public:
     void compose() {
         unbind();
         if (limit && !frame) {
-            frame = surface(width,height,true);
+            frame = surface(width,height,!singleLevel);
+            if (singleLevel) meter = surface((width+3)/4,(height+3)/4,true);
             for (auto& i : history) i = surface(width,height,false);
             for (auto& i : level) i = surface(1,1,false);
         }

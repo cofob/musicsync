@@ -4,6 +4,19 @@
 // Two bytes per value keep the Apple algorithm on baseline GLES 3.0
 // devices, including those without renderable floating point textures.
 namespace milk::gles {
+// Four bilinear taps cover a 4x4 area at integer scales. Only this
+// reduced meter image needs a mip chain in the automatic mobile path.
+inline constexpr char meterFS[] = R"(#version 300 es
+precision highp float;
+in vec2 uv;
+uniform highp sampler2D image;
+out vec4 result;
+void main() {
+    vec2 d = 1. / vec2(textureSize(image,0));
+    vec2 e = vec2(d.x,-d.y);
+    result = .25 * (texture(image,uv+d) + texture(image,uv-d)
+                  + texture(image,uv+e) + texture(image,uv-e));
+})";
 inline constexpr char levelFS[] = R"(#version 300 es
 precision highp float;
 uniform highp sampler2D image, previous;
