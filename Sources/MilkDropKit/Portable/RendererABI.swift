@@ -86,6 +86,15 @@ private struct GLESBundle {
     }
 }
 
+func needsRootTranslation(_ glsl: String) -> Bool {
+    // The generator emits both sqrt(...) and rsqrt(...) with no intervening space.
+    let bytes = glsl.utf8
+    for i in bytes.indices where bytes[i] == 115 && bytes[i...].starts(with: "sqrt(".utf8) {
+        if !bytes[i...].starts(with: "sqrt(abs(".utf8) { return true }
+    }
+    return false
+}
+
 /// Compilation and texture loading are isolated from the active frame. On
 /// Windows this can run on a worker while the old preset continues playing.
 @_cdecl("md_compile")
@@ -113,7 +122,10 @@ public func compilePreset(_ data: UnsafePointer<UInt8>?, _ count: Int32, _ backe
         let sources = source.isEmpty ? [""] : [source, ""]
         // Use the receiver's built-in warp even with older desktop bundles.
         let localWarp = stage == .warp && source.isEmpty
-        for i in (stages.isEmpty || localWarp ? 0 : -1)..<sources.count {
+        // Older MSG1 bundles emitted unguarded square roots. Translate only the
+        // affected stage from the included preset, including already cached packages.
+        let stale = !stages.isEmpty && needsRootTranslation(stages[Int(pass)].source)
+        for i in (stages.isEmpty || localWarp || stale ? 0 : -1)..<sources.count {
             let input = i < 0 ? source : sources[i]
             let candidate = i < 0 ? stages[Int(pass)] : try? HLSLTranslator.native(input, stage: stage, language: language)
             guard let shader = candidate,

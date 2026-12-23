@@ -9,6 +9,21 @@ import Testing
         #expect(WarpMesh.floatsPerVertex == 12)
     }
 
+    @Test func signedRootsInPresetShaders() throws {
+        let root = try #require(MilkDropResources.presets)
+        let beast = try PresetFile.load(root.appendingPathComponent("martin - the beast.milk"))
+        let metal = try HLSLTranslator.translate(beast.comp, stage: .comp)
+        #expect(metal.source.contains("sqrt(abs("))
+        for target in [ShaderLanguage.d3d, .gles] {
+            let code = try HLSLTranslator.native(beast.comp, stage: .comp, language: target).source
+            #expect(code.contains("sqrt(abs("))
+            #expect(!needsRootTranslation(code))
+            #expect(needsRootTranslation(code.replacingOccurrences(of: "sqrt(abs(", with: "sqrt((")))
+            let vector = try HLSLTranslator.native("shader_body { ret = rsqrt(float3(uv - .5, 1)); }", stage: .comp, language: target)
+            #expect(vector.source.contains("rsqrt(abs("))
+        }
+    }
+
     @Test func parityWithMetalTranslation() throws {
         let root = try #require(MilkDropResources.presets)
         let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)

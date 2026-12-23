@@ -90,7 +90,10 @@ extension MSLGenerator {
             try need(1)
             let keepInt = name == "abs" && v[0].type.kind == .int
             let t = try common(v, float: !keepInt)
-            return Value(code: "\(msl)(\(try convert(v[0], to: t).code))", type: t)
+            let argument = try convert(v[0], to: t).code
+            // Match EEL for signed coordinates. A NaN here can corrupt every later feedback frame.
+            let input = name == "sqrt" || name == "rsqrt" ? "abs(\(argument))" : argument
+            return Value(code: "\(msl)(\(input))", type: t)
         }
         if let (count, msl) = Self.componentwise[name] {
             try need(count)
