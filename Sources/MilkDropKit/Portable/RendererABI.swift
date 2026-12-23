@@ -9,6 +9,22 @@ import MilkDropABI
 private typealias Engine = Unmanaged<Renderer>
 private typealias Prepared = Unmanaged<CompiledPreset>
 
+/// Keep deadlines anchored to the audio clock across uneven presentation
+/// intervals. After a stall, sample the latest PCM once instead of catching up.
+struct AnalysisClock {
+    private var next: Double?
+    private(set) var count = 0
+
+    mutating func tick(_ now: Double) -> Bool {
+        let period = 1.0 / 60
+        let due = next ?? now
+        guard now + 0.001 >= due else { return false }
+        next = (now - due >= period ? now : due) + period
+        count += 1
+        return true
+    }
+}
+
 /// GPU resources live in the platform backend. Only immutable mesh indices
 /// and noise pixels cross this boundary at startup.
 @_cdecl("md_create")
@@ -141,17 +157,38 @@ public func showTitle(_ pointer: UnsafeMutableRawPointer?, _ duration: Double) {
     engine.announcement = duration > 0 && duration.isFinite ? (engine.time, min(duration, 60)) : nil
 }
 
+@_cdecl("md_render_projector")
+public func renderProjector(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointer<Float>?,
+                            _ width: Int32, _ height: Int32, _ sampleRate: Double, _ now: Double,
+                            _ callbacks: UnsafePointer<MDFrame>?) -> Int32 {
+    guard let pointer, let pcm, width >= 16, height >= 16, sampleRate.isFinite,
+          sampleRate >= 8000, now.isFinite, callbacks?.pointee.mesh != nil,
+          callbacks?.pointee.geometry != nil else { return 0 }
+    let engine = Engine.fromOpaque(pointer).takeUnretainedValue()
+    guard let current = engine.current else { return 0 }
+    engine.frameSize = SIMD2(Int(width), Int(height))
+    engine.projectorStep(current, pcm: pcm, sampleRate: sampleRate, now: now)
+    return render(pointer, pcm + 2048, width, height, sampleRate, now, callbacks, desktop: false)
+}
+
 @_cdecl("md_render")
 public func renderFrame(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointer<Float>?,
                         _ width: Int32, _ height: Int32, _ sampleRate: Double, _ now: Double,
                         _ callbacks: UnsafePointer<MDFrame>?) -> Int32 {
+    render(pointer, pcm, width, height, sampleRate, now, callbacks, desktop: true)
+}
+
+private func render(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointer<Float>?,
+                    _ width: Int32, _ height: Int32, _ sampleRate: Double, _ now: Double,
+                    _ callbacks: UnsafePointer<MDFrame>?, desktop: Bool) -> Int32 {
     guard let pointer, let pcm, let output = callbacks?.pointee,
           width >= 16, height >= 16, sampleRate.isFinite, sampleRate >= 8000, now.isFinite else { return 0 }
     let engine = Engine.fromOpaque(pointer).takeUnretainedValue()
     guard let current = engine.current, let mesh = output.mesh, let geometry = output.geometry else { return 0 }
     engine.frameSize = SIMD2(Int(width), Int(height))
-    let l = (0..<1024).map { pcm[2 * $0] }, r = (0..<1024).map { pcm[2 * $0 + 1] }
-    let plan = engine.beginFrame(current, left: l, right: r, sampleRate: sampleRate, now: now)
+    let plan = engine.beginFrame(current, left: (0..<1024).map { pcm[2 * $0] },
+                                 right: (0..<1024).map { pcm[2 * $0 + 1] },
+                                 sampleRate: sampleRate, now: now, desktop: desktop)
     let (mins, maxs) = Blur.ranges(plan.mixed)
     func draw(_ active: Renderer.Active, old: Bool, comp: Bool) {
         let blend = !old && plan.old != nil

@@ -183,7 +183,8 @@ public:
         if (result) gpu.finish(now);
         return result != 0;
     }
-    bool render(const float* stereo, int width, int height, double rate, double now) {
+    // Projector output takes 2048 stereo frames, desktop takes 1024.
+    bool render(const float* stereo, int width, int height, double rate, double now, bool projector = false) {
         if (!current) return false;
         composing = false;
         const MDFrame output{
@@ -214,7 +215,8 @@ public:
             }
         };
         gpu.begin(width, height);
-        int result = md_render(renderer.get(), stereo, width, height, rate, now, &output);
+        auto draw = projector ? md_render_projector : md_render;
+        int result = draw(renderer.get(), stereo, width, height, rate, now, &output);
         check();
         if (result != 2) previous.reset();
         if (result) gpu.finish(now);

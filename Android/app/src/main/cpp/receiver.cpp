@@ -171,7 +171,7 @@ JNI(jboolean) METHOD(draw)(JNIEnv* e, jclass, jlong ptr, jshortArray pcm, jboole
         }
         engine->gpu.fastFeedback = fast;
         engine->gpu.limitBrightness(limit);
-        if (!engine->scene.render(engine->stereo + 2048, engine->width, engine->height, 48000, seconds())) return false;
+        if (!engine->scene.render(engine->stereo, engine->width, engine->height, 48000, seconds(), true)) return false;
         return glGetError() == GL_NO_ERROR;
     } catch (const std::exception& ex) { report(ex.what()); return false; }
 }

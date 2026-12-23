@@ -206,7 +206,7 @@ EXPORT int ms_render(Visualizer* v,int w,int h,float sx,float sy,const float* st
             v->background->create(v->d,w,h,true);
         }
         v->gpu->output(backdrop ? v->background->draw.Get() : v->view.Get(),config->mode == 2 && config->limit != 0);
-        bool drawn = config->mode == 2 ? v->scene->render(stereo+2048,w,h,44100,seconds())
+        bool drawn = config->mode == 2 ? v->scene->render(v->chain ? stereo+2048 : stereo,w,h,44100,seconds(),!v->chain)
                                        : v->scene->classic(stereo,w,h,44100,seconds(),*config);
         if (!drawn) {
             v->overBudget = true;

@@ -75,6 +75,7 @@ public final class Renderer {
     private var blendStart = 0.0, blendDuration = 0.0
     private(set) var time = 0.0, fps = 30.0, frame = 0
     private var lastNow: Double?
+    private var projectorCredit = 0.0
     private var timeHistory = [0.0]
 
     #if canImport(Metal)
@@ -142,9 +143,46 @@ public final class Renderer {
         let mixed: [String: Double]
     }
 
-    func beginFrame(_ current: Active, left: [Float], right: [Float], sampleRate: Double, now: Double) -> FramePlan {
+    #if !canImport(Metal)
+    private var analysisClock = AnalysisClock()
+
+    // At 30 Hz the latest 1024 samples miss part of each beat. Use the
+    // preceding audio for at most one extra tick, without a second GPU pass.
+    func projectorStep(_ current: Active, pcm: UnsafePointer<Float>, sampleRate: Double, now: Double) {
+        guard let lastNow, now > lastNow, now - lastNow < 0.1 else {
+            projectorCredit = 0
+            return
+        }
+        let dt = now - lastNow
+        projectorCredit = min(1.5, max(-0.5, projectorCredit + dt * 60 - 1))
+        guard projectorCredit >= 0.5 else { return }
+        projectorCredit -= 1
+        let offset = min(1024, (dt * sampleRate / 2).rounded())
+        let start = 2 * (1024 - Int(offset))
+        advanceTime(now - offset / sampleRate)
+        audio.update(left: (0..<1024).map { pcm[start + 2 * $0] },
+                     right: (0..<1024).map { pcm[start + 2 * $0 + 1] },
+                     sampleRate: sampleRate, fps: fps, frame: frame)
+        let g = frameGlobals
+        current.equations.runFrame(g)
+        if time < blendStart + blendDuration { previous?.equations.runFrame(g) }
+    }
+    #endif
+
+    func beginFrame(_ current: Active, left: @autoclosure () -> [Float], right: @autoclosure () -> [Float],
+                    sampleRate: Double, now: Double, desktop: Bool = false) -> FramePlan {
         advanceTime(now)
-        audio.update(left: left, right: right, sampleRate: sampleRate, fps: fps, frame: frame)
+        var analyze = true, analysisFPS = fps, analysisFrame = frame
+        #if !canImport(Metal)
+        if desktop {
+            analyze = analysisClock.tick(now)
+            analysisFPS = min(60, fps)
+            analysisFrame = analysisClock.count
+        }
+        #endif
+        if analyze {
+            audio.update(left: left(), right: right(), sampleRate: sampleRate, fps: analysisFPS, frame: analysisFrame)
+        }
         let g = frameGlobals
         let progress = blendDuration > 0 ? (time - blendStart) / blendDuration : 1
         if progress >= 1 { previous = nil }

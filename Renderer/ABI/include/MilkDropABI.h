@@ -66,6 +66,8 @@ int32_t md_match(const double* candidates, int32_t count, const double* partAndS
 void md_title(void* engine, double seconds);
 int32_t md_classic(void* engine, const float* stereo2048, int32_t width, int32_t height,
                    double sampleRate, double now, const MDClassic* config, const MDFrame* output);
+int32_t md_render_projector(void* engine, const float* stereo2048, int32_t width, int32_t height,
+                            double sampleRate, double now, const MDFrame* output);
 int32_t md_render(void* engine, const float* stereo1024, int32_t width, int32_t height,
                   double sampleRate, double now, const MDFrame* output);
 #endif

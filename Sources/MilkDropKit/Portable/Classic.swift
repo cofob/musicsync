@@ -11,6 +11,8 @@ import MilkDropABI
 // NativeVisualizers.swift on Apple platforms. Dimensions here are logical points.
 final class ClassicRenderer {
     private let spectrum = Spectrum()
+    private var analysisClock = AnalysisClock()
+    private var bands = [Float]()
     private var decay = Falloff()
     private var last: Double?
     private var previousMode: Int32 = -1
@@ -26,6 +28,7 @@ final class ClassicRenderer {
         if previousMode != settings.mode || now - (last ?? now) > 0.5 {
             trail.removeAll()
             decay = Falloff()
+            analysisClock = AnalysisClock()
             previousMode = settings.mode
         }
         let dt = min(max(now - (last ?? now), 0), 0.25)
@@ -43,8 +46,7 @@ final class ClassicRenderer {
                 }
             }
         } else {
-            let mono = (0..<2048).map { (samples[$0 * 2] + samples[$0 * 2 + 1]) / 2 }
-            bars(mono, rate, dt, settings)
+            bars(samples, rate, now, dt, settings)
         }
         var batch = MDDraw(primitive: 3, first: 0, count: Int32(vertices.count), additive: 0, sampling: 0,
                            offsetX: 0, offsetY: 0, pointSize: 1)
@@ -77,13 +79,23 @@ final class ClassicRenderer {
              vertex(SIMD2(x, bottom), end ?? color), vertex(SIMD2(x + w, bottom), end ?? color))
     }
 
-    private func bars(_ mono: [Float], _ rate: Double, _ dt: Double, _ config: MDClassic) {
+    private func bars(_ samples: UnsafePointer<Float>, _ rate: Double, _ now: Double, _ dt: Double, _ config: MDClassic) {
         let small = size.x < 400
         let w: Float = small ? 6 : 12, gap: Float = small ? 2 : 3, pad: Float = small ? 8 : 20
         let count = max(1, Int((size.x - 2 * pad + gap) / (w + gap)))
         decay.barRise = config.limit != 0 ? 4 : .greatestFiniteMagnitude
         decay.barFall = config.falloff
-        decay.update(spectrum.bands(mono, sampleRate: rate, count: count), dt: dt)
+        #if os(Android)
+        let analyze = true
+        #else
+        if bands.count != count { analysisClock = AnalysisClock() }
+        let analyze = analysisClock.tick(now)
+        #endif
+        if analyze {
+            let mono = (0..<2048).map { (samples[$0 * 2] + samples[$0 * 2 + 1]) / 2 }
+            bands = spectrum.bands(mono, sampleRate: rate, count: count)
+        }
+        decay.update(bands, dt: dt)
         let h = max(1, size.y - pad * 2), bottom = size.y - pad
         let x0 = (size.x - Float(count) * (w + gap) + gap) / 2
         let low = hue(0.33, saturation: 0.9, brightness: 0.95)
