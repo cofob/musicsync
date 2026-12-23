@@ -28,6 +28,33 @@ public final class DisplayProfileTest {
         assertFalse(DisplayProfile.hot(0, .7f, true));
     }
 
+    @Test public void systemPressureWithoutReadableTemperature() {
+        assertEquals(0,DisplayProfile.systemTier(1));
+        assertEquals(1,DisplayProfile.systemTier(2));
+        assertEquals(2,DisplayProfile.systemTier(3));
+        assertEquals(3,DisplayProfile.systemTier(4));
+        assertEquals(3,DisplayProfile.systemTier(6));
+    }
+
+    @Test public void hysteresisAndEmergencyPacing() {
+        DisplayProfile p = new DisplayProfile("rk3326_rgo", "Projector");
+        assertEquals(1,DisplayProfile.thermalTier(0,75000));
+        assertEquals(2,DisplayProfile.thermalTier(1,78000));
+        assertEquals(3,DisplayProfile.thermalTier(2,79800));
+        assertEquals(3,DisplayProfile.thermalTier(3,-1));
+        assertEquals(3,DisplayProfile.thermalTier(3,77000));
+        assertEquals(2,DisplayProfile.thermalTier(3,75500));
+        assertEquals(1,DisplayProfile.thermalTier(2,73000));
+        assertEquals(0,DisplayProfile.thermalTier(1,71000));
+        for (int level=1;level<=3;level++) {
+            p.heat = level;
+            int frames = 0;
+            for (int i=0;i<600;i++)
+                if (p.due(level*100000000000L+i*16666667L,0,false)) frames++;
+            assertEquals(new int[]{0,300,200,100}[level],frames);
+        }
+    }
+
     @Test public void respondsDuringABlend() {
         assertTrue(DisplayProfile.missesBudget(6,400,60));
         assertTrue(DisplayProfile.missesBudget(12,400,60));

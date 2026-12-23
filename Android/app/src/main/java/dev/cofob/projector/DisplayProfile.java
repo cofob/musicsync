@@ -39,6 +39,26 @@ final class DisplayProfile {
             || (Float.isFinite(headroom) && headroom >= (wasHot ? .75f : .85f));
     }
 
+    // Temperatures in millidegrees. These thresholds apply only to the 30 Hz
+    // Rockchip projector. Reduce pixels before sacrificing the panel cadence.
+    static int thermalTier(int previous, int temperature) {
+        if (temperature < 1000 || temperature > 150000) return previous;
+        if (temperature >= 79500 || (previous >= 3 && temperature >= 76500)) return 3;
+        if (temperature >= 78000 || (previous >= 2 && temperature >= 74500)) return 2;
+        if (temperature >= 74500 || (previous >= 1 && temperature >= 71500)) return 1;
+        return 0;
+    }
+
+    // Newer P720 firmware exposes the SoC through the Android thermal HAL.
+    // MODERATE already occurs before the firmware's overheat alarm.
+    static int systemTier(int status) {
+        if (status >= android.os.PowerManager.THERMAL_STATUS_CRITICAL) return 3;
+        if (status >= android.os.PowerManager.THERMAL_STATUS_SEVERE) return 2;
+        if (status >= android.os.PowerManager.THERMAL_STATUS_MODERATE) return 1;
+        return 0;
+    }
+
+    int heat;
     static boolean missesBudget(int frames, long elapsedMs, float refresh) {
         return frames * 1000L < Math.min(34f, refresh * .92f) * elapsedMs;
     }
@@ -46,7 +66,7 @@ final class DisplayProfile {
     // Schedule on display ticks. At 59.94 and 119.88 Hz, allow a little
     // jitter so an almost-on-time frame never incurs a full extra refresh.
     boolean due(long vsync, int quality, boolean hot) {
-        if (panel30 && !hot) {
+        if (panel30 && !hot && heat < 2) {
             // Use every other 60 Hz tick. Do not accumulate phase error or
             // submit a catch-up frame on the tick following a missed deadline.
             next = 0;
@@ -56,7 +76,7 @@ final class DisplayProfile {
             return true;
         }
         lastPanelFrame = -1;
-        int cap = hot ? 24 : quality <= 2 ? 60 : 0;
+        int cap = heat >= 3 ? 10 : heat >= 2 ? 20 : hot ? 24 : quality <= 2 ? 60 : 0;
         if (cap == 0) {
             next = 0;
             return true;

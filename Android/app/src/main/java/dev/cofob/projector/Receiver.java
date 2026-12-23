@@ -21,6 +21,7 @@ public final class Receiver extends Activity {
     private VideoReceiver video;
     private int videoWidth;
     void videoReport(int width,int fps,int queued,int late) {
+        video.heat = display.videoHeat();
         if (socket != null && videoWidth == width)
             socket.send(new JSONObjectBuilder().add("type","avc").add("width",width).add("fps",fps).add("queued",queued).add("late",late).toString());
     }
@@ -28,10 +29,16 @@ public final class Receiver extends Activity {
         if (videoWidth == width) return;
         videoWidth = width;
         if (width != 0) {
+            video.heat = display.videoHeat();
             display.prepare("");
             display.stopRendering();
         }
         video.configure(width);
+        playout.visualize(width == 0);
+        // MediaCodec schedules its own output. No UI vsync callbacks in video mode.
+        Choreographer.getInstance().removeFrameCallback(frame);
+        if (width == 0 && (playing || animatingPause))
+            Choreographer.getInstance().postFrameCallback(frame);
     }
     private TextView overlay, status;
     private Button forget;
@@ -437,7 +444,7 @@ public final class Receiver extends Activity {
             playing = true;
             lastPacket = SystemClock.elapsedRealtime();
             display.resetStats(3);
-            Choreographer.getInstance().postFrameCallback(frame);
+            if (videoWidth == 0) Choreographer.getInstance().postFrameCallback(frame);
             ui.postDelayed(stats, 1000);
         }
     }
@@ -456,7 +463,7 @@ public final class Receiver extends Activity {
         int seconds = state == null ? 0 : Math.min(600, state.optInt("idle", 60));
         if (seconds > 0) {
             animatingPause = true;
-            Choreographer.getInstance().postFrameCallback(frame);
+            if (videoWidth == 0) Choreographer.getInstance().postFrameCallback(frame);
             ui.postDelayed(finishPause, seconds * 1000L);
         } else
             finishPause.run();
@@ -494,9 +501,9 @@ public final class Receiver extends Activity {
     }
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
         public void doFrame(long vsync) {
-            if (!playing && !animatingPause) return;
+            if (videoWidth != 0 || (!playing && !animatingPause)) return;
             if (playing) playout.frame(SystemClock.elapsedRealtime());
-            if (videoWidth == 0) display.tick(vsync);
+            display.tick(vsync);
             Choreographer.getInstance().postFrameCallback(this);
         }
     };
@@ -576,7 +583,7 @@ public final class Receiver extends Activity {
         long stamp = header.getLong(), sent = header.getLong();
         SyncClock c = playout.clock;
         long now = SystemClock.elapsedRealtime();
-        long at = scheduled ? c.deadline(sent, header.getLong(), arrival) : arrival;
+        long at = scheduled ? c.deadline(sent, header.getLong(), arrival, 850) : arrival;
         if (now - arrival > 250 || (scheduled ? now - at > 120 : c.age(sent, now) > 200)) return;
         lastPacket = now;
         playout.packet(packet, header.position(), stamp, at);

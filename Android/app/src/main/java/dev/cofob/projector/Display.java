@@ -62,6 +62,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private final PowerManager.OnThermalStatusChangedListener thermalListener = status -> {
         thermalStatus = status;
         hot = DisplayProfile.hot(status, headroom, hot);
+        applyHeat(SystemClock.elapsedRealtime());
     };
     private long warmupUntil;
     private long lastMemoryCheck;
@@ -71,6 +72,54 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private int windowFrames;
     private long settleUntil;
     private int learnedCeiling = 4;
+    private long nextTemperature;
+    private boolean temperatureUnavailable;
+    private boolean sensorLogged;
+    private int sensorTier;
+    private long coolAfter;
+
+    private void applyHeat(long now) {
+        if (!pacing.panel30) return;
+        int tier = Math.max(sensorTier,DisplayProfile.systemTier(thermalStatus));
+        // Avoid repeated surface reallocations when the fan cycles.
+        if (tier >= pacing.heat) coolAfter = now + 15000;
+        if (tier == pacing.heat || (tier < pacing.heat && now < coolAfter)) return;
+        pacing.heat = tier;
+        android.util.Log.i("MusicSync.Heat","Thermal status " + thermalStatus + ", tier " + tier);
+        if (automatic) {
+            if (tier > 0 && quality > 0) reduce(now);
+            else sizeBuffer(getWidth(), getHeight());
+        }
+    }
+
+    // Some rk3326 builds export the SoC sensor without an Android thermal HAL.
+    // Probe once for access. Never require root or permissions on other devices.
+    private void updateTemperature(long now) {
+        if (!pacing.panel30 || now < nextTemperature) return;
+        nextTemperature = now + 2000;
+        if (temperatureUnavailable) {
+            applyHeat(now);
+            return;
+        }
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.FileReader("/sys/class/thermal/thermal_zone0/temp"),32)) {
+            int value = Integer.parseInt(reader.readLine());
+            sensorTier = DisplayProfile.thermalTier(sensorTier,value);
+            if (!sensorLogged) {
+                android.util.Log.i("MusicSync.Heat","SoC sensor available");
+                sensorLogged = true;
+            }
+        } catch (java.io.IOException | SecurityException unavailable) {
+            temperatureUnavailable = true;
+            android.util.Log.i("MusicSync.Heat","Using frame budget and Android thermal events");
+        } catch (NumberFormatException ignored) { /* Retry a transient sensor error. */ }
+        applyHeat(now);
+    }
+    int videoHeat() {
+        updateTemperature(SystemClock.elapsedRealtime());
+        return Math.max(pacing.heat, hot ? 2 : 0);
+    }
+
     private void reduce(long now) {
         learnedCeiling = quality - 1;
         retryHigher = now + 90000;
@@ -87,7 +136,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         setEGLConfigChooser(8, 8, 8, 0, 0, 0);
         setRenderer(this);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
-        setQuality(1);
+        setQuality(pacing.panel30 ? 0 : 1);
     }
 
     private void setQuality(int value) {
@@ -108,6 +157,10 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private void sizeBuffer(int w, int h) {
         if (w <= 0 || h <= 0) return;
         int[] dimensions = DisplayProfile.dimensions(w, h, quality);
+        if (automatic && pacing.heat > 0 && Math.max(w,h) > 320) {
+            double ratio = 320.0/Math.max(w,h);
+            dimensions = new int[] {Math.max(1,(int)Math.round(w*ratio)),Math.max(1,(int)Math.round(h*ratio))};
+        }
         scale = (float) dimensions[0] / w;
         if (bufferWidth == dimensions[0] && bufferHeight == dimensions[1]) return;
         bufferWidth = dimensions[0];
@@ -127,7 +180,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (p != profile) {
             profile = p;
             automatic = p < 0;
-            setQuality(automatic ? 1 : Math.min(p, DisplayProfile.NATIVE));
+            setQuality(automatic ? (pacing.panel30 ? 0 : 1) : Math.min(p, DisplayProfile.NATIVE));
         }
         String mode = s.optString("mode", "spectrum");
         boolean milk = mode.equals("milkdrop") && !path.isEmpty();
@@ -193,6 +246,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     }
 
     void tick(long vsync) {
+        updateTemperature(SystemClock.elapsedRealtime());
         // Short window includes blends and swap stalls ignored by the slower telemetry.
         if (automatic && active && quality > 0 && failed.isEmpty()) {
             long now = SystemClock.elapsedRealtime();
@@ -237,18 +291,19 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             catch (RuntimeException unavailable) { headroom = Float.NaN; }
             hot = DisplayProfile.hot(thermalStatus, headroom, hot);
         }
-        boolean slow = fps < (automatic && !hot ? (pacing.panel30 ? 28 : 30) : 20);
+        boolean limited = hot || pacing.heat >= 2;
+        boolean slow = fps < (automatic && !limited ? (pacing.panel30 ? 28 : 30) : 20);
         if (!slow)
             slowSince = 0;
         else if (slowSince == 0)
             slowSince = now - dt;
         float refresh = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
         float goal = pacing.goal(refresh);
-        if (fps < (pacing.panel30 ? .97f : .90f) * goal || hot)
+        if (fps < (pacing.panel30 ? .97f : .90f) * goal || limited)
             goodSince = 0;
         else if (goodSince == 0)
             goodSince = now;
-        boolean heavy = slow && !hot && now >= warmupUntil && (!automatic || quality == 0)
+        boolean heavy = slow && !limited && now >= warmupUntil && (!automatic || quality == 0)
             && now - slowSince >= (automatic ? 2000 : 5000);
         if (now - lastMemoryCheck > 15000) {
             lastMemoryCheck = now;
@@ -257,7 +312,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         host.report(fps, width, heavy, false, memoryMiB, thermalStatus);
         if (automatic && (DisplayProfile.overloaded(quality, goal, fps) || hot) && quality > 0)
             reduce(now);
-        else if (automatic && !hot && goodSince > 0 && now - goodSince > 20000 && quality < (pacing.panel30 ? 1 : 4)
+        else if (automatic && !hot && pacing.heat == 0 && !temperatureUnavailable && goodSince > 0 && now - goodSince > 20000 && quality < (pacing.panel30 ? 1 : 4)
             && (quality < learnedCeiling || now >= retryHigher)
             && (width < getWidth() || height < getHeight()))
             setQuality(quality + 1);

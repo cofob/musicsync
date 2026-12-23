@@ -50,7 +50,7 @@ final class SyncClock {
         long age = age(sent, now);
         if (valid(now)) {
             if (sampled) jitter += (Math.min(150, Math.abs(age - transit)) - jitter) / 12;
-            if (age > 45 && age - 45 > buffer(now) - 300) {
+            if (age > 45 && age - 45 >= buffer(now) - 300) {
                 peak = Math.min(180,age - 45);
                 lastPeak = now;
             }
@@ -60,7 +60,7 @@ final class SyncClock {
         return now + Math.max(-200, Math.min(cap, presentation - sent - age));
     }
 
-    int variation() { return (int) Math.ceil(jitter); }
+    synchronized int variation() { return (int) Math.ceil(jitter); }
 
     int lead(int drawMs, int audioMs) {
         int network = (rtt + 1) / 2 + 3 * variation();

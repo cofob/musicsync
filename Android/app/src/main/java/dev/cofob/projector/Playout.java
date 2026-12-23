@@ -31,7 +31,7 @@ final class Playout {
     private long written, last = -1;
     private double hardware = 15, drift;
     private int start, end;
-    private boolean primed;
+    private boolean primed, retryPending;
 
     Playout(Handler ui, Display display, Runnable ready) {
         this.ui = ui;
@@ -41,6 +41,7 @@ final class Playout {
 
     void reset(AudioTrack track) {
         ui.removeCallbacks(retry);
+        retryPending = false;
         sound.clear();
         video.clear();
         display.flush();
@@ -57,15 +58,25 @@ final class Playout {
         }
     }
 
+    private boolean visualize = true;
+
+    void visualize(boolean value) {
+        visualize = value;
+        if (!value) {
+            video.clear();
+            display.flush();
+        }
+    }
+
     void packet(byte[] data, int offset, long stamp, long at) {
-        if ((last >= 0 && stamp - last != 960) || video.size() >= 32 || sound.size() >= 32)
+        if ((last >= 0 && stamp - last != 960) || video.size() >= 48 || sound.size() >= 48)
             reset(audio);
         last = stamp;
         Block block = new Block(data, offset, at);
-        video.add(block);
+        if (visualize) video.add(block);
         if (audio != null) {
             sound.add(block);
-            pump();
+            if (!retryPending) pump();
         }
     }
 
@@ -94,8 +105,12 @@ final class Playout {
         return delay;
     }
 
+    private void retryAfter(long delay) {
+        retryPending = ui.postDelayed(retry, delay);
+    }
+
     private void pump() {
-        ui.removeCallbacks(retry);
+        retryPending = false;
         while (audio != null && !sound.isEmpty()) {
             Block block = sound.peek();
             if (end == 0) {
@@ -103,7 +118,8 @@ final class Playout {
                 double queued = tail();
                 double error = block.at - now - queued;
                 if (error > 85 || queued > 85 + hardware) {
-                    ui.postDelayed(retry, Math.max(2, Math.min(20, (long) error - 80)));
+                    double wait = Math.max(error - 80, queued - hardware - 80);
+                    retryAfter(Math.max(2, Math.min(20, (long) wait)));
                     return;
                 }
                 if (error < -60 && sound.size() > 1) {
@@ -115,7 +131,7 @@ final class Playout {
                     int n = audio.write(silence, 0, padding, AudioTrack.WRITE_NON_BLOCKING);
                     if (n < 0) { fail(); return; }
                     written += n / 4;
-                    if (n < padding) { ui.postDelayed(retry, 4); return; }
+                    if (n < padding) { retryAfter(4); return; }
                     queued += n / 192.0;
                     error -= n / 192.0;
                 }
@@ -132,7 +148,7 @@ final class Playout {
             if (n < 0) { fail(); return; }
             start += n;
             written += n / 4;
-            if (start < end) { ui.postDelayed(retry, 4); return; }
+            if (start < end) { retryAfter(4); return; }
             start = end = 0;
             sound.remove();
             ready.run();
