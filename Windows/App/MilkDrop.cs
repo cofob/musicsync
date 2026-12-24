@@ -64,6 +64,9 @@ sealed partial class MilkDrop : IDisposable
     readonly HashSet<string> skipped = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyCollection<string> Skipped => skipped;
     public Action? OnTick;
+    /// The preset of the present song (`SongPresets`).
+    public Func<string?>? Preferred;
+    string? preferred, before;
     public static readonly string[] Styles = ["Spectrum","Oscilloscope","MilkDrop"];
     int frames, presets;
     public int ActivatedPresets => Volatile.Read(ref presets);
@@ -249,9 +252,37 @@ sealed partial class MilkDrop : IDisposable
     {
         if (Held) return;
         if (Mode != 2) { Palette++; return; }
+        if (Own is {} own)
+        {
+            if (shown != own) Queue(own);
+            else RestartRotation();
+            return;
+        }
         if (files.Length == 0) return;
         string? match = mood == null ? null : MainWindow.PresetCatalog.Match(files,shown,mood);
         Queue(match ?? (Settings.VisualShuffle ? RandomFile() : files[(index+1)%files.Length]));
+    }
+
+    string? Own => Preferred?.Invoke() is {} file && !skipped.Contains(file) ? file : null;
+
+    /// A song with its own preset starts or ends.
+    void FollowSong()
+    {
+        var own = Own;
+        if (own == preferred || Held) return;
+        var last = preferred;
+        preferred = own;
+        if (own != null)
+        {
+            if (last == null) before = shown;
+            Advance(null);
+        }
+        // The user can have another preset by now.
+        else if (shown == last)
+        {
+            if (Settings.VisualSeconds == 0 && before != null && before != last && MainWindow.PresetCatalog.Allowed(before,Settings)) Queue(before);
+            else Advance(null);
+        }
     }
 
     string RandomFile()
@@ -283,7 +314,8 @@ sealed partial class MilkDrop : IDisposable
             var file = shared();
             if (file != null && file != shown && MainWindow.PresetCatalog.Allowed(file,Settings)) Queue(file);
         }
-        else if (files.Length > 0 && (shown == null || (!FollowsParts && Environment.TickCount64 >= change)))
+        else FollowSong();
+        if (projectionMode() == null && files.Length > 0 && (shown == null || (!FollowsParts && Environment.TickCount64 >= change)))
             Advance(null);
     }
 

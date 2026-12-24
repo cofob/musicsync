@@ -43,6 +43,11 @@ try
     Check(restoredPrefs.PresetRotation(["safe.milk"]) is ["safe.milk"],"Unavailable favorites fall back to eligible presets");
     restoredPrefs.RotateFavorites = false;
     Check(restoredPrefs.PresetRotation(["sky.milk","aurora.milk"]).Length == 2,"All presets remain available");
+    var dance = new Song("1","CaramellDansen (Swedish Original)","Caramell");
+    Check(SongPresets.Find(dance,["sky.milk","Pack/caramelldansen.milk"]) == "Pack/caramelldansen.milk" &&
+        SongPresets.Find(dance with { Title = "Speedy mix",Album = "Caramelldansen" },["Caramelldansen.milk"]) == "Caramelldansen.milk" &&
+        SongPresets.Find(dance,["sky.milk"]) == null && SongPresets.Find(null,["Caramelldansen.milk"]) == null &&
+        SongPresets.Find(dance with { Title = "Vad heter du" },["Caramelldansen.milk"]) == null,"A song with its own preset");
     if (args.Contains("--preferences-only")) { Console.WriteLine("Passed preference and preset rotation checks."); return; }
     Check(TrackColumns.Normalize(["artist","artist","unknown"]).SequenceEqual(["title","artist"]),"Repair stale column keys");
     var parsed = Song.Parse(System.Text.Json.Nodes.JsonNode.Parse("""{"id":"a","title":"A","size":5689000000,"bitRate":128,"path":"Music/a.mp3"}""")!);

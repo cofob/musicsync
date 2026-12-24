@@ -121,7 +121,7 @@ sealed partial class MainWindow
                     host.status.Text = message;
                     Root.DispatcherQueue.TryEnqueue(StopBackdrop);
                 },() => host.display?.State.Mode,() => host.preset,host.ChoosePreset) {
-                    Settings = host.prefs, Background = true, Rejected = host.SkipBrokenPreset };
+                    Settings = host.prefs, Background = true, Preferred = () => host.SongPreset, Rejected = host.SkipBrokenPreset };
                 host.StartVisuals();
                 media.Children.Insert(0,loop.Surface);
             }

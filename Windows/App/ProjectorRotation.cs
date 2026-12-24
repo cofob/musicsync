@@ -18,6 +18,29 @@ sealed partial class MainWindow
         UpdateDisplay();
     }
 
+    // The preset of the present song.
+    string? SongPreset => SongPresets.Name(queue.ElementAtOrDefault(position)) == null ? null :
+        SongPresets.Find(queue[position],presetFiles ??= MilkDrop.EligiblePresets(prefs));
+    string? songPreset, presetBefore;
+
+    void FollowSongPreset()
+    {
+        var own = SongPreset;
+        if (own == songPreset || PlaybackVisuals().Any(v => v.Held)) return;
+        var last = songPreset;
+        songPreset = own;
+        if (display == null) return;
+        if (own != null)
+        {
+            if (last == null) presetBefore = preset;
+        }
+        // The user can have another preset by now.
+        else if (preset != last) return;
+        else if (prefs.VisualSeconds == 0 && presetBefore != last) manualFile = presetBefore;
+        nextPreset = 0;
+        if (modeIndex == 2) UpdateDisplay();
+    }
+
     void SkipBrokenPreset(string path)
     {
         if (display == null || path != preset) return;
@@ -34,7 +57,7 @@ sealed partial class MainWindow
 
     void PlanRotation(Projector receiver)
     {
-        if (!receiver.CanPrepare || receiver.State.VideoWidth != 0 || modeIndex != 2 || prefs.VisualSeconds == 0 || preset == null)
+        if (!receiver.CanPrepare || receiver.State.VideoWidth != 0 || modeIndex != 2 || prefs.VisualSeconds == 0 || preset == null || SongPreset != null)
         {
             receiver.Preload = null;
             queuedFile = null;
@@ -87,6 +110,21 @@ sealed partial class MainWindow
         presetFiles ??= MilkDrop.EligiblePresets(prefs);
         var skip = display?.Connected == true && projection.AvoidSlow ? projection.Exclusions.GetValueOrDefault(HistoryKey) : null;
         if (manualFile != null && !PresetCatalog.Allowed(manualFile,prefs)) manualFile = null;
+        if (manualFile == null && SongPreset is {} own && !slow.Contains(own))
+        {
+            try
+            {
+                var asset = own == preset && display?.State.Asset is {} same ? same : PresetAsset.Load(own,MilkDrop.UserPresets,ProjectorTexture);
+                if (skip?.Contains(asset.Id) != true)
+                {
+                    (manualPreset,projectorMood,preset) = (false,null,own);
+                    nextPreset = prefs.VisualSeconds > 0 ? Environment.TickCount64 + prefs.VisualSeconds*1000L : long.MaxValue;
+                    return asset;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
+            slow.Add(own);
+        }
         if (manualFile == null && queuedFile is {} fileAhead && display?.Preload is {} next &&
             projectorPlan?.Display == display && projectorPlan.Files == presetFiles && projectorPlan.Current == preset &&
             projectorPlan.Shuffle == prefs.VisualShuffle && projectorPlan.Favorites == prefs.RotateFavorites &&

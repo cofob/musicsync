@@ -160,6 +160,9 @@ import Support
         options.shuffle = d.object(forKey: VisualizerSettings.shuffle) as? Bool ?? true
         options.builtIn = d.object(forKey: VisualizerSettings.builtIn) as? Bool ?? true
         options.favorites = PresetFavorites.shared.rotation
+        if case .server(let song)? = player.current {
+            options.preferred = SongPresets.name(for: [song.title, song.album, song.artist])
+        }
         options.reduceFlashing = VisualizerSettings.reducesFlashing
         options.limitBrightness = limit
         options.quality = d.object(forKey: VisualizerSettings.quality) as? Double ?? 1

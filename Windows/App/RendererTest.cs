@@ -22,6 +22,48 @@ sealed partial class MainWindow
         await reader.CopyToAsync(target);
     }
 
+    async Task CheckSongPreset(MilkDrop viewer)
+    {
+        var (settings,seconds,song) = (viewer.Settings,prefs.VisualSeconds,queue[0]);
+        var others = MilkDrop.PresetFiles().Where(f => !f.Contains("Caramelldansen")).Take(2).ToArray();
+        async Task Shows(string part,string what)
+        {
+            for (int i=0; i<60 && viewer.Current?.Contains(part) != true; i++) await Task.Delay(50);
+            await Task.Delay(400);
+            if (viewer.Current?.Contains(part) != true) throw new Exception($"{what} · {viewer.Current}");
+        }
+        void Title(string title) => playback.Replace([song with { Title = title }],0,false);
+        prefs.VisualSeconds = 0;
+        viewer.Settings = prefs;
+        viewer.Preferred = () => SongPreset;
+        viewer.SelectPreset(others[0]);
+        await Shows(others[0],"Selected preset");
+        Title("CARAMELLDANSEN (Speedycake Remix)");
+        await Shows("Caramelldansen","The song's own preset");
+        Title("The Evening Sky");
+        await Shows(others[0],"The preset before the song");
+        Title("Caramelldansen");
+        await Shows("Caramelldansen","The song's own preset again");
+        viewer.SelectPreset(others[1]);
+        await Shows(others[1],"A selected preset during the song");
+        Title("The Evening Sky");
+        await Shows(others[1],"A selected preset after the song");
+        prefs.VisualSeconds = 1;
+        viewer.RestartRotation();
+        Title("Caramelldansen");
+        await Shows("Caramelldansen","The song's own preset with the timer");
+        await Task.Delay(1500);
+        await Shows("Caramelldansen","The timer keeps the song's own preset");
+        prefs.FilterFlashing = true;
+        RefreshRotation();
+        if (SongPreset != null) throw new Exception("The song's own preset passed the flash filter");
+        (prefs.FilterFlashing,prefs.VisualSeconds) = (false,seconds);
+        RefreshRotation();
+        playback.Replace([song],0,false);
+        (viewer.Preferred,viewer.Settings) = (null,settings);
+        Smoke.Log("Song with its own preset");
+    }
+
     static async Task CheckRenderer(MilkDrop viewer)
     {
         await Task.Delay(1250);
@@ -420,6 +462,7 @@ sealed partial class MainWindow
             else viewer.Show();
             for (int i=0; i<120 && !viewer.Rendered && error == null; i++) await Task.Delay(50);
             if (!viewer.Rendered) throw new Exception(error ?? "No visualizer frame rendered");
+            await CheckSongPreset(viewer);
             await CheckRenderer(viewer);
             viewer.Close();
             if (error != null) throw new Exception(error);

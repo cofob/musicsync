@@ -142,6 +142,7 @@ sealed partial class MainWindow
         double wall = (tick-lastFollow)/1000d;
         lastFollow = tick;
         var song = queue.ElementAtOrDefault(position);
+        FollowSongPreset();
         if (!prefs.VisualParts || (display == null && !PlaybackVisuals().Any()) ||
             song == null || library == null || server == null)
         {

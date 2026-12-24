@@ -1,0 +1,1067 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=4
+PSVERSION_WARP=4
+PSVERSION_COMP=4
+[preset00]
+fRating=5.000
+fGammaAdj=1.000
+fDecay=1.000
+fVideoEchoZoom=1.000
+fVideoEchoAlpha=0.000
+nVideoEchoOrientation=0
+nWaveMode=0
+bAdditiveWaves=0
+bWaveDots=0
+bWaveThick=0
+bModWaveAlphaByVolume=0
+bMaximizeWaveColor=0
+bTexWrap=0
+bDarkenCenter=0
+bRedBlueStereo=0
+bBrighten=0
+bDarken=0
+bSolarize=0
+bInvert=0
+fWaveAlpha=0.000
+fWaveScale=1.000
+fWaveSmoothing=0.000
+fWaveParam=0.000
+fModWaveAlphaStart=1.000
+fModWaveAlphaEnd=1.000
+fWarpAnimSpeed=1.000
+fWarpScale=1.000
+fZoomExponent=1.000
+fShader=0.000
+zoom=1.000
+rot=0.000
+cx=0.500
+cy=0.500
+dx=0.000
+dy=0.000
+warp=0.000
+sx=1.000
+sy=1.000
+wave_r=0.000
+wave_g=0.000
+wave_b=0.000
+wave_x=0.500
+wave_y=0.500
+ob_size=0.000
+ob_r=0.000
+ob_g=0.000
+ob_b=0.000
+ob_a=0.000
+ib_size=0.000
+ib_r=0.000
+ib_g=0.000
+ib_b=0.000
+ib_a=0.000
+nMotionVectorsX=0
+nMotionVectorsY=0
+mv_dx=0.000
+mv_dy=0.000
+mv_l=0.000
+mv_r=0.000
+mv_g=0.000
+mv_b=0.000
+mv_a=0.000
+b1n=0.000
+b2n=0.000
+b3n=0.000
+b1x=1.000
+b2x=1.000
+b3x=1.000
+b1ed=0.000
+wavecode_0_enabled=1
+wavecode_0_samples=512
+wavecode_0_sep=0
+wavecode_0_bSpectrum=1
+wavecode_0_bUseDots=0
+wavecode_0_bDrawThick=1
+wavecode_0_bAdditive=0
+wavecode_0_scaling=1.00000
+wavecode_0_smoothing=0.00000
+wavecode_0_r=1.00000
+wavecode_0_g=0.00000
+wavecode_0_b=0.00000
+wavecode_0_a=1.00000
+wave_0_per_frame1=t2=max(t2*0.985,t1);
+wave_0_per_frame2=t1=0.0001;
+wave_0_per_frame3=i=0;
+wave_0_per_point1=k=int(sample*63.99);
+wave_0_per_point2=v=(value1+value2)*(0.25+sample*1.6);
+wave_0_per_point3=t1=max(t1,v);
+wave_0_per_point4=o=megabuf(k);
+wave_0_per_point5=o=max(o*0.975,min(1,sqrt(v/max(t2,0.0001))));
+wave_0_per_point6=megabuf(k)=o;
+wave_0_per_point7=r=o; g=0; b=0; a=1;
+wave_0_per_point8=x=sample;
+wave_0_per_point9=y=0.003+0.004*(i%2);
+wave_0_per_point10=j=int(sample*511+0.5); reg11=if(equal(j,0),0,reg11)+if(above(j,3.5)*below(j,12.5),value1+value2,0);
+wave_0_per_point11=i=i+1;
+per_frame_init_1=P=21.858; ph=0; bc=0; tl=-1; n=1024;  ac=0; cand=18; bs=0; bcand=21.75;
+per_frame_init_2=lb=1; lm=1; lt=1; en=0; syn=0; qs=0; pr=0; ek=0; ka=0; ko=0; bad=0; wr=0; bl=21.858; wf=0; wq=0; hp=0; hv=0; sp=0; sv=0; fc=0; amp=1;
+per_frame_init_3=ei=0; es=0; ss=0; sc=0;
+per_frame_init_4=megabuf(2002)=1;megabuf(2003)=1;megabuf(2008)=4;megabuf(2010)=1;megabuf(2011)=1;megabuf(2012)=1;megabuf(2016)=8;megabuf(2018)=1;megabuf(2019)=1;megabuf(2024)=12;megabuf(2026)=2;megabuf(2027)=1;megabuf(2028)=1;megabuf(2032)=16;
+per_frame_init_5=megabuf(2035)=1;megabuf(2036)=3;megabuf(2040)=20;megabuf(2042)=2;megabuf(2044)=4;megabuf(2048)=24;megabuf(2050)=2;megabuf(2051)=2;megabuf(2056)=28;megabuf(2058)=1;megabuf(2059)=1;megabuf(2060)=2;megabuf(2061)=2;megabuf(2064)=31.25;
+per_frame_init_6=megabuf(2065)=1;megabuf(2066)=3;megabuf(2067)=1;megabuf(2068)=2;megabuf(2069)=1;megabuf(2072)=40;megabuf(2073)=3;megabuf(2074)=5;megabuf(2076)=1;megabuf(2080)=45;megabuf(2081)=2;megabuf(2082)=4;megabuf(2083)=1;megabuf(2084)=3;
+per_frame_init_7=megabuf(2085)=4;megabuf(2088)=48;megabuf(2089)=3;megabuf(2090)=5;megabuf(2091)=2;megabuf(2092)=1;megabuf(2096)=53.5;megabuf(2097)=1;megabuf(2098)=3;megabuf(2099)=1;megabuf(2100)=2;megabuf(2104)=59;megabuf(2105)=2;megabuf(2106)=4;
+per_frame_init_8=megabuf(2107)=1;megabuf(2108)=3;megabuf(2112)=64;megabuf(2113)=4;megabuf(2114)=6;megabuf(2115)=3;megabuf(2120)=71.5;megabuf(2121)=5;megabuf(2122)=7;megabuf(2124)=5;megabuf(2125)=3;megabuf(2128)=78;megabuf(2129)=6;megabuf(2130)=8;
+per_frame_init_9=megabuf(2131)=2;megabuf(2132)=1;megabuf(2133)=5;megabuf(2136)=80;megabuf(2137)=6;megabuf(2138)=8;megabuf(2140)=1;megabuf(2144)=85;megabuf(2145)=7;megabuf(2146)=9;megabuf(2147)=1;megabuf(2148)=1;megabuf(2152)=92;megabuf(2153)=8;
+per_frame_init_10=megabuf(2154)=10;megabuf(2155)=2;megabuf(2156)=1;megabuf(2157)=2;megabuf(2160)=96;megabuf(2163)=1;megabuf(2164)=1;megabuf(2168)=99;megabuf(2169)=9;megabuf(2170)=28;megabuf(2172)=1;megabuf(2176)=102;megabuf(2177)=4;megabuf(2178)=6;
+per_frame_init_11=megabuf(2179)=2;megabuf(2180)=3;megabuf(2181)=1;megabuf(2184)=107.5;megabuf(2185)=10;megabuf(2186)=12;megabuf(2188)=4;megabuf(2192)=112;megabuf(2193)=4;megabuf(2194)=6;megabuf(2195)=2;megabuf(2200)=118;megabuf(2201)=11;megabuf(2202)=13;
+per_frame_init_12=megabuf(2204)=2;megabuf(2205)=6;megabuf(2208)=123;megabuf(2209)=11;megabuf(2210)=13;megabuf(2212)=1;megabuf(2216)=128;megabuf(2218)=1;megabuf(2219)=1;megabuf(2220)=3;megabuf(2222)=1;megabuf(2224)=135;megabuf(2226)=1;megabuf(2227)=1;
+per_frame_init_13=megabuf(2228)=1;megabuf(2232)=136;megabuf(2233)=6;megabuf(2234)=8;megabuf(2235)=1;megabuf(2236)=1;megabuf(2237)=3;megabuf(2238)=1;megabuf(2240)=140;megabuf(2243)=1;megabuf(2244)=2;megabuf(2248)=144;megabuf(2250)=2;megabuf(2251)=1;
+per_frame_init_14=megabuf(2254)=2;megabuf(2256)=148;megabuf(2257)=2;megabuf(2258)=26;megabuf(2260)=2;megabuf(2261)=3;megabuf(2264)=152;megabuf(2265)=6;megabuf(2266)=8;megabuf(2268)=1;megabuf(2272)=152.75;megabuf(2273)=6;megabuf(2274)=8;megabuf(2275)=1;
+per_frame_init_15=megabuf(2276)=1;megabuf(2278)=2;megabuf(2280)=159.5;megabuf(2281)=15;megabuf(2282)=27;megabuf(2283)=1;megabuf(2284)=3;megabuf(2285)=1;megabuf(2288)=167;megabuf(2289)=7;megabuf(2290)=9;megabuf(2292)=2;megabuf(2296)=176;megabuf(2297)=12;
+per_frame_init_16=megabuf(2298)=14;megabuf(2299)=1;megabuf(2300)=1;megabuf(2304)=180.5;megabuf(2305)=3;megabuf(2306)=5;megabuf(2307)=2;megabuf(2308)=1;megabuf(2312)=184;megabuf(2313)=6;megabuf(2314)=8;megabuf(2315)=1;megabuf(2316)=3;megabuf(2320)=186;
+per_frame_init_17=megabuf(2321)=6;megabuf(2322)=8;megabuf(2323)=2;megabuf(2324)=3;megabuf(2328)=188;megabuf(2329)=3;megabuf(2330)=5;megabuf(2332)=1;megabuf(2336)=191;megabuf(2337)=4;megabuf(2338)=6;megabuf(2339)=3;megabuf(2340)=2;megabuf(2341)=4;
+per_frame_init_18=megabuf(2344)=200;megabuf(2345)=5;megabuf(2346)=7;megabuf(2348)=5;megabuf(2352)=208;megabuf(2355)=1;megabuf(2356)=1;megabuf(2360)=219.5;megabuf(2361)=16;megabuf(2362)=17;megabuf(2364)=4;megabuf(2365)=2;megabuf(2368)=221;megabuf(2369)=17;
+per_frame_init_19=megabuf(2370)=18;megabuf(2371)=1;megabuf(2372)=1;megabuf(2376)=222;megabuf(2377)=18;megabuf(2378)=19;megabuf(2379)=2;megabuf(2380)=2;megabuf(2384)=223;megabuf(2385)=19;megabuf(2386)=20;megabuf(2388)=2;megabuf(2392)=224;megabuf(2393)=11;
+per_frame_init_20=megabuf(2394)=13;megabuf(2395)=1;megabuf(2396)=2;megabuf(2397)=1;megabuf(2400)=227;megabuf(2401)=9;megabuf(2402)=28;megabuf(2404)=1;megabuf(2408)=232;megabuf(2409)=4;megabuf(2410)=6;megabuf(2411)=2;megabuf(2416)=235.5;megabuf(2417)=10;
+per_frame_init_21=megabuf(2418)=12;megabuf(2419)=1;megabuf(2420)=4;megabuf(2424)=240;megabuf(2425)=13;megabuf(2426)=15;megabuf(2427)=2;megabuf(2428)=3;megabuf(2432)=244;megabuf(2433)=11;megabuf(2434)=13;megabuf(2435)=2;megabuf(2437)=6;megabuf(2440)=248;
+per_frame_init_22=megabuf(2441)=11;megabuf(2442)=13;megabuf(2443)=2;megabuf(2444)=5;megabuf(2448)=250;megabuf(2449)=11;megabuf(2450)=13;megabuf(2451)=2;megabuf(2452)=2;megabuf(2456)=256;megabuf(2459)=1;megabuf(2461)=2;megabuf(2464)=260;megabuf(2467)=1;
+per_frame_init_23=megabuf(2468)=1;megabuf(2472)=264;megabuf(2474)=2;megabuf(2476)=3;megabuf(2480)=267;megabuf(2483)=1;megabuf(2484)=2;megabuf(2488)=272;megabuf(2490)=2;megabuf(2491)=1;megabuf(2492)=4;megabuf(2496)=276;megabuf(2499)=1;megabuf(2500)=2;
+per_frame_init_24=megabuf(2504)=280;megabuf(2506)=2;megabuf(2507)=2;megabuf(2512)=284;megabuf(2514)=1;megabuf(2515)=1;megabuf(2516)=3;megabuf(2520)=287.5;megabuf(2521)=16;megabuf(2522)=17;megabuf(2524)=4;megabuf(2525)=3;megabuf(2528)=293;megabuf(2529)=17;
+per_frame_init_25=megabuf(2530)=18;megabuf(2531)=1;megabuf(2536)=302;megabuf(2537)=18;megabuf(2538)=19;megabuf(2539)=2;megabuf(2540)=5;megabuf(2544)=309;megabuf(2545)=19;megabuf(2546)=20;megabuf(2548)=2;megabuf(2552)=315.25;megabuf(2553)=14;
+per_frame_init_26=megabuf(2554)=16;megabuf(2557)=2;megabuf(2560)=320;megabuf(2561)=20;megabuf(2562)=2;megabuf(2564)=2;megabuf(2565)=2;megabuf(2568)=322;megabuf(2570)=2;megabuf(2571)=1;megabuf(2572)=1;megabuf(2576)=322.5;megabuf(2577)=20;megabuf(2578)=2;
+per_frame_init_27=megabuf(2579)=2;megabuf(2584)=323;megabuf(2586)=2;megabuf(2588)=2;megabuf(2592)=323.75;megabuf(2594)=1;megabuf(2595)=1;megabuf(2596)=4;megabuf(2600)=324;megabuf(2602)=2;megabuf(2603)=2;megabuf(2608)=324.75;megabuf(2610)=2;
+per_frame_init_28=megabuf(2616)=325;megabuf(2617)=20;megabuf(2618)=2;megabuf(2619)=2;megabuf(2624)=325.5;megabuf(2626)=2;megabuf(2628)=2;megabuf(2632)=326;megabuf(2633)=24;megabuf(2634)=25;megabuf(2635)=1;megabuf(2640)=326.5;megabuf(2641)=20;
+per_frame_init_29=megabuf(2642)=2;megabuf(2643)=1;megabuf(2644)=5;megabuf(2648)=327;megabuf(2649)=21;megabuf(2650)=23;megabuf(2651)=1;megabuf(2652)=2;megabuf(2656)=327.25;megabuf(2657)=8;megabuf(2660)=4;megabuf(2664)=327.5;megabuf(2666)=2;
+per_frame_init_30=megabuf(2668)=2;megabuf(2672)=328;megabuf(2673)=22;megabuf(2674)=24;megabuf(2675)=1;megabuf(2676)=1;megabuf(2680)=328.25;megabuf(2683)=1;megabuf(2684)=2;megabuf(2686)=1;megabuf(2688)=336;megabuf(2689)=6;megabuf(2690)=8;megabuf(2692)=1;
+per_frame_init_31=megabuf(2694)=2;megabuf(2696)=341;megabuf(2699)=1;megabuf(2700)=3;megabuf(2704)=344;megabuf(2706)=2;megabuf(2707)=1;megabuf(2708)=1;megabuf(2710)=1;megabuf(2712)=348;megabuf(2713)=12;megabuf(2714)=14;megabuf(2715)=1;megabuf(2716)=1;
+per_frame_init_32=megabuf(2720)=352;megabuf(2722)=2;megabuf(2723)=2;megabuf(2726)=2;megabuf(2728)=356;megabuf(2730)=1;megabuf(2731)=1;megabuf(2732)=1;megabuf(2736)=360;megabuf(2737)=25;megabuf(2738)=21;megabuf(2740)=1;megabuf(2744)=365;megabuf(2745)=9;
+per_frame_init_33=megabuf(2746)=11;megabuf(2747)=1;megabuf(2748)=2;megabuf(2752)=367;megabuf(2753)=25;megabuf(2754)=22;megabuf(2755)=1;megabuf(2756)=1;megabuf(2760)=369.5;megabuf(2761)=10;megabuf(2762)=12;megabuf(2764)=4;megabuf(2768)=376;
+per_frame_init_34=megabuf(2770)=1;megabuf(2771)=1;megabuf(2772)=4;megabuf(2776)=379.25;megabuf(2777)=23;megabuf(2778)=25;megabuf(2779)=1;megabuf(2780)=2;megabuf(2784)=382;megabuf(2787)=1;megabuf(2788)=3;megabuf(2792)=384;megabuf(2794)=2;megabuf(2796)=2;
+per_frame_init_35=megabuf(2800)=387;megabuf(2802)=1;megabuf(2803)=1;megabuf(2804)=1;megabuf(2808)=390;megabuf(2809)=24;megabuf(2810)=25;megabuf(2811)=1;megabuf(2816)=392;megabuf(2818)=2;megabuf(2819)=2;megabuf(2824)=395;megabuf(2825)=9;megabuf(2826)=11;
+per_frame_init_36=megabuf(2827)=1;megabuf(2828)=2;megabuf(2832)=400;megabuf(2833)=6;megabuf(2834)=8;megabuf(2836)=1;megabuf(2840)=404;megabuf(2841)=10;megabuf(2842)=12;megabuf(2844)=4;megabuf(2848)=407;megabuf(2849)=11;megabuf(2850)=13;megabuf(2851)=3;
+per_frame_init_37=megabuf(2853)=6;megabuf(2856)=411;megabuf(2859)=1;megabuf(2860)=2;megabuf(2864)=416;megabuf(2865)=15;megabuf(2866)=27;megabuf(2867)=1;megabuf(2868)=3;megabuf(2872)=423.75;megabuf(2873)=14;megabuf(2874)=16;megabuf(2877)=2;
+per_frame_init_38=megabuf(2880)=433;megabuf(2881)=16;megabuf(2882)=17;megabuf(2888)=441;megabuf(2889)=17;megabuf(2890)=18;megabuf(2891)=1;megabuf(2893)=2;megabuf(2896)=450;megabuf(2897)=18;megabuf(2898)=19;megabuf(2899)=2;megabuf(2900)=5;megabuf(2904)=457;
+per_frame_init_39=megabuf(2905)=19;megabuf(2906)=20;megabuf(2908)=2;megabuf(2909)=2;megabuf(2912)=464;
+per_frame_init_40=megabuf(4000)=0.1;megabuf(4001)=5.68;megabuf(4002)=1;megabuf(4003)=1;megabuf(4004)=-2.98;megabuf(4005)=5.68;megabuf(4006)=1;megabuf(4008)=3.08;megabuf(4009)=5.68;megabuf(4010)=1;megabuf(4011)=2;megabuf(4013)=9.35;megabuf(4014)=2.05;
+per_frame_init_41=megabuf(4015)=1;megabuf(4016)=-2.98;megabuf(4017)=5.68;megabuf(4018)=1;megabuf(4020)=3.08;megabuf(4021)=5.68;megabuf(4022)=1;megabuf(4023)=2;megabuf(4025)=11.4;megabuf(4026)=2.7;megabuf(4027)=9;megabuf(4030)=0.03;megabuf(4031)=7;
+per_frame_init_42=megabuf(4034)=0.03;megabuf(4035)=7;megabuf(4037)=13.2;megabuf(4038)=3.2;megabuf(4039)=1;megabuf(4040)=-3.8;megabuf(4041)=5.84;megabuf(4042)=0.66;megabuf(4044)=3.9;megabuf(4045)=5.84;megabuf(4046)=0.66;megabuf(4047)=2;megabuf(4048)=0.05;
+per_frame_init_43=megabuf(4049)=6.4;megabuf(4050)=1.37;megabuf(4051)=1;megabuf(4052)=-2.2;megabuf(4053)=5.25;megabuf(4054)=0.38;megabuf(4056)=2.2;megabuf(4057)=5.25;megabuf(4058)=0.38;megabuf(4059)=2;megabuf(4061)=13;megabuf(4062)=3.15;megabuf(4063)=9;
+per_frame_init_44=megabuf(4066)=0.03;megabuf(4067)=7;megabuf(4070)=0.03;megabuf(4071)=7;megabuf(4073)=5.75;megabuf(4074)=3.75;megabuf(4075)=1;megabuf(4078)=0.03;megabuf(4079)=7;megabuf(4082)=0.03;megabuf(4083)=7;megabuf(4084)=0.1;megabuf(4085)=9.8;
+per_frame_init_45=megabuf(4086)=2.35;megabuf(4090)=0.03;megabuf(4091)=7;megabuf(4094)=0.03;megabuf(4095)=7;megabuf(4097)=11.7;megabuf(4098)=2.95;megabuf(4099)=9;megabuf(4100)=-3.65;megabuf(4101)=9.2;megabuf(4102)=1.95;megabuf(4103)=11;megabuf(4104)=3.75;
+per_frame_init_46=megabuf(4105)=9.2;megabuf(4106)=1.95;megabuf(4107)=10;megabuf(4109)=5.5;megabuf(4110)=0.9;megabuf(4111)=9;megabuf(4114)=0.03;megabuf(4115)=7;megabuf(4118)=0.03;megabuf(4119)=7;megabuf(4120)=-0.5;megabuf(4121)=6.7;megabuf(4122)=1.35;
+per_frame_init_47=megabuf(4123)=2;megabuf(4126)=0.03;megabuf(4127)=7;megabuf(4130)=0.03;megabuf(4131)=7;megabuf(4133)=13.3;megabuf(4134)=3.6;megabuf(4135)=9;megabuf(4136)=-3.7;megabuf(4137)=12.8;megabuf(4138)=2.9;megabuf(4139)=11;megabuf(4140)=3.7;
+per_frame_init_48=megabuf(4141)=12.8;megabuf(4142)=2.9;megabuf(4143)=10;megabuf(4144)=-0.1;megabuf(4145)=6.2;megabuf(4146)=1.36;megabuf(4148)=-4.1;megabuf(4149)=6.2;megabuf(4150)=1.36;megabuf(4151)=2;megabuf(4152)=4.1;megabuf(4153)=6.2;megabuf(4154)=1.36;
+per_frame_init_49=megabuf(4155)=1;megabuf(4158)=0.03;megabuf(4159)=7;megabuf(4162)=0.03;megabuf(4163)=7;megabuf(4166)=0.03;megabuf(4167)=7;megabuf(4169)=9;megabuf(4170)=1.95;megabuf(4171)=1;megabuf(4172)=-4;megabuf(4173)=9;megabuf(4174)=1.95;
+per_frame_init_50=megabuf(4176)=4;megabuf(4177)=9;megabuf(4178)=1.95;megabuf(4179)=2;megabuf(4182)=0.03;megabuf(4183)=7;megabuf(4186)=0.03;megabuf(4187)=7;megabuf(4190)=0.03;megabuf(4191)=7;megabuf(4194)=0.03;megabuf(4195)=7;megabuf(4198)=0.03;
+per_frame_init_51=megabuf(4199)=7;megabuf(4202)=0.03;megabuf(4203)=7;megabuf(4204)=-1.6;megabuf(4205)=14;megabuf(4206)=3.45;megabuf(4208)=-0.7;megabuf(4209)=14.3;megabuf(4210)=3.45;megabuf(4211)=4;megabuf(4214)=0.03;megabuf(4215)=7;megabuf(4216)=-1.4;
+per_frame_init_52=megabuf(4217)=14;megabuf(4218)=3.45;megabuf(4219)=1;megabuf(4220)=-2.1;megabuf(4221)=14.3;megabuf(4222)=3.45;megabuf(4223)=5;megabuf(4226)=0.03;megabuf(4227)=7;megabuf(4228)=-0.2;megabuf(4229)=14;megabuf(4230)=3.45;megabuf(4231)=2;
+per_frame_init_53=megabuf(4232)=0.8;megabuf(4233)=14.3;megabuf(4234)=3.45;megabuf(4235)=6;megabuf(4238)=0.03;megabuf(4239)=7;megabuf(4241)=8.6;megabuf(4242)=2;megabuf(4244)=-4;megabuf(4245)=8.6;megabuf(4246)=2;megabuf(4247)=1;megabuf(4248)=3.9;
+per_frame_init_54=megabuf(4249)=8.6;megabuf(4250)=2;megabuf(4251)=2;megabuf(4252)=0.1;megabuf(4253)=10.3;megabuf(4254)=2.5;megabuf(4256)=-2.6;megabuf(4257)=8.3;megabuf(4258)=1.3;megabuf(4259)=1;megabuf(4260)=2.5;megabuf(4261)=8.2;megabuf(4262)=1.3;
+per_frame_init_55=megabuf(4263)=2;megabuf(4264)=-1.5;megabuf(4265)=8.6;megabuf(4266)=1.75;megabuf(4267)=1;megabuf(4268)=3;megabuf(4269)=9.6;megabuf(4270)=1.2;megabuf(4271)=2;megabuf(4274)=0.03;megabuf(4275)=7;megabuf(4276)=-2.4;megabuf(4277)=7.6;
+per_frame_init_56=megabuf(4278)=1.5;megabuf(4279)=1;megabuf(4280)=1.35;megabuf(4281)=6.3;megabuf(4282)=1.4;megabuf(4284)=4.5;megabuf(4285)=7.4;megabuf(4286)=1.35;megabuf(4287)=2;megabuf(4289)=16;megabuf(4290)=4.1;megabuf(4291)=1;megabuf(4294)=0.03;
+per_frame_init_57=megabuf(4295)=7;megabuf(4298)=0.03;megabuf(4299)=7;megabuf(4301)=13;megabuf(4302)=3.05;megabuf(4303)=1;megabuf(4306)=0.03;megabuf(4307)=7;megabuf(4310)=0.03;megabuf(4311)=7;megabuf(4312)=-0.6;megabuf(4313)=7;megabuf(4314)=1.5;
+per_frame_init_58=megabuf(4318)=0.03;megabuf(4319)=7;megabuf(4322)=0.03;megabuf(4323)=7;megabuf(4324)=0.05;megabuf(4325)=6.35;megabuf(4326)=1;megabuf(4327)=1;megabuf(4328)=-2.65;megabuf(4329)=4.75;megabuf(4330)=0.5;megabuf(4332)=2.65;megabuf(4333)=4.75;
+per_frame_init_59=megabuf(4334)=0.5;megabuf(4335)=2;megabuf(4337)=13.3;megabuf(4338)=3.6;megabuf(4339)=9;megabuf(4340)=-3.7;megabuf(4341)=12.8;megabuf(4342)=2.9;megabuf(4343)=10;megabuf(4344)=3.7;megabuf(4345)=12.8;megabuf(4346)=2.9;megabuf(4347)=11;
+per_frame_init_60=megabuf(5000)=4.74;megabuf(5001)=11;megabuf(5002)=2.5;megabuf(5004)=6;megabuf(5005)=11;megabuf(5006)=4.3;megabuf(5008)=3.4;megabuf(5009)=11;megabuf(5010)=4.85;megabuf(5016)=1.5;megabuf(5017)=11;megabuf(5018)=4.6;megabuf(5028)=4;
+per_frame_init_61=megabuf(5029)=11.9;megabuf(5030)=3.5;megabuf(5032)=3;megabuf(5033)=8;megabuf(5034)=3.3;megabuf(5035)=-0.3;megabuf(5040)=2.6;megabuf(5041)=11;megabuf(5042)=4.3;megabuf(5044)=4;megabuf(5045)=8;megabuf(5046)=3.4;megabuf(5052)=2.8;
+per_frame_init_62=megabuf(5053)=9;megabuf(5054)=3.9;megabuf(5060)=6;megabuf(5061)=11;megabuf(5062)=3.2;megabuf(5080)=4.74;megabuf(5081)=11;megabuf(5082)=2.5;megabuf(5100)=4;megabuf(5101)=8;megabuf(5102)=3.6;
+per_frame_1=dt=if(below(tl,0),0,min(max(time-tl,0),0.1)); tl=time; fc=fc+1;
+per_frame_2=kb=reg11; ka=ka+(kb-ka)*min(1,dt*0.667); fk=max(0,kb-ko)/max(ka,0.00001); ko=kb; ek=ek*0.35+min(fk,4)*0.65;
+per_frame_3=qs=if(below(abs(bass-ob)+abs(mid-om)+abs(treb-ot),0.00001)+below(bass+mid+treb,0.0001),qs+dt,if(above(qs,0.4),-1,0)); ob=bass; om=mid; ot=treb;
+per_frame_4=if(below(qs,0), bc=419; ph=0.446; qs=0; pr=0; syn=1; P=21.858; ei=0; es=0; amp=1, 0);
+per_frame_5=ac=ac+dt*60; ns=int(ac); ac=ac-ns;
+per_frame_6=loop(ns, n=n+1; megabuf(512+n%512)=ek;);
+per_frame_7=loop(4, s=0; i=0; l4=int(cand*4+0.5); l2=int(cand*2+0.5); l1=int(cand+0.5);
+per_frame_8= loop(200, m=n-i; s=s+megabuf(512+m%512)*(megabuf(512+(m-l4)%512)+megabuf(512+(m-l2)%512)+megabuf(512+(m-l1)%512)); i=i+1;);
+per_frame_9= s=s*exp(-4.6*sqr(log(cand/23)));
+per_frame_10= bcand=if(above(s,bs),cand,bcand); bs=max(s,bs); cand=cand+0.25;
+per_frame_11= sd=above(cand,36)*above(bs,0.05)*above(n,1084); wr=if(sd*syn,if(above(abs(bcand-21.858),0.8),wr+1,0),wr); syn=if(above(wr,11.5)+above(abs(wf),0.34)*syn,0-1,syn); sd=sd*equal(syn,0);
+per_frame_12= nr=below(abs(bcand-P),1); bad=if(sd,if(nr,0,bad+1),bad);
+per_frame_13= P=if(sd,if(nr,P+(bcand-P)*0.1,if(above(bad,3.5),bcand,P)),P); bad=if(above(bad,3.5),0,bad);
+per_frame_14= bl=if(above(cand,36),bcand,bl); bs=if(above(cand,36),0-1,bs); cand=if(above(cand,36),18,cand););
+per_frame_15=ph=ph+dt*60/P;
+per_frame_16=if(below(syn,0), syn=0; wr=0; bad=0; P=if(below(abs(bl-21.858),0.8),21.858,bl); bc=0; ei=0; es=0; ss=0, 0);
+per_frame_17=if(equal(fc%6,0)*above(n,1084),
+per_frame_18= pb=0-1; pj=0; j=0;
+per_frame_19= loop(24, s=0; i=0; wt=1; loop(12, s=s+wt*megabuf(512+int(n-(j/24+i)*P+0.5)%512); wt=wt*0.93; i=i+1;); megabuf(1100+j)=s; pj=if(above(s,pb),j,pj); pb=max(s,pb); j=j+1;);
+per_frame_20= y0=megabuf(1100+(pj+23)%24); y2=megabuf(1100+(pj+1)%24); yy=y0-2*pb+y2; pj=pj+if(below(yy,0),0.5*(y0-y2)/yy,0);
+per_frame_21= pe=pj/24+0.8/P-ph+0.5; pe=pe-int(pe+10)+10-0.5; pe=if(above(pb,0.12),pe,0); wf=if(syn,if(above(pb,1.5),wf*0.98+0.02*pe,wf*0.99),0); wq=if(syn,wq*0.98+0.02*abs(pe),0); pe=if(syn,0,pe);
+per_frame_22= P=if(below(abs(pe),0.2)*bnot(syn),P*(1-0.02*max(0-0.1,min(0.1,pe))),P); P=max(17,min(38,P)); pr=pe*if(below(abs(pe),0.25),0.5,0.3), 0);
+per_frame_23=ps=pr*min(1,dt*10); ph=ph+ps; pr=pr-ps;
+per_frame_24=st=int(ph+8)-8; ph=ph-st; bc=max(bc+st,0);
+per_frame_25=loud=min(1,(bass_att+mid_att+treb_att)*0.6);
+per_frame_26=amp=amp+(0.3+0.7*loud-amp)*min(1,dt*3);
+per_frame_27=sb=bc%464+ph;
+per_frame_28=adv=above(sb,megabuf(2000+(ei+1)*8)-0.001)+below(sb,es-0.2);
+per_frame_29=loop(if(adv,113+1,0), nx=if(above(ei+0.5,113),0,ei+1);
+per_frame_30= ei=if(above(sb,megabuf(2000+(ei+1)*8)-0.001)+below(sb,megabuf(2000+ei*8)-0.2),nx,ei););
+per_frame_31=es=megabuf(2000+ei*8); osc=sc; sc=megabuf(2000+ei*8+1); la=megabuf(2000+ei*8+2); ld=megabuf(2000+ei*8+3);
+per_frame_32=pal=megabuf(2000+ei*8+4); tr=megabuf(2000+ei*8+5); tx=megabuf(2000+ei*8+6);
+per_frame_33=ss=if(equal(osc,sc)*bnot(equal(sc,16)),ss,es);
+per_frame_34=ss=if(above(ss,sb+0.5),es,ss);
+per_frame_35=et=max(0,sb-es); q23=max(0,sb-ss);
+per_frame_36=chg=bnot(equal(oei,ei)); oei=ei; q21=pal;
+per_frame_37=d1=max(0,1-ph/0.36); c1=d1*sqrt(d1);
+per_frame_38=d2=min(1,max(0,(ph-0.34)/0.34)); d2=d2*d2*(3-2*d2);
+per_frame_39=d3=min(1,max(0,(ph-0.64)/0.3)); d3=d3*d3*(3-2*d3);
+per_frame_40=c=max(c1,0.22*d2+0.78*d3)*amp;
+per_frame_41=dir=(bc%2)*2-1;
+per_frame_42=sw=min(1,max(0,(ph-0.2)/0.77)); sw=dir*(1-2*sw*sw*(3-2*sw))*amp;
+per_frame_43=card=above(sc,15.5)*below(sc,19.5);
+per_frame_44=hold=card; walk=equal(sc,10)+equal(sc,4); clap=equal(sc,9);
+per_frame_45=c=c*(1-hold)*(1-0.6*walk)*(1-0.55*clap);
+per_frame_46=sw=if(hold,0.25+0.1*sin(time*1.5),sw*(1-0.55*walk-0.3*clap));
+per_frame_47=b4=(bc%464+ld)%4; f1=min(1,ph*1.12); f1=f1*f1*(3-2*f1); lft=sin(min(1,ph*1.12)*3.14159); lft=max(0,lft); od=b4%2; sgx=if(below(b4,2),-1,1); apt=if(od,f1,1-f1);
+per_frame_48=stx=if(equal(sc,10),0.10*sin((od+ph)*3.14159),sgx*0.42*(1-apt)); 
+per_frame_49=hx=if(walk,stx,0.3*sw); hh=dt/4;
+per_frame_50=loop(4, hv=hv+((hx-hp)*150-hv*9)*hh; hp=hp+hv*hh; sv=sv+((hx-sp)*420-sv*16)*hh; sp=sp+sv*hh;);
+per_frame_51=hipy=if(walk,2.24-0.15*apt*apt+0.05*lft,2.28-0.42*c); nx1=if(walk,stx*0.9,-0.05*sw*(0.4+0.6*c)); ny1=if(walk,3.16-0.13*apt*apt+0.05*lft,3.2-0.57*c);
+per_frame_52=tilt=-0.10*sw*(0.3+0.7*c)+if(equal(sc,16),0.10,if(equal(sc,17),-0.10,if(equal(sc,18),-0.14,0)));
+per_frame_53=skirt=min(0.5,max(-0.5,(sp-hx)*1.6)); hair=min(0.70,max(-0.70,(hp-hx)*2.1+if(hold,0.12,0)));
+per_frame_54=kk=0.5-0.5*cos((bc%2+ph)*3.14159); kk=kk*kk*(3-2*kk);
+per_frame_55=mar=sin((bc%2+ph)*3.14159);
+per_frame_56=elx=0.665+0.05*c; ely=0.385-0.02*c; rlx=0.285+0.05*c; rly=0.775-0.04*c;
+per_frame_57=erx=elx; ery=ely; rrx=rlx; rry=rly;
+per_frame_58=if(clap, kk=1-kk; elx=0.46+0.12*kk; ely=-0.50; rlx=0.10+0.80*kk; rly=-0.74+0.14*kk; erx=elx; ery=ely; rrx=rlx; rry=rly, 0);
+per_frame_59=if(equal(sc,10), elx=0.50; ely=-0.40+0.06*dir*mar; rlx=0.86; rly=-0.64+0.14*dir*mar; erx=0.50; ery=-0.40-0.06*dir*mar; rrx=0.86; rry=-0.64-0.14*dir*mar, 0);
+per_frame_60=if(equal(sc,16), elx=0.52; ely=-0.62; rlx=0.50; rly=-1.10; erx=0.80; ery=0.10; rrx=0.30; rry=0.66, 0);
+per_frame_61=if(equal(sc,17), elx=0.58; ely=-0.55; rlx=0.60; rly=0.02; erx=0.42; ery=-0.60; rrx=0.46; rry=-1.08, 0);
+per_frame_62=if(equal(sc,18), elx=0.74; ely=-0.58; rlx=0.42; rly=-0.96; erx=0.74; ery=-0.58; rrx=0.42; rry=-0.96, 0);
+per_frame_63=if(equal(sc,19), elx=0.42; ely=-0.56; rlx=0.52; rly=-1.02; erx=0.42; ery=-0.56; rrx=0.52; rry=-1.02, 0);
+per_frame_64=flx=0.135; fly=0; frx=0.135; fry=0;
+per_frame_65=mvx=0.58-0.90*(1-apt); mvy=0.36*lft;
+per_frame_66=if(walk, flx=if(below(sgx,0),-0.58,-mvx); frx=if(below(sgx,0),mvx,0.58); fly=if(below(sgx,0),0,mvy); fry=if(below(sgx,0),mvy,0), 0);
+per_frame_67=if(equal(sc,10), od=(bc%464+ld)%2; flx=if(od,-0.13-0.557*ph,-0.687+0.557*f1); frx=if(od,0.13+0.557*f1,0.687-0.557*ph); fly=if(od,0,0.36*lft); fry=if(od,0.36*lft,0), 0);
+per_frame_68=if(hold, flx=0.36; frx=0.36, 0);
+per_frame_69=q1=(int(min(4095,max(0,(hx+2)*1024+0.5)))*4096+int(min(4095,max(0,(hipy-1.5+2)*1024+0.5)))); q2=(int(min(4095,max(0,(nx1+2)*1024+0.5)))*4096+int(min(4095,max(0,(ny1-2.5+2)*1024+0.5)))); q3=(int(min(4095,max(0,(c+2)*1024+0.5)))*4096+int(min(4095,max(0,(tilt+2)*1024+0.5)))); q4=(int(min(4095,max(0,(skirt+2)*1024+0.5)))*4096+int(min(4095,max(0,(hair+2)*1024+0.5))));
+per_frame_70=q5=(int(min(4095,max(0,(elx+2)*1024+0.5)))*4096+int(min(4095,max(0,(ely+2)*1024+0.5))));
+per_frame_71=q6=(int(min(4095,max(0,(rlx+2)*1024+0.5)))*4096+int(min(4095,max(0,(rly+2)*1024+0.5))));
+per_frame_72=q7=(int(min(4095,max(0,(erx+2)*1024+0.5)))*4096+int(min(4095,max(0,(ery+2)*1024+0.5))));
+per_frame_73=q8=(int(min(4095,max(0,(rrx+2)*1024+0.5)))*4096+int(min(4095,max(0,(rry+2)*1024+0.5))));
+per_frame_74=q9=(int(min(4095,max(0,(flx+2)*1024+0.5)))*4096+int(min(4095,max(0,(fly+2)*1024+0.5))));
+per_frame_75=q10=(int(min(4095,max(0,(frx+2)*1024+0.5)))*4096+int(min(4095,max(0,(fry+2)*1024+0.5))));
+per_frame_76=lb0=4000+la*12;
+per_frame_77=x0=megabuf(lb0); y0=megabuf(lb0+1); s0=megabuf(lb0+2); t0=megabuf(lb0+3); w0=0;
+per_frame_78=x1=megabuf(lb0+4); y1=megabuf(lb0+5); s1=megabuf(lb0+6); t1=megabuf(lb0+7); w1=0;
+per_frame_79=x2=megabuf(lb0+8); y2=megabuf(lb0+9); s2=megabuf(lb0+10); t2=megabuf(lb0+11); w2=0;
+per_frame_80=t0=if(above(t0,8.5),(ld+t0-9)%3,t0); t1=if(above(t1,8.5),(ld+t1-9)%3,t1); t2=if(above(t2,8.5),(ld+t2-9)%3,t2);
+per_frame_81=cb=5000+sc*4; q28=megabuf(cb); q29=megabuf(cb+1); q31=megabuf(cb+2); q30=megabuf(cb+3); q25=0; q26=0; q27=0;
+per_frame_82=bw=cos((ph-0.82)*6.28319)*amp; hl=equal(sc,0)+equal(sc,20);
+per_frame_83=if(hl, q28=q28*exp(0.06*bw); q26=q23*0.64; q31=q31+if(equal(la,2),0.6,0); y0=y0+(y0-q31)*0.028*bw; y1=y1+(y1-q31)*0.028*bw; y2=y2+(y2-q31)*0.028*bw, 0);
+per_frame_84=if(equal(sc,15), q31=q31+0.09*bw; q29=q29*(1-0.018*et); y0=y0+0.09*bw; y1=y1+0.09*bw; y2=y2+0.09*bw, 0);
+per_frame_85=if(equal(sc,7), q25=et*1.54; q26=q23*0.55/2.745, 0);
+per_frame_86=if(equal(sc,10), q25=q23*0.757; q26=0, 0);
+per_frame_87=if(equal(sc,9), q25=q23*0.703, 0);
+per_frame_88=if(equal(sc,4), zz=1.13*exp(-0.10*et/2.745); q26=zz; q28=q28*exp(-0.12*et/2.745); x0=x0*zz; y0=-0.8+(y0+0.8)*zz-0.18*et/2.745; s0=s0*zz, 0);
+per_frame_89=if(equal(sc,5), w0=-q23*0.62-0.3, 0);
+per_frame_90=if(equal(sc,6), sl=max(0,1-et*1.4); sl=sl*sl*if(equal(tr,5)+below(et,0),1,1); x0=x0+7*sl; x1=x1+5*sl; x2=x2+5*sl; zz=1+0.015*et; s0=s0*zz, 0);
+per_frame_91=if(equal(sc,8), q30=-0.36+0.03*et, 0);
+per_frame_92=if(card*below(sc,18.5), dr=0.16*et; x0=x0+dr; x1=x1+dr, 0);
+per_frame_93=if(equal(sc,19), pn=max(0,1-et/5); pn=pn*pn*(3-2*pn); pn=if(below(tr,0.5)*below(et,0),0,pn); zz=2+0.9*pn; yy=8.6-2.2*pn; s0=zz; s1=zz; s2=zz; y0=yy; y1=yy; y2=yy; x1=-2*zz; x2=1.95*zz, 0);
+per_frame_94=if(equal(sc,25), q30=if(equal(la,22),-0.42+0.05*et,0.06*sin(et)), 0);
+per_frame_95=if(equal(sc,15)+equal(sc,1)+equal(sc,3)+equal(sc,24)+equal(sc,23), s0=s0*(1+0.008*et), 0);
+per_frame_96=if(equal(sc,11),
+per_frame_97= tf=if(equal(ld,2),3.54-q23/2.745,q23/2.745-if(equal(ld,1),0.65,if(equal(ld,3),0.3,0))); ng=min(0.6,max(0,-tf)); u=max(0,tf)*1.59796; s1f=sin(u); c1f=cos(u); s2f=sin(2*u); c2f=cos(2*u);
+per_frame_98= th=u+-1.2108+0.0136*s1f+0.0149*c1f-0.0191*s2f+0.0168*c2f-ng*1.05; q27=th; q29=12.66;
+per_frame_99= cx0=0.2029-3.9178*s1f+12.9128*c1f+0.1257*s2f+1.9419*c2f;
+per_frame_100= cz0=-2.6335-12.5815*s1f-5.0867*c1f-1.6836*s2f-0.1748*c2f;
+per_frame_101= sa=sin(-ng*1.05); ca=cos(ng*1.05); zz=1+0.6*ng; q25=(cx0*ca+cz0*sa)*zz; q26=(cz0*ca-cx0*sa)*zz;
+per_frame_102= q28=exp(0.7169-0.3216*s1f+0.8859*c1f-0.0061*s2f-0.0207*c2f)*(1+0.03*bw)+9*ng; q30=-(0.0700+0.0343*s1f-0.0545*c1f+0.0127*s2f+0.0079*c2f)*max(0,1-3*ng); q31=4.5602+0.3651*s1f-2.0715*c1f+0.2419*s2f-0.2144*c2f-4.2*ng;
+per_frame_103=fx=4.46-q25; fz=-4.85-q26; cz=fx*sin(th)+fz*cos(th); cxx=fx*cos(th)-fz*sin(th); g=q29/max(cz,0.8);
+per_frame_104= ax=cxx*g; ay=q28*g; x0=ax*cos(q30)+ay*sin(q30); y0=q31+ay*cos(q30)-ax*sin(q30); s0=g*1.49; w0=th+atan2(cxx,cz)+1.75; t0=if(below(cz,1.6),7,0); fx=2.00-q25; fz=3.32-q26; cz=fx*sin(th)+fz*cos(th); cxx=fx*cos(th)-fz*sin(th); g=q29/max(cz,0.8);
+per_frame_105= ax=cxx*g; ay=q28*g; x1=ax*cos(q30)+ay*sin(q30); y1=q31+ay*cos(q30)-ax*sin(q30); s1=g*1.49; w1=th+atan2(cxx,cz)+1.75; t1=if(below(cz,1.6),7,1); fx=-6.76-q25; fz=-0.67-q26; cz=fx*sin(th)+fz*cos(th); cxx=fx*cos(th)-fz*sin(th); g=q29/max(cz,0.8);
+per_frame_106= ax=cxx*g; ay=q28*g; x2=ax*cos(q30)+ay*sin(q30); y2=q31+ay*cos(q30)-ax*sin(q30); s2=g*1.49; w2=th+atan2(cxx,cz)+1.75; t2=if(below(cz,1.6),7,2);
+per_frame_107=, 0);
+per_frame_108=if(below(s0,s1), sa=x0;x0=x1;x1=sa; sa=y0;y0=y1;y1=sa; sa=s0;s0=s1;s1=sa; sa=t0;t0=t1;t1=sa; sa=w0;w0=w1;w1=sa, 0);
+per_frame_109=if(below(s0,s2), sa=x0;x0=x2;x2=sa; sa=y0;y0=y2;y2=sa; sa=s0;s0=s2;s2=sa; sa=t0;t0=t2;t2=sa; sa=w0;w0=w2;w2=sa, 0);
+per_frame_110=if(below(s1,s2), sa=x1;x1=x2;x2=sa; sa=y1;y1=y2;y2=sa; sa=s1;s1=s2;s2=sa; sa=t1;t1=t2;t2=sa; sa=w1;w1=w2;w2=sa, 0);
+per_frame_111=q11=x0; q12=y0; q13=(int(min(4095,max(0,(log(max(s0,0.03))+3)/0.0016+0.5)))*2048+(int(w0/0.0245437+1024.5)%256)*8+t0);
+per_frame_112=q14=x1; q15=y1; q16=(int(min(4095,max(0,(log(max(s1,0.03))+3)/0.0016+0.5)))*2048+(int(w1/0.0245437+1024.5)%256)*8+t1);
+per_frame_113=q17=x2; q18=y2; q19=(int(min(4095,max(0,(log(max(s2,0.03))+3)/0.0016+0.5)))*2048+(int(w2/0.0245437+1024.5)%256)*8+t2);
+per_frame_114=q22=bc%512+min(0.99,c1*amp*0.99);
+per_frame_115=nx=if(above(ei+0.5,113),0,ei+1); bn=if(above(ei+0.5,113),464,megabuf(2000+(ei+1)*8))-sb; tn=megabuf(2000+nx*8+5);
+per_frame_116=tz=if(equal(tn,1),1.5,if(equal(tn,2)+equal(tn,3),0.7,0)); tl2=if(equal(tr,1),1.5,if(equal(tr,2)+equal(tr,3),0.7,0));
+per_frame_117=tp=if(equal(tr,6),et/12,(et+tl2)/3); q24=if(below(tp,0.999)*above(tr,0.5),tr+tp,0);
+per_frame_118=if(below(bn,tz)*above(tz,0), q24=tn+min(0.999,max(0,(tz-bn)/3)), 0);
+per_frame_119=if(equal(sc,11)*bnot(equal(tr,1))*above(tf,0), q24=6+min(0.999,tf/4.36), 0);
+per_frame_120=q32=if(above(tx,0.5),tx+min(0.999,et/9),0);
+per_frame_121=q20=sc+32*if(chg*above(fc,1),osc,sc);
+per_frame_122=if(chg*above(fc,1), q1=oq1; q2=oq2; q3=oq3; q4=oq4; q5=oq5; q6=oq6; q7=oq7; q8=oq8; q9=oq9; q10=oq10; q11=oq11; q12=oq12; q13=oq13; q14=oq14; q15=oq15; q16=oq16; q17=oq17; q18=oq18; q19=oq19; q24=oq24; q32=oq32, 0);
+per_frame_123=oq1=q1; oq2=q2; oq3=q3; oq4=q4; oq5=q5; oq6=q6; oq7=q7; oq8=q8; oq9=q9; oq10=q10; oq11=q11; oq12=q12; oq13=q13; oq14=q14; oq15=q15; oq16=q16; oq17=q17; oq18=q18; oq19=q19; oq24=q24; oq32=q32;
+warp_1=`#define SC (q20-32*floor(q20/32))
+warp_2=`#define S(n) (abs(sc-n)<0.5)
+warp_3=`float hs(float2 p){ p=frac(p*float2(0.1031,0.1137)); p+=dot(p,p.yx+33.33); return frac((p.x+p.y)*p.x*7.13); }
+warp_4=`float sd5(float2 p,float r){
+warp_5=` p.y=-p.y; float2 k=float2(0.809017,-0.587785);
+warp_6=` p.x=abs(p.x); p-=2*max(dot(k,p),0)*k; k.x=-k.x; p-=2*max(dot(k,p),0)*k;
+warp_7=` p.x=abs(p.x); p.y-=r;
+warp_8=` float2 b=float2(0.587785,0.809017)*0.5-float2(0,1);
+warp_9=` float h=clamp(dot(p,b)/dot(b,b),0,r);
+warp_10=` return length(p-b*h)*sign(p.y*b.x-p.x*b.y);
+warp_11=`}
+warp_12=`float3 star(float3 c,float2 p,float r,float a){
+warp_13=` float d=sd5(p,r);
+warp_14=` float m=saturate((r*0.115-abs(d+r*0.115))*70+0.5);
+warp_15=` return lerp(c,1,saturate(m+exp(-abs(d+r*0.1)*(5/r))*0.38)*a);
+warp_16=`}
+warp_17=`float3 stf(float3 c,float2 p,float r){
+warp_18=` float d=sd5(p,r); float q=abs(p.x)+abs(p.y);
+warp_19=` float g=0.35*exp(-max(d,0)*4/r)+0.4*exp(-min(abs(p.x),abs(p.y))*22/r)*saturate(1-q/(r*2.4));
+warp_20=` return lerp(c,1,saturate(saturate(0.5-d*70)+g));
+warp_21=`}
+warp_22=`float3 palc(float k){
+warp_23=` float3 c=float3(0.10,0.38,1.0);
+warp_24=` c=(k>0.5)?float3(1.0,0.60,0.08):c; c=(k>1.5)?float3(0.95,0.10,0.95):c;
+warp_25=` c=(k>2.5)?float3(0.05,0.85,0.80):c; c=(k>3.5)?float3(1.0,0.22,0.06):c; c=(k>4.5)?float3(0.42,0.22,1.0):c;
+warp_26=` return c;
+warp_27=`}
+warp_28=`float3 dots(float2 f,float w,float3 pal,float sd,float fl){
+warp_29=` float2 id=floor(f);
+warp_30=` float n=lerp(hs(id+sd+100),hs(id.yx+sd+floor(q22)*7+31),0.45);
+warp_31=` n=saturate((n-0.5)*1.5+0.5);
+warp_32=` float m=lerp(saturate((0.43-length(frac(f)-0.5))/w+0.5),0.5,saturate(w*1.4-0.4));
+warp_33=` n=lerp(n,0.45,saturate(w*1.2-0.5));
+warp_34=` float n2=n*n;
+warp_35=` return (pal*(0.10+1.05*n2)+0.55*n2*n2*n*(0.35+pal))*m*(0.88+0.70*fl)+pal*0.08*(0.6+1.8*fl);
+warp_36=`}
+warp_37=`float3 ledc(float2 g,float w,float hot){
+warp_38=` float2 id=floor(g);
+warp_39=` float n=hs(id+floor(q22*0.5)*3+17)*0.6+0.4*hs(id.yx+floor(q22)*5);
+warp_40=` n+=0.25*sin(id.x*0.5+time*2.5+id.y);
+warp_41=` float3 c=lerp(float3(0.26,0.14,0.01),float3(1.0,0.50,0.03),smoothstep(0.30,0.52,n));
+warp_42=` c=lerp(c,float3(1.0,0.90,0.12),smoothstep(0.52,0.70,n));
+warp_43=` c=lerp(c,float3(1,0.25,0.02),hot*smoothstep(0.35,0.45,n)*(1-smoothstep(0.5,0.6,n)));
+warp_44=` float m=saturate((0.42-length(frac(g)-0.5))/w+0.5);
+warp_45=` return c*lerp(m,0.55,saturate(w*1.3-0.5));
+warp_46=`}
+warp_47=`float eqv(float gx,float gy,float amp,float k){
+warp_48=` float wob=0.5+0.5*sin(gx*0.31+time*1.7+k)*sin(gx*0.13-time*1.1+k*2);
+warp_49=` float fk=hs(float2(gx,gy)+floor(time*8)*3+11);
+warp_50=` return saturate((amp*(0.85+0.6*wob)+0.30*wob+0.08-abs(gy)*0.115+(fk-0.5)*0.22)*1.6);
+warp_51=`}
+warp_52=`float box(float2 p,float2 b,float r){ p=abs(p)-b+r; return length(max(p,0))+min(max(p.x,p.y),0)-r; }
+warp_53=`float logo(float2 p){
+warp_54=` float id=floor(p.x);
+warp_55=` float2 q=float2(p.x-id-0.5,p.y); float t=0.13; float d;
+warp_56=` float ring=abs(box(q,float2(0.36,0.40),0.2))-t;
+warp_57=` float stem=box(q-float2(0.33,0),float2(t,0.50),0.05);
+warp_58=` d=max(ring,min(q.x,0.15-abs(q.y)));
+warp_59=` if(id==1||id==3) d=min(max(abs(box(q-float2(0,-0.16),float2(0.36,0.25),0.16))-0.115,-1),min(box(q-float2(0.33,-0.06),float2(t,0.44),0.1),box(q-float2(-0.05,0.38),float2(0.40,0.115),0.1)));
+warp_60=` if(id==2) d=min(box(q-float2(-0.28,0),float2(t,0.5),0.05),box(q-float2(0.02,0.37),float2(0.38,t),0.1));
+warp_61=` if(id==4) d=min(box(float2(abs(q.x)-0.36,q.y),float2(0.115,0.5),0.05),min(box(q,float2(0.10,0.5),0.05),box(q-float2(0,0.38),float2(0.45,0.12),0.1)));
+warp_62=` if(id==5) d=min(max(ring,min(q.x,0.10-abs(q.y+0.13))),box(q+float2(0,0.01),float2(0.36,0.10),0.02));
+warp_63=` if(id>5.5) d=box(q-float2(0,0.13),float2(0.17,0.63),0.05);
+warp_64=` return (id<0||id>7)?1:d;
+warp_65=`}
+warp_66=`shader_body
+warp_67=`{
+warp_68=` float H=max(7.2,8.4*texsize.y*texsize.z);
+warp_69=` float2 s=float2((uv_orig.x-0.5)*H*texsize.x*texsize.w,uv_orig.y*H-(H-7.2)*0.5);
+warp_70=` float px=H*texsize.w;
+warp_71=` float fl=frac(q22); float sc=SC;
+warp_72=` if(S(20)){ s.x=(abs(s.x)-3.2)*2; s.y=frac(s.y/3.6)*7.2; px*=2; }
+warp_73=` float3 pal=palc(q21);
+warp_74=` float cs=0.118;
+warp_75=` float gx=floor(s.x/cs+0.5);
+warp_76=` float ao=saturate(abs(gx*cs)/6.4*0.86+0.06); float av=1-3*texsize.w;
+warp_77=` float amp=tex2D(sampler_fc_main,float2(ao,av)).x*0.3+tex2D(sampler_fc_main,float2(ao-0.02,av)).x*0.2+tex2D(sampler_fc_main,float2(ao+0.02,av)).x*0.2+tex2D(sampler_fc_main,float2(ao-0.05,av)).x*0.15+tex2D(sampler_fc_main,float2(ao+0.05,av)).x*0.15;
+warp_78=` float ex=abs(s.x/cs-gx);
+warp_79=` float3 c=0;
+warp_80=` float hall=(S(0)||S(20))?1:0;
+warp_81=` float room=(sc<2.5||S(4)||S(7)||S(8)||S(10)||S(11)||S(13)||S(15)||S(20))?1:0;
+warp_82=` if(S(4)) s=float2(s.x,s.y+0.8)/q26-float2(0,0.8);
+warp_83=` float roll=q30; float hz=q31;
+warp_84=` float2 r=float2(s.x,s.y-hz);
+warp_85=` float2 rr=float2(r.x*cos(roll)-r.y*sin(roll),r.x*sin(roll)+r.y*cos(roll));
+warp_86=` if(room>0.5){
+warp_87=`  float dy=rr.y; float ay=max(abs(dy),0.05);
+warp_88=`  float hh=(dy>0)?q28:(S(11)?max(8.6-q28,0.5):(hall>0.5?3.13*pow(max(q28,0.1)/4.74,-1.4):q28));
+warp_89=`  float z=q29*hh/ay; float X=rr.x*hh/ay;
+warp_90=`  float2 g=float2(X*cos(q27)+z*sin(q27),z*cos(q27)-X*sin(q27))+((S(7)||S(4)||S(9))?float2(0,0):float2(q25*(S(10)?2.02:1),q26));
+warp_91=`  if(S(7)){ float ha=q26; float zq=z-23.8; g=float2(X*cos(ha)+zq*sin(ha),zq*cos(ha)-X*sin(ha)); }
+warp_92=`  float w=px*(hh/ay+z/ay);
+warp_93=`  float up=(dy>0)?1:((hall>0.5||S(11))?1:0);
+warp_94=`  float3 p2=pal; float lum=1; float2 fg=g+0.5;
+warp_95=`  float fade=smoothstep(0.65,1.7,ay);
+warp_96=`  if(S(11)){ fade=smoothstep(17.6,15,length(g)); fade*=(dy>0)?(0.35+0.65*smoothstep(17,8,length(g))):0.9; fg=g*1.5+0.5; w*=1.5; w=min(w,1.2); }
+warp_97=`  if(hall>0.5){ fg=g*1.35+0.5; w*=1.35; }
+warp_98=`  if(S(1)||S(2)||S(15)){
+warp_99=`   float side=(s.x<0)?1:0;
+warp_100=`   float3 pc=lerp(float3(1.0,0.55,0.05),float3(0.9,0.12,0.9),side);
+warp_101=`   float2 c0=S(1)?float2(3.85,5.84):(S(2)?float2(2.2,5.28):float2(2.65,4.75));
+warp_102=`   float2 e=(float2(abs(s.x),s.y)-c0)/(S(1)?float2(1.9,0.42):(S(2)?float2(1.7,0.16):float2(1.6,0.42)));
+warp_103=`   float pool=exp(-dot(e,e)*1.2);
+warp_104=`   float2 e2=float2(s.x,s.y-6.6)/float2(8.5,1.9);
+warp_105=`   float ctr=S(1)?0:saturate(1.5-dot(e2,e2))*1.25;
+warp_106=`   p2=pc*pool*1.3+pal*ctr+0.09; fade=smoothstep(0.1,0.5,ay);
+warp_107=`  }
+warp_108=`  if(S(4)||S(10)||S(7)||S(13)||S(8)){
+warp_109=`   float2 e2=float2(s.x,s.y-(S(4)?6.2:6.0))/(S(4)?float2(5.4,1.5):float2(7.5,2.4));
+warp_110=`   fade=S(8)?smoothstep(0.1,1.5,ay):saturate(1.25-dot(e2,e2))*smoothstep(0.25,0.7,ay);
+warp_111=`  }
+warp_112=`  c=dots(fg,w,p2,(dy>0)?0:57,fl)*fade*up;
+warp_113=`  if(S(11)){
+warp_114=`   float2 D=normalize(float2(rr.x*cos(q27)+q29*sin(q27),q29*cos(q27)-rr.x*sin(q27)));
+warp_115=`   float k=length(float2(rr.x,q29));
+warp_116=`   float2 O=float2(q25,q26); float b=dot(O,D); float t=-b+sqrt(max(b*b-dot(O,O)+303,1));
+warp_117=`   float yy=q28-rr.y*t/k;
+warp_118=`   float2 hp=O+D*t;
+warp_119=`   float2 lg=float2(atan2(hp.x,hp.y)*19.0986,(yy-1.5)/0.93);
+warp_120=`   float3 wl=ledc(lg,px*t/(k*0.9),0.3)*step(0,lg.y)*step(lg.y,6);
+warp_121=`   if(yy>0&&yy<10) c=wl;
+warp_122=`  }
+warp_123=` }
+warp_124=` if(hall>0.5){
+warp_125=`  float ey=hz+0.12; float gy=floor((s.y-ey)/cs+0.5);
+warp_126=`  float v=eqv(gx,gy,amp,0);
+warp_127=`  float cell=saturate((0.42-max(ex,abs((s.y-ey)/cs-gy)))*cs/px+0.5);
+warp_128=`  cell=lerp(cell,1,0.55*saturate(v*2-1));
+warp_129=`  c=max(c,float3(1,0.30+0.75*v,0.02)*v*(0.35+0.85*v)*cell*(1-smoothstep(0.75,1.0,abs(s.y-ey))));
+warp_130=` }
+warp_131=` float b1=0.10*sin(time*0.9); float b2=0.12*sin(time*0.7+2); float zz=1+0.10*fl;
+warp_132=` if(hall>0.5){
+warp_133=`  float jb=log(max(q28,0.1)/4.74)/0.06; s.y-=(hz-2.5)*0.6; 
+warp_134=`  c=star(c,s-float2(1.9,0.5-b1+0.57*jb),0.36,0.2); c=star(c,s-float2(-1.8,4.3+b2+0.42*jb),0.27,0.22);
+warp_135=`  c=star(c,s-float2(2.1,3.9+b1+0.52*jb),0.33,0.22); c=star(c,s-float2(-4.9,4.85-b2+0.57*jb),0.36,0.22);
+warp_136=`  c=star(c,s-float2(1.15,5.6-b1+0.63*jb),0.4,0.28); c=star(c,s-float2(-3.9,7.05+b2+0.80*jb),0.5,0.25);
+warp_137=`  c=star(c,s-float2(-5.0,3.65+b1+0.52*jb),0.33*zz,1); c=star(c,s-float2(-1.81,3.38-b2+0.42*jb),0.27*zz,1);
+warp_138=`  c=star(c,s-float2(2.08,2.94+b2+0.60*jb),0.38*zz,1); c=star(c,s-float2(4.86,3.14-b1+0.43*jb),0.28*zz,1);
+warp_139=`  c=star(c,s-float2(1.17,4.05+b1+0.66*jb),0.42*zz,1); c=star(c,s-float2(-4.05,4.9+b2+0.98*jb),0.62*zz,1);
+warp_140=`  c=star(c,s-float2(5.1,5.32-b1+1.16*jb),0.73*zz,1);
+warp_141=`  s.y+=(hz-2.5)*0.6;
+warp_142=` }
+warp_143=` if(S(1)||S(2)||S(3)||S(4)||S(8)||S(10)||S(15)){
+warp_144=`  float3 L=float3(3.0,0.21,6);
+warp_145=`  if(S(2)) L=float3(2.75-0.022*s.x*s.x,0.25,6);
+warp_146=`  if(S(3)) L=float3(1.9,0.55,6);
+warp_147=`  if(S(4)) L=float3(1.15,0.485,6);
+warp_148=`  if(S(8)) L=float3(0,0.31,6);
+warp_149=`  if(S(10)) L=float3(2.25,0.40,6);
+warp_150=`  if(S(15)) L=float3(1.45-0.002*s.x*s.x,0.235,7);
+warp_151=`  float2 g=S(8)?float2(rr.x,rr.y+2.3)/L.y:float2(s.x,s.y-L.x)/L.y;
+warp_152=`  if(g.y>0&&g.y<L.z) c=ledc(g+float2(0.5+200+(S(10)?q25/L.y:0),0),px/L.y,S(2)?saturate(-s.x*0.25+0.2):0.25)*(1+0.25*fl);
+warp_153=`  if(S(1)){ c=star(c,s-float2(-5.15,5.07),0.16,1); c=star(c,s-float2(-1.85,4.88),0.20,1); c=star(c,s-float2(2.85,5.4),0.22,1); c=star(c,s-float2(5.1,5.0),0.16,1); }
+warp_154=`  if(S(3)||S(4)||S(10)||S(15)){
+warp_155=`   float2 q=s; float m=S(3)?1:0;
+warp_156=`   if(S(15)) q=float2(s.x*0.9,s.y*1.5+0.4);
+warp_157=`   if(S(4)) q.y+=0.3;
+warp_158=`   if(S(10)){ q=s*float2(-1,1.05)+float2(0,0.1); q.x-=q25; q.x=(frac(q.x/14+0.5)-0.5)*14; }
+warp_159=`   c=stf(c,q-float2(-5.4,1.5+b1),0.62*zz); c=stf(c,q-float2(-3.9,1.55-b2),0.13); c=stf(c,q-float2(-4.4,2.7+b2),0.24);
+warp_160=`   c=stf(c,q-float2(2.2,1.1+b2),0.34); c=stf(c,q-float2(3.4,0.55-b1),0.27); c=stf(c,q-float2(4.05,1.55),0.14); c=stf(c,q-float2(5.1,1.8+b1),0.29);
+warp_161=`   if(m>0.5){
+warp_162=`    c=stf(c,q-float2(-5.5,5.8+b2),0.28); c=stf(c,q-float2(-4.4,6.1),0.14); c=stf(c,q-float2(-2.6,6.45+b1),0.36);
+warp_163=`    c=stf(c,q-float2(-3.7,7.0),0.3); c=stf(c,q-float2(2.5,6.3-b1),0.28); c=stf(c,q-float2(3.75,6.1),0.11);
+warp_164=`    c=stf(c,q-float2(5.1,6.1-b2),0.66*zz); c=stf(c,q-float2(4.2,4.9),0.22);
+warp_165=`   }
+warp_166=`  }
+warp_167=` }
+warp_168=` if(S(15)){
+warp_169=`  float2 p=(s-float2(0,0.38))/float2(0.52,-0.62)+float2(4,0);
+warp_170=`  float d=logo(p); c=lerp(c,float3(0.35,0.75,0.35),saturate(0.6-(d-0.14)*6)*0.55); c=lerp(c,float3(0.8,1,0.85),saturate(0.5-d*14)*0.85);
+warp_171=` }
+warp_172=` float2 cp=s-float2(0,3.6);
+warp_173=` float an=atan2(cp.y,cp.x); float rad2=length(cp);
+warp_174=` float ry=sin(an*13+sin(an*3+time*0.5)*2)*0.5+0.35*sin(an*29-time*0.9)+0.25*sin(an*47+time*1.3);
+warp_175=` if(S(5)){
+warp_176=`  float bl=step(frac(floor(q22)*0.5),0.25);
+warp_177=`  float g=saturate(0.5+0.5*ry)*smoothstep(1.2,4.6,rad2);
+warp_178=`  c=lerp(float3(0.02,0.0,0.03),float3(0.80,0.35,0.95),g*(0.5+0.5*bl));
+warp_179=`  c+=bl*float3(0.85,0.25,0.95)*exp(-rad2*rad2*0.07)*(0.55+0.25*ry);
+warp_180=`  float2 lp=float2(abs(s.x)-3.0,s.y-4.0);
+warp_181=`  float bm=saturate(1-abs(lp.x*0.75+lp.y+0.2)*2.2)*step(lp.y,0)*saturate(1+lp.y*0.35);
+warp_182=`  c+=(1-bl)*0.35*bm;
+warp_183=`  float2 lq=float2(frac(s.x/1.15+0.5)-0.5,s.y-4.5); float h1=length(float2(lq.x*1.15,abs(lq.y)-0.42));
+warp_184=`  if(abs(s.x)<4.2){ c=lerp(c,0.13,saturate((0.36-h1)*30)); c=lerp(c,0.13,saturate((0.12-max(abs(lq.x)*1.15-0.22,abs(lq.y)-0.1))*20)); c+=saturate((0.17-h1)*14)*(0.3+0.7*fl); }
+warp_185=`  float2 sg=float2(an*4.4,log(max(rad2,0.3))*2.8-time*0.84); float2 si=floor(sg); float2 sf=(frac(sg)-0.5-0.25*(float2(hs(si),hs(si+9))-0.5));
+warp_186=`  float d=sd5(sf,0.18+0.12*hs(si+3)); c=lerp(c,float3(0.93,0.65,1),saturate(0.5-d*30)*smoothstep(1.5,3,rad2)*step(0.35,hs(si+5)));
+warp_187=`  float2 q=float2(abs(s.x),s.y); float3 o=c;
+warp_188=`  c=lerp(c,0.0,saturate(0.5-sd5(q-float2(2.6,4.5+b1),0.46)*60)); c=star(c,q-float2(2.6,4.5+b1),0.46,0.8);
+warp_189=`  c=lerp(c,0.0,saturate(0.5-sd5(q-float2(4.7,1.7-b1),0.5)*60)); c=star(c,q-float2(4.7,1.7-b1),0.5,0.9);
+warp_190=`  c=lerp(c,0.0,saturate(0.5-sd5(q-float2(2.2,2.7+b2),0.27)*60)); c=star(c,q-float2(2.2,2.7+b2),0.27,0.8);
+warp_191=`  c=lerp(c,0.0,saturate(0.5-sd5(q-float2(3.1,5.6),0.2)*60));
+warp_192=` }
+warp_193=` if(S(6)){
+warp_194=`  float g=saturate(0.5+0.45*ry);
+warp_195=`  float3 a=(q21>2.5)?float3(0.02,0.60,0.88):float3(0.86,0.52,0.03); float3 b=(q21>2.5)?float3(0.80,0.98,1):float3(1,0.95,0.68);
+warp_196=`  c=lerp(a,b,g*g); c=lerp(c,1,0.75*exp(-rad2*rad2*0.12));
+warp_197=` }
+warp_198=` if(S(7)){
+warp_199=`  if(rr.y<0.55){
+warp_200=`   float2 hs2=float2(s.x+q25,s.y); float2 g=hs2/0.075; float cell=saturate((0.40-length(frac(g)-0.5))*0.075/px+0.5); float2 gi=floor(g);
+warp_201=`   float bx=hs2.x/2.0; float w1=0.5+0.42*sin((s.y-1.2)*1.9)+0.12*sin(s.y*7+time*3);
+warp_202=`   float bb=saturate((w1*0.62-abs(frac(bx+0.25)-0.5)*1.25)*5);
+warp_203=`   float n=hs(gi+floor(time*6)); c=cell*(0.10*n+bb*(0.45+0.6*n))*saturate((4.4-s.y)*3)*float3(0.95,0.97,1);
+warp_204=`  }
+warp_205=` }
+warp_206=` if(S(9)){
+warp_207=`  float2 g=s/1.42+float2(0.55,0.1+q25/1.42); float2 gi=floor(g); float n=hs(gi+floor(q22)*3);
+warp_208=`  float d=length(frac(g)-0.5)*1.42-0.63;
+warp_209=`  float3 a=(q21>1.5)?float3(1,0.20,0.98):float3(1,0.83,0.08);
+warp_210=`  c=a*saturate(0.5-d/px*0.4)*(0.18+0.95*n*n)+a*0.25*exp(-max(d,0)*7)*n;
+warp_211=` }
+warp_212=` if(S(12)){
+warp_213=`  float2 g=s/0.80; float2 gi=floor(g+0.5);
+warp_214=`  float a=0.24+0.20*saturate(1.4-abs(gi.x)*0.22)+0.06*sin(gi.y+time*3+gi.x)+0.05*fl;
+warp_215=`  float d=box(g-gi,float2(a,a),0.10);
+warp_216=`  float n=hs(gi+floor(q22));
+warp_217=`  c=lerp(float3(0.78,0.95,0.08),(n>0.86)?float3(0.62,0.80,0.08):float3(0.32,0.66,0.02),saturate(0.5-d*0.8/px));
+warp_218=` }
+warp_219=` if(S(13)&&s.y<4.5+0.012*s.x*s.x){
+warp_220=`  float yy=(s.y+0.02*s.x*s.x*((s.y-3.9)*0.4))/0.95; float2 g=float2(s.x/1.35+0.5,yy); float2 gi=floor(g);
+warp_221=`  float n=hs(gi+floor(q22*0.5)*2); float d=box(frac(g)-0.5,float2(0.48,0.45),0.02);
+warp_222=`  float2 f=frac(g)-0.5; float fig=smoothstep(0.02,-0.02,min(length((f-float2(0.02*sin(time*8),-0.15))*float2(1,0.8))-0.10,box(f-float2(0,0.18),float2(0.08,0.2),0.05)));
+warp_223=`  c=lerp(float3(0.88,0.85,0.18),float3(0.75,0.50,0.35),0.45*fig)*((n>0.52)?0.95:((n>0.3)?0.22:0.03))*saturate(0.5-d*60);
+warp_224=` }
+warp_225=` if(S(13)) for(int i=0;i<4;i++){
+warp_226=`  float2 p=s-float2(-4.2+i*2.9,1.2+4.0*hs(float2(i,3))+b1); float a=atan2(p.y,p.x)+time*1.5; float d=max(length(p)-0.26-0.05*saturate(sin(a*8)*4),0.10-length(p));
+warp_227=`  c=lerp(c,0.75,saturate(0.5-d*60));
+warp_228=` }
+warp_229=` if(S(14)||S(16)||S(17)||S(18)||S(19)){
+warp_230=`  float3 a=float3(0.10,0.12,0.75); float3 e=float3(0.25,0.95,1.0); float red=(q21>3.5&&q21<4.5)?1:0;
+warp_231=`  float sb=smoothstep(-0.12,0.12,sin(an*9+time*0.25));
+warp_232=`  c=a*(1.25-rad2*0.13)+float3(0.35,0.5,1)*0.28*saturate(ry-0.35)*smoothstep(0.5,4,rad2);
+warp_233=`  if(S(14)) c+=float3(0.1,0.15,0.6)*exp(-rad2*0.7);
+warp_234=`  if(S(16)){
+warp_235=`   c=lerp(c,float3(0.35,0.10,0.80),saturate(0.5+s.x*0.08)); c=lerp(c,float3(0.80,0.10,0.22),red); e=lerp(e,float3(0.9,0.45,1),red);
+warp_236=`   float q=(length(s-float2(-4.8+time*0.0,4.2))-3.0)*0.9; float3 rb=saturate(float3(1.2-abs(q-1.6),1.0-abs(q-0.9)*1.1,1.1-abs(q)*1.1)); c+=rb*0.75;
+warp_237=`  }
+warp_238=`  if(S(17)){ c=(q21>0.5)?lerp(float3(1,0.52,0.02),float3(1,0.88,0.35),sb):lerp(float3(0.03,0.16,0.88),float3(0.70,0.85,1),sb); e=(q21>0.5)?float3(1,0.9,0.4):e; }
+warp_239=`  if(S(18)){ c=lerp(float3(0.85,0.55,0.98),float3(0.26,0.12,0.48),saturate(rad2*0.19)); if(q21<4.5){ c=lerp(float3(1,0.62,0.80),float3(0.75,0.25,0.45),saturate(rad2*0.17)); e=float3(1,0.6,0.85); } }
+warp_240=`  if(S(19)){
+warp_241=`   c=lerp(float3(1,0.68,1),float3(0.72,0.22,0.80),saturate(abs(s.x)*0.12+0.1));
+warp_242=`   float2 g=s/1.25; float2 gi=floor(g); c+=0.16*hs(gi+3)*saturate(0.5-(length(frac(g)-0.5)-0.42)*30);
+warp_243=`  }
+warp_244=`  float yy=min(abs(s.y-1.15),abs(s.y-6.05)); float gy=floor(yy/cs+0.5);
+warp_245=`  float v=eqv(gx,gy,amp,2); float cell=saturate((0.42-max(ex,abs(yy/cs-gy)))*cs/px+0.5); cell=lerp(cell,1,0.5*saturate(v*2-1));
+warp_246=`  c=lerp(c,e,saturate(v*1.3)*cell*(1-smoothstep(0.75,1.0,yy))*0.9);
+warp_247=`  float2 sg=s*0.9; float2 si=floor(sg); float2 sf=frac(sg)-0.5; float n=hs(si); c+=0.7*step(0.75,n)*saturate(1-length(sf)*14)*(0.5+0.5*sin(time*4+n*40));
+warp_248=`  if(S(14)){
+warp_249=`   float zo=1.0+0.012*q23; float2 p=float2(s.x+0.15,3.6-s.y)/zo; p.y+=p.x*0.045; p=p/float2(1.0,1.02); float per=1+0.03*p.x; p.y/=per;
+warp_250=`   p=p/float2(1.04,1.15)+float2(4,0);
+warp_251=`   float d3=logo(p+float2(0.12,0.28)); float d2=logo(p); float dd=min(d2,min(logo(p+float2(0.2,0)),logo(p-float2(0.2,0))));
+warp_252=`   float eb=box(p-float2(4,0.0),float2(4.05,0.52),0.2); dd=min(dd,eb); d3=min(d3,box(p-float2(3.9,-0.3),float2(4.05,0.5),0.2));
+warp_253=`   c=lerp(c,float3(0.03,0.02,0.18),saturate(0.5-(d3-0.10)*30));
+warp_254=`   c=lerp(c,float3(0.60,0.80,0.28),saturate(0.5-(dd-0.15)*50)); c=lerp(c,float3(0.38,0.62,0.10),saturate(0.5-(d2-0.05)*50)); c=lerp(c,float3(0.95,1,0.95),saturate(0.5-(d2-0.01)*50));
+warp_255=`   c+=0.8*exp(-min(abs(s.x+1.4),abs(s.y-2.2))*30)*exp(-length(s-float2(-1.4,2.2))*2.5);
+warp_256=`  }
+warp_257=` }
+warp_258=` if(S(21)){
+warp_259=`  c=lerp(float3(0.62,0.20,0.42),float3(0.45,0.10,0.35),s.y/7.2);
+warp_260=`  float yy=min(abs(s.y-1.0),abs(s.y-6.2)); float v=eqv(gx,floor(yy/cs+0.5),amp,1); c=lerp(c,float3(1,0.65,0.95),v*0.9*(1-smoothstep(0.7,1,yy)));
+warp_261=`  for(int i=0;i<3;i++){
+warp_262=`   float2 o=(i<1)?float2(-2.4,3.6):((i<2)?float2(1.35,2.7):float2(4.5,3.9)); float2 b=(i<1)?float2(1.25,2.3):((i<2)?float2(1.2,1.9):float2(1.2,1.75));
+warp_263=`   float3 k=(i<1)?float3(1,0.6,0.15):((i<2)?float3(0.15,0.95,1):float3(1,0.2,0.95));
+warp_264=`   float d=box(s-o,b,0.05); c=lerp(c,k*0.18,saturate(0.5-d*40));
+warp_265=`   float2 g=(s-o)/0.34; float dl=length(frac(g)-0.5); c=lerp(c,k*(0.6+0.5*hs(floor(g)+floor(q22*2))),saturate((0.42-dl)*12)*step(abs(d),0.17)); c+=k*0.35*exp(-abs(d)*5);
+warp_266=`  }
+warp_267=`  float2 q=s-float2(-5.5,1.7); q.y=abs(q.y-1.3)-1.3; float sp=length(q);
+warp_268=`  if(s.x<-4.4) { c=0.30; c=lerp(c,0.07,saturate((1.0-sp)*30)); c=lerp(c,0.42,saturate((0.10-abs(sp-0.86))*30)); c=lerp(c,0.25+0.2*fl,saturate((0.32-sp)*20)); }
+warp_269=` }
+warp_270=` if(S(22)){
+warp_271=`  float2 g=s/1.15; float2 gi=floor(g); float d=box(frac(g)-0.5,float2(0.45,0.45),0.04); float n=hs(gi+floor(q22*2));
+warp_272=`  c=saturate(0.5-d*50)*((abs(gi.y-2.5)<1)?(0.25+0.75*n*n):0.06);
+warp_273=`  if(abs(s.x)>4.95) c=ledc(float2(abs(s.x)-4.95,s.y)/float2((abs(s.x)>5.35)?0.53:0.2,0.42),px/0.4,0);
+warp_274=` }
+warp_275=` if(S(23)||S(24)){
+warp_276=`  c=S(23)?float3(0.80,0.36,1.0):float3(0.47,0.56,1.0);
+warp_277=`  float k=floor(s.y/2.12-0.1); k=clamp(k,0,2); float yy=abs(s.y-1.5-k*2.1); float gy=floor(yy/cs+0.5);
+warp_278=`  float v=eqv(gx+k*37,gy,amp*0.45,k*3); float cell=saturate((0.44-max(ex,abs(yy/cs-gy)))*cs/px+0.5); cell=lerp(cell,1,0.4*saturate(v*2-1));
+warp_279=`  float3 e=S(24)?float3(0.62,0.90,1):((abs(k-1)<0.5)?float3(1,0.45,0.95):float3(0.25,0.75,1));
+warp_280=`  c=lerp(c,lerp(e,1,saturate(v*1.4-0.5)),saturate(v*1.5)*cell*(1-smoothstep(0.75,1,yy)));
+warp_281=`  if(S(24)) for(int i=0;i<8;i++){
+warp_282=`   float n=hs(float2(i,5)); float2 p=s-float2((n-0.5)*12,7.6-frac(time*0.22*(0.6+n)+n*7)*8.2); p/=0.22+0.22*hs(float2(i,9)); p.x=abs(p.x); p.y=-p.y;
+warp_283=`   float d=length(p-float2(0.45,0.25*p.x+0.1)*float2(1,1))-0.55; d=min(d,max(p.x+abs(p.y+0.15)*0.95-0.95,p.y)); c=lerp(c,float3(1,0.62,0.92),saturate(0.5-d*14));
+warp_284=`  }
+warp_285=` }
+warp_286=` if(S(25)){
+warp_287=`  float sd2=step(q30,-0.25); float2 p=rr-lerp(float2(-0.3+1.2*sin(q23*0.3),0.9),float2(-4.5+0.1*q23,5.4-0.1*q23),sd2); float l=max(length(p),0.02); float a=atan2(p.y,p.x);
+warp_288=`  float2 g=float2(a*3.8197,9.0/l*(1+0.5*sd2)+time*2.2); float w=px*(3.8/l+9.0/(l*l));
+warp_289=`  float n=hs(float2(frac(floor(g.x+48)/24)*24,floor(g.y)));
+warp_290=`  float m=lerp(saturate((0.43-length(frac(g)-0.5))/w+0.5),0.4,saturate(w-0.4));
+warp_291=`  c=lerp(float3(0.45,0.24,0.0),float3(1,0.80,0.10),n)*(0.25+0.95*n)*m*smoothstep(0.5,1.7,l);
+warp_292=`  c=star(c,s-float2(-4.4,2.2+b1),0.55,1); c=star(c,s-float2(4.9,2.1-b1),0.6,1); c=star(c,s-float2(2.9,6.3+b2),0.3,1);
+warp_293=` }
+warp_294=` if(S(8)||(S(11)&&q23<0.0)){
+warp_295=`  for(int i=0;i<9;i++){
+warp_296=`   float n=hs(float2(i,2)); float2 p=s-float2((hs(float2(i,7))-0.5)*12.4,frac(n+time*0.03)*8-0.4); float r=0.2+0.5*hs(float2(i,4));
+warp_297=`   float d=sd5(p,r); c+=float3(1,0.35,1)*(0.35+0.65*n)*(saturate((0.05-abs(d))*26)+0.3*exp(-abs(d)*9));
+warp_298=`  }
+warp_299=` }
+warp_300=` ret=c;
+warp_301=`}
+comp_1=`#define SC floor(q20/32)
+comp_2=`#define S(n) (abs(SC-n)<0.5)
+comp_3=`float2 up(float q){ float a=floor(q/4096); return float2(a,q-a*4096)/1024-2; }
+comp_4=`float4 lay(float4 c,float d,float3 k,float aa){
+comp_5=` c=lerp(c,float4(0.13,0.08,0.11,1),saturate((0.010-d)*aa+0.5));
+comp_6=` return lerp(c,float4(k,1),saturate(-(d+0.010)*aa+0.5));
+comp_7=`}
+comp_8=`float cap(float2 p,float2 a,float2 b,float ra,float rb){
+comp_9=` p-=a; b-=a; float h=saturate(dot(p,b)/dot(b,b));
+comp_10=` return length(p-b*h)-lerp(ra,rb,h);
+comp_11=`}
+comp_12=`float ell(float2 p,float2 r){ float k=length(p/r); return k*(k-1)/max(length(p/(r*r)),0.001); }
+comp_13=`float tri(float x){ return abs(frac(x)-0.5)*2; }
+comp_14=`float hs(float2 p){ p=frac(p*float2(0.1031,0.1137)); p+=dot(p,p.yx+33.33); return frac((p.x+p.y)*p.x*7.13); }
+comp_15=`float sd5(float2 p,float r){
+comp_16=` p.y=-p.y; float2 k=float2(0.809017,-0.587785);
+comp_17=` p.x=abs(p.x); p-=2*max(dot(k,p),0)*k; k.x=-k.x; p-=2*max(dot(k,p),0)*k;
+comp_18=` p.x=abs(p.x); p.y-=r;
+comp_19=` float2 b=float2(0.587785,0.809017)*0.5-float2(0,1);
+comp_20=` float h=clamp(dot(p,b)/dot(b,b),0,r);
+comp_21=` return length(p-b*h)*sign(p.y*b.x-p.x*b.y);
+comp_22=`}
+comp_23=`#define K(d,k) c=lay(c,d,k,aa)
+comp_24=`#define F(d,k) c.xyz=lerp(c.xyz,k,saturate(-(d)*aa+0.5))
+comp_25=`#define T(a,b,e) (w.x*a+w.y*b+w.z*e)
+comp_26=`float4 girl(float2 p,float3 w,float aa,float sn,float cs){
+comp_27=` float4 c=0; float4 arm=0;
+comp_28=` float2 v2=up(q3); float cr=v2.x; float tilt=v2.y;
+comp_29=` v2=up(q4); float q7s=v2.x; float q8s=v2.y;
+comp_30=` float2 W=up(q1)+float2(0,1.5); float2 N=up(q2)+float2(0,2.5);
+comp_31=` float dance=(SC<3.5||SC>19.5||abs(SC-7)<2.5&&abs(SC-9)>0.5||SC>10.5&&SC<15.5)?1:0;
+comp_32=` float hold=(SC>15.5&&SC<19.5)?1:0;
+comp_33=` float acs=max(abs(cs),0.30); float s2=sn*sn;
+comp_34=` float3 skin=T(float3(0.98,0.80,0.65),float3(1.0,0.87,0.76),float3(1.0,0.89,0.82));
+comp_35=` float3 skd=skin*float3(0.90,0.80,0.78);
+comp_36=` float3 hair=T(float3(0.46,0.38,0.36),float3(1.0,0.86,0.42),float3(0.72,0.68,0.93));
+comp_37=` float3 hd=T(float3(0.33,0.26,0.26),float3(0.88,0.65,0.24),float3(0.52,0.48,0.76));
+comp_38=` float2 ax=N-W; float L=length(ax); ax/=L;
+comp_39=` float2 t=float2(dot(p-W,float2(ax.y,-ax.x)),dot(p-W,ax));
+comp_40=` float2 upv=normalize(float2(tilt,1));
+comp_41=` float2 n=float2(dot(p-N,float2(upv.y,-upv.x)),dot(p-N,upv));
+comp_42=` float2 h=n-float2(0,0.43);
+comp_43=` float bend=max(0.15-h.y,0);
+comp_44=` float sx=h.x-q8s*bend*(0.5+bend);
+comp_45=` float d; float e; float3 k;
+comp_46=` float len=T(0.60,0.52,0.62)-0.10*abs(q8s);
+comp_47=` float bh=max(abs(sx)-T(0.45,0.40,0.36)-0.12*bend*T(1,0.6,0.5)+0.10*tri(h.y*2.6+0.2)*saturate(bend*2),-h.y-len-0.10*tri(sx*4.5));
+comp_48=` bh=max(bh,h.y-0.1);
+comp_49=` float3 bk=lerp(hd,hair,0.6*step(0.5,tri(sx*5+0.4*h.y)));
+comp_50=` K(bh,hd);
+comp_51=` e=(q8s>0)?1:-1;
+comp_52=` float2 lk=float2(e*(0.32+T(1.25,1.1,0.9)*abs(q8s)),-0.72+T(0.85,0.55,0.6)*abs(q8s));
+comp_53=` d=cap(h,float2(-e*0.05,-0.30),lk,0.17,0.012);
+comp_54=` d=min(d,cap(h,float2(e*0.15,-0.15),lk+float2(-e*0.05,0.24),0.15,0.01));
+comp_55=` if(abs(q8s)>0.06) K(d,lerp(hair,hd,0.6*step(0.45,tri(h.y*6-h.x*e*2))));
+comp_56=` float fr=saturate(cr)*dance*T(1.0,0.65,0.3);
+comp_57=` d=cap(float2(abs(h.x),h.y),float2(0.10,-0.22),float2(0.36+0.62*fr,-0.60+0.34*fr),0.17,0.012);
+comp_58=` d=min(d,cap(float2(abs(h.x),h.y),float2(0.15,-0.05),float2(0.40+0.42*fr,-0.42+0.36*fr),0.15,0.01));
+comp_59=` if(fr>0.02) K(d,lerp(hair,hd,0.6*step(0.45,tri(h.y*6-abs(h.x)*2))));
+comp_60=` float2 fL=up(q9); float2 fR=up(q10);
+comp_61=` float al; float yt; float2 sp; float y=p.y*2.28/W.y; float sg;
+comp_62=` if(abs(SC-4)<0.5||abs(SC-10)<0.5){
+comp_63=`  for(int j=0;j<2;j++){
+comp_64=`   float sd=j*2-1; float2 an2=(j==0)?fL:fR; an2.x*=acs; an2.y+=0.13;
+comp_65=`   float2 hj=float2(W.x+sd*0.165*acs,W.y-0.30); float2 v=an2-hj; float D=length(v);
+comp_66=`   float2 kn=(hj+an2)*0.5+sd*float2(-v.y,v.x)/D*sqrt(max(0.865-D*D*0.25,0.0004))*0.14;
+comp_67=`   float2 b1=kn-hj; float t1=saturate(dot(p-hj,b1)/dot(b1,b1)); float2 b2=an2-kn; float t2=saturate(dot(p-kn,b2)/dot(b2,b2));
+comp_68=`   float r1=length(p-hj-b1*t1)-lerp(0.158,0.115,t1); float r2=length(p-kn-b2*t2)-(0.113+0.020*sin(t2*2.8)-0.050*smoothstep(0.45,1,t2));
+comp_69=`   float sl=(r1<r2)?1:0; d=min(r1,r2)-0.02*saturate(1-abs(r1-r2)*12); yt=sl>0.5?1.97-t1*0.97:1-t2*0.95;
+comp_70=`   float2 bd=normalize(sl>0.5?b1:b2); al=dot(p-(sl>0.5?hj:kn),float2(-bd.y,bd.x));
+comp_71=`   k=T(float3(0.37,0.37,0.39),float3(0.31,0.36,0.53),float3(0.91,0.94,1.0)); k*=(al<-0.03)?float3(0.80,0.82,0.90):1;
+comp_72=`   k=lerp(k,float3(0.86,0.88,0.9),w.y*saturate((0.032-abs(yt-1.33))*aa)); k=lerp(k,float3(0.36,0.38,0.46),w.z*step(1.24,yt));
+comp_73=`   e=T(1.43,1.46,1.44); k=lerp(k,(al<-0.03)?skd:skin,saturate((yt-e)*aa)); k=lerp(k,0.15,saturate((0.007-abs(yt-e))*aa+0.3));
+comp_74=`   K(d,k);
+comp_75=`   k=T(float3(0.82,0.20,0.19),float3(0.13,0.11,0.12),float3(0.97,0.97,1.0));
+comp_76=`   float2 toe=an2+float2(sd*0.13*acs,-0.115); d=cap(p,an2+float2(-sd*0.02,-0.05),toe,0.082,0.068); d=max(d,an2.y-0.17-p.y);
+comp_77=`   K(d,k); sp=p-an2-float2(sd*0.045,-0.015);
+comp_78=`   if(w.y>0.5&&cs>-0.2){ F(max(abs(sp.x)-0.042,abs(sp.y)-0.030),float3(0.95,0.68,0.25)); F(max(abs(sp.x)-0.022,abs(sp.y)-0.013),k); }
+comp_79=`   if(w.z>0.5) K(max(abs(p.x-an2.x)-0.12-0.03*tri(p.y*9),abs(p.y-an2.y-0.04)-0.045+0.02*tri(p.x*11)),float3(0.88,0.42,0.70));
+comp_80=`  }
+comp_81=` } else {
+comp_82=` y=p.y*2.28/W.y;
+comp_83=` float tl0=saturate(y/2.0);
+comp_84=` float cx=W.x*(1-(1-tl0)*(1-tl0))+0.12*W.x*cr*sin(tl0*3.1416);
+comp_85=` float lx=p.x-cx; sg=(lx>0)?1:-1;
+comp_86=` float2 ft=(lx>0)?fR:fL; ft.x*=lerp(acs,1,saturate(ft.x*4-0.9));
+comp_87=` float tl=saturate((y-ft.y)/(2.0-ft.y));
+comp_88=` al=abs(lx)-lerp(ft.x,0.185*lerp(0.55,1,acs),tl)-ft.y*0.35*sin(tl*3.1416);
+comp_89=` e=0.078+0.052*smoothstep(0.05,0.36,tl)-0.018*smoothstep(0.4,0.56,tl)+0.055*smoothstep(0.58,1,tl);
+comp_90=` d=max(abs(al)-e,max(y-1.86,0.06+ft.y-y)); d=max(d,(y>1.45)?abs(lx)-(0.40-0.42*(y-1.45)):-1); d=d/sqrt(1+pow((ft.x-0.185)*0.6,2));
+comp_91=` yt=tl*2.0;
+comp_92=` k=T(float3(0.37,0.37,0.39),float3(0.31,0.36,0.53),float3(0.91,0.94,1.0));
+comp_93=` k*=(al*sg<-0.25*e)?float3(0.80,0.82,0.90):1;
+comp_94=` e=T(1.43,1.46,1.50);
+comp_95=` k=lerp(k,float3(0.86,0.88,0.9),w.y*saturate((0.030-abs(yt-1.40))*aa)+w.y*saturate((0.026-abs(yt-1.285))*aa));
+comp_96=` k=lerp(k,float3(0.36,0.38,0.46),w.z*step(1.26,yt));
+comp_97=` k=lerp(k,lerp(skd,skin,step(-0.3,al/0.12*sg)),saturate((yt-e)*aa));
+comp_98=` k=lerp(k,T(float3(0.36,0.36,0.38),float3(0.2,0.26,0.45),float3(0.80,0.30,0.55)),saturate((yt-1.80)*aa));
+comp_99=` k=lerp(k,0.15,saturate((0.007-abs(yt-e))*aa+0.3));
+comp_100=` K(d,k);
+comp_101=` sp=float2(abs(lx+cx)-ft.x,p.y-ft.y);
+comp_102=` sp.x-=0.05*hold+0.03*abs(sn);
+comp_103=` k=T(float3(0.82,0.20,0.19),float3(0.27,0.16,0.13),float3(0.97,0.97,1.0));
+comp_104=` K(ell(sp-float2(0,0.075),float2(0.125+0.05*abs(sn)+0.03*hold,0.10)),k);
+comp_105=` F(ell(sp-float2(0,0.10),float2(0.075,0.05)),lerp(k,float3(0.36,0.36,0.4),w.x));
+comp_106=` d=max(abs(sp.x)-0.05,abs(sp.y-0.165)-0.03);
+comp_107=` if(w.y>0.5&&cs>-0.2){ F(d,float3(0.95,0.68,0.25)); F(max(abs(sp.x)-0.027,abs(sp.y-0.163)-0.012),k); }
+comp_108=` d=max(abs(sp.x)-0.13-0.03*tri(p.y*9),abs(sp.y-0.20)-0.045+0.02*tri(p.x*11));
+comp_109=` if(w.z>0.5) K(d,float3(0.88,0.42,0.70));
+comp_110=` }
+comp_111=` float nx=n.x-0.10*sn*dance; float an=abs(nx); sg=(nx*((cs<0)?-1:1)>0)?1:-1;
+comp_112=` float2 na=float2(an,n.y);
+comp_113=` float2 E=(sg>0)?up(q7):up(q5); float2 R=(sg>0)?up(q8):up(q6);
+comp_114=` E.x*=lerp(1,acs,1); R.x*=lerp(1,acs,1);
+comp_115=` float2 A=float2(0.27*lerp(0.4,1,acs),-0.13);
+comp_116=` float2 ab=E-A; float a1=saturate(dot(na-A,ab)/dot(ab,ab));
+comp_117=` float d1=length(na-A-ab*a1)-lerp(lerp(0.125,0.095,a1),lerp(0.135,0.120,a1),w.y);
+comp_118=` ab=R-E; float2 dir=normalize(ab); float a2=saturate(dot(na-E,ab)/dot(ab,ab));
+comp_119=` float d2=length(na-E-ab*a2)-lerp(lerp(0.095,0.070,a2),0.098,w.z);
+comp_120=` float2 tip=lerp(float2(0.150*acs,1.09),float2(0.255*acs,0.90),saturate(cr));
+comp_121=` float spr=(abs(SC-9)<0.5||abs(SC-10)<0.5)?1:0;
+comp_122=` tip=lerp(R+dir*0.30,tip,dance);
+comp_123=` ab=tip-R; float a3=saturate(dot(na-R,ab)/dot(ab,ab));
+comp_124=` float across=dot(na-R-ab*a3,normalize(float2(ab.y,-ab.x)));
+comp_125=` float d3=length(na-R-ab*a3)-0.066-0.030*sin(a3*2.6)-0.04*spr*a3+(0.022+0.05*spr)*smoothstep(0.65,1,a3)*tri(across*lerp(17,11,spr)+0.5);
+comp_126=` k=lerp(skin,skd,(1-smoothstep(0.006,0.014,abs(frac(across*17)-0.5)*0.06))*smoothstep(0.45,0.6,a3)*(1-spr));
+comp_127=` float3 pk3=k;
+comp_128=` k=((sg*0.4+0.6*(na.x-0.45)*4)>-0.2)?skin:skd;
+comp_129=` float3 fk=lerp(k,float3(0.84,0.38,0.66)*((sg<0)?0.88:1),w.z);
+comp_130=` e=w.x*step(sg,0);
+comp_131=` fk=lerp(fk,(abs(a2-0.76)<0.035)?0.95:float3(0.78,0.18,0.18),e*step(abs(a2-0.76),0.12));
+comp_132=` float3 uk=T(((a1<0.46)?float3(0.30,0.33,0.35):k),((abs(a1-0.88)<0.05)?float3(0.23,0.30,0.50):((a1<0.97)?float3(0.92,0.95,1.0)*((sg<0)?float3(0.84,0.9,1):1):k)),((a1<0.52)?k:((a1<0.78)?float3(0.38,0.40,0.48):fk)));
+comp_133=` d=min(d1,d2); arm=lay(arm,min(d,d3),(d3<d-0.004)?pk3:((d1<d2)?uk:fk),aa);
+comp_134=` if(w.y*sg>0.5) arm=lay(arm,ell(float2(dot(na-E,dir)-length(R-E)*0.85,dot(na-E,float2(dir.y,-dir.x))),float2(0.05,0.105)),float3(1.0,0.62,0.18),aa);
+comp_135=` float pre=(dance>0.5||hold>0.5&&SC<18.5)?1:0;
+comp_136=` if(pre>0.5) c=lerp(c,float4(arm.xyz,1),arm.w);
+comp_137=` float v=t.y/L; float tx=t.x-0.05*sn*smoothstep(0.2,0.6,v); float au=abs(tx);
+comp_138=` float tw=(0.275+0.085*smoothstep(0.12,0.6,v)-0.23*smoothstep(0.80,1.04,v))*(1-0.22*s2);
+comp_139=` K(max(au-tw+0.012,max(-0.15-t.y,t.y-0.3)),lerp(skin,skd,step(t.x,-0.12)));
+comp_140=` d=max(au-tw,max((T(0.13,0.12,0.02)-v)*L,(v-1.0)*L));
+comp_141=` k=T(float3(0.82,0.22,0.18),float3(0.95,0.97,1.0),float3(0.86,0.38,0.66));
+comp_142=` k*=(t.x+0.10*sin(v*5)<-0.10)?T(float3(0.84,0.80,0.84),float3(0.80,0.87,1.0),float3(0.86,0.80,0.90)):1;
+comp_143=` K(d,k);
+comp_144=` float ins=d+0.012;
+comp_145=` float fx=(tx-0.20*sn)/acs; float fa=abs(fx); float frn=(cs>0.0)?1:0;
+comp_146=` e=0.70+0.48*saturate(1-au/0.32);
+comp_147=` F(max(ins,(e-v)*L),lerp(c.xyz,T(float3(0.30,0.33,0.35),c.xyz,skin),1-w.y));
+comp_148=` if(frn>0.5){
+comp_149=`  F(max(ins,max(0.80+fa*0.1-v,abs(fa-0.13)-0.045)),lerp(c.xyz,float3(0.22,0.29,0.50),w.y));
+comp_150=`  F(max(ins,max(v-0.98,(0.72+fa*1.5-v)*L)),lerp(c.xyz,skin,w.y));
+comp_151=`  F(max(ins,abs(fx-0.01)-0.010),lerp(c.xyz,float3(0.35,0.18,0.33),w.z*step(v,0.92)));
+comp_152=`  if(w.y>0.5){
+comp_153=`   float2 q=float2(fx-q7s*0.25*max(0.68-v*L,0),v*L-0.68);
+comp_154=`   K(max(abs(abs(q.x)-0.045+0.10*q.y)-0.052*saturate(1.25+q.y*2.2)-0.004,max(q.y,-0.40+abs(abs(q.x)-0.07)*1.6-q.y)),float3(0.80,0.20,0.18));
+comp_155=`   K(ell(q,float2(0.055,0.045)),float3(0.88,0.27,0.22));
+comp_156=`  }
+comp_157=` } else if(w.y>0.5){
+comp_158=`  d=max(au-0.27,abs(v-0.80)-0.22);
+comp_159=`  F(max(ins,d),float3(0.22,0.29,0.50)); F(max(ins,abs(d+0.035)-0.010),0.92);
+comp_160=` }
+comp_161=` float sd=-t.y+T(0.02,0.02,0.10);
+comp_162=` float LS=T(0.62,0.72,0.80);
+comp_163=` float su=t.x-q7s*sd*sd*1.1; float sv=saturate(sd/LS);
+comp_164=` float hw=(0.295+T(0.19,0.30,0.36)*sv*(0.65+0.35*sv)+0.10*abs(q7s)*sv)*(1-0.12*s2);
+comp_165=` float hem=LS-0.45*su*su+0.022*sin(su*T(3,26,17))-0.35*su*q7s;
+comp_166=` d=max(abs(su)-hw,max(sd-hem,-sd));
+comp_167=` k=T(float3(0.80,0.80,0.81),float3(0.23,0.30,0.52),float3(0.33,0.26,0.48));
+comp_168=` e=su/hw;
+comp_169=` k*=lerp(1,0.70+0.42*frac(e*5.5+0.25+sn),w.y*smoothstep(0.12,0.3,sv));
+comp_170=` k*=lerp(1,(e<-0.25+0.25*sv)?0.78:((abs(e-0.55)<0.13*sv)?1.2:1),w.x);
+comp_171=` k*=lerp(1,(abs(e+0.45)<0.2*sv||abs(e-0.35)<0.12*sv)?0.80:1.06,w.z);
+comp_172=` e=hem-sd;
+comp_173=` k=lerp(k,float3(0.84,0.86,0.88),w.y*saturate(saturate((0.024-abs(e-0.075))*aa+0.5)+saturate((0.024-abs(e-0.155))*aa+0.5)));
+comp_174=` K(d,k);
+comp_175=` if(w.x>0.5){
+comp_176=`  K(max(abs(t.x)-(0.335+0.05*sd)*(1-0.12*s2),abs(sd-0.12-0.05*t.x)-0.065),float3(0.80,0.20,0.17));
+comp_177=`  float bx=(t.x+0.02-0.30*sn)/acs; e=max(abs(bx),abs(sd-0.12));
+comp_178=`  if(frn>0.5) F(abs(e-0.075)-0.014,float3(0.98,0.75,0.28));
+comp_179=` }
+comp_180=` if(w.z>0.5){
+comp_181=`  float ty=sd-0.17+0.15*t.x*t.x; au=abs(t.x);
+comp_182=`  K(max(au-0.335,abs(ty)-0.038),float3(0.96,0.94,0.97));
+comp_183=`  e=min(au,min(abs(au-0.19),abs(au-0.325)));
+comp_184=`  d=length(float2(e,ty))-0.052-0.022*step(au,0.1);
+comp_185=`  K(d,float3(0.86,0.25,0.27)); F(d+0.035,float3(1.0,0.72,0.25));
+comp_186=` }
+comp_187=` if(pre<0.5) c=lerp(c,float4(arm.xyz,1),arm.w);
+comp_188=` K(cap(n,float2(0,-0.06),float2(0,0.12),0.085,0.08),skd);
+comp_189=` if(w.z>0.5) K(abs(ell(n-float2(0,-0.055),float2(0.125,0.06)))-0.010,float3(0.95,0.68,0.2));
+comp_190=` if(cs<-0.1) K(bh,bk);
+comp_191=` float dc=ell(h-float2(-0.05*sn,0.02),float2(0.44,0.43));
+comp_192=` float3 hk=lerp(hair,hd,0.55*smoothstep(0.55,0.75,tri((h.x-0.2*sn)*(5.5-2.0*h.y)+0.8*h.y+0.3)));
+comp_193=` if(w.x>0.5&&dance<0.5){
+comp_194=`  K(cap(float2(abs(h.x)-0.10*q8s*sign(h.x),h.y),float2(0.36,0.18),float2(0.60,-0.42+0.3*abs(q8s)),0.19,0.05)+0.05*tri(h.y*5+h.x*4),lerp(hair,hd,0.6*step(0.5,tri(h.x*7+h.y*3))));
+comp_195=` }
+comp_196=` K(dc,(cs<-0.1)?hk:hd);
+comp_197=` float sgn=(h.x>0)?1:-1;
+comp_198=` if(cs>-0.1){
+comp_199=`  float gx=h.x-0.09*sn;
+comp_200=`  float2 fp=float2(gx*(1-0.12*smoothstep(0.0,-0.3,h.y)*saturate(1+h.y*2.2)),h.y+0.02);
+comp_201=`  d=ell(fp,float2(0.345*(1-0.12*s2),0.435));
+comp_202=`  float fd=d;
+comp_203=`  K(d,lerp(skin,skd,step(h.x,-0.27+0.15*h.y)));
+comp_204=`  float ux=(h.x-0.24*sn)/max(cs,0.45); sgn=(ux>0)?1:-1;
+comp_205=`  F(max(fd+0.02,-0.0+ell(float2(abs(ux)-0.21,h.y+0.19),float2(0.07,0.04))*0.7+0.004),lerp(c.xyz,float3(1.0,0.62,0.55),0.40));
+comp_206=`  float2 ey=float2(abs(ux)-0.155,h.y+0.075);
+comp_207=`  float cl=(w.x>0.5&&SC<15.5||abs(SC-10)<0.5||SC>19.5&&w.x>0.5)?1:0;
+comp_208=`  if(cl>0.5){
+comp_209=`   F(max(fd,max(abs(length(ey-float2(0,-0.075))-0.095)-0.009,-ey.y-0.035)),float3(0.16,0.10,0.10));
+comp_210=`  } else {
+comp_211=`   float2 eo=ey*0.93; float dw=max(ell(eo,float2(0.088,0.098)),fd);
+comp_212=`   F(max(fd,max(ell(eo-float2(0.006,0.014),float2(0.100,0.106)),-ey.y+0.015-ey.x*0.1)),float3(0.10,0.07,0.12));
+comp_213=`   F(dw,1);
+comp_214=`   float2 ir=eo+float2(0.008,0.006);
+comp_215=`   F(max(ell(ir,float2(0.070,0.088)),dw),T(float3(0.24,0.14,0.10),float3(0.10,0.22,0.55),float3(0.33,0.20,0.58)));
+comp_216=`   F(max(ell(ir+float2(0,0.018),float2(0.056,0.066)),dw),T(float3(0.50,0.33,0.22),float3(0.28,0.55,0.95),float3(0.58,0.42,0.88)));
+comp_217=`   F(max(dw,ell(ir-float2(0,0.008),float2(0.032,0.044))),float3(0.03,0.03,0.08));
+comp_218=`   F(max(dw,ell(float2(ir.x*sgn+0.028,ir.y-0.040),float2(0.022,0.026))),1);
+comp_219=`  }
+comp_220=`  F(max(fd,max(abs(length(float2(ux,h.y)-float2(sgn*0.155,-0.10))-0.235)-0.006,0.17-h.y+abs(ey.x)*0.3)),hd*0.75);
+comp_221=`  F(max(abs(ux-0.005-0.06*sn)-0.006,abs(h.y+0.195)-0.012),skd*0.75);
+comp_222=`  float2 mo=float2(ux,h.y+0.245);
+comp_223=`  float mh=0.142;
+comp_224=`  d=max(fd+0.01,max(ell(mo,float2(0.098,mh)),mo.y-0.012-abs(mo.x)*0.10));
+comp_225=`  F(d-0.010,float3(0.25,0.08,0.09));
+comp_226=`  F(d,float3(0.80,0.30,0.26));
+comp_227=`  F(max(d,ell(mo+float2(0,mh*0.90),float2(0.092,mh*0.72))),float3(0.98,0.56,0.46));
+comp_228=`  F(max(d,-mo.y-0.022),lerp(c.xyz,1,w.y));
+comp_229=`  float hx=h.x-0.18*sn; float ha=abs(hx);
+comp_230=`  float yb=T((0.15+0.10*tri(hx*4.2+0.3)+0.06*hx-1.1*max(ha-0.22,0)),(0.27-1.15*abs(hx+0.05)+0.03*tri(hx*6)),(0.09+0.09*tri(hx*6.5+0.2)+0.10*saturate(1-ha*9)-0.6*max(ha-0.25,0)));
+comp_231=`  K(max(dc,yb-h.y),hk);
+comp_232=`  if(abs(sn)>0.25) K(max(dc,h.x*sign(sn)+0.34-0.40*abs(sn)+0.05*tri(h.y*4)),hk);
+comp_233=` }
+comp_234=` float asx=abs(sx);
+comp_235=` float sl=T(0.50,0.56,1.08);
+comp_236=` float2 st=float2(asx-(0.385+0.10*bend*bend)*lerp(0.65,1,acs),h.y);
+comp_237=` e=saturate((0.16-h.y)/(sl+0.16));
+comp_238=` d=max(abs(st.x)-T(0.085,0.080,0.072)*(1-e*e)*(1+0.25*sin(e*9)),max(-h.y-sl,h.y-0.16));
+comp_239=` K(d,lerp(hair,hd,0.75*step(st.x*sgn,-0.025)));
+comp_240=` F(max(abs(st.x+0.02)-0.05,abs(h.y-0.16)-0.03),hk);
+comp_241=` c=lerp(c,float4(arm.xyz,1),arm.w*step(0.44,n.y));
+comp_242=` return c;
+comp_243=`}
+comp_244=`float c3(float3 p,float3 a,float3 b,float ra,float rb){ p-=a; b-=a; float t=saturate(dot(p,b)/dot(b,b)); return length(p-b*t)-lerp(ra,rb,t); }
+comp_245=`float e3(float3 p,float3 r){ float k=length(p/r); return k*(k-1)/max(length(p/(r*r)),0.001); }
+comp_246=`float3 hd3(float3 p,float3 N,float tilt){ float2 u=normalize(float2(tilt,1)); p-=N; return float3(dot(p.xy,float2(u.y,-u.x)),dot(p.xy,u)-0.43,p.z); }
+comp_247=`float2 mn(float2 r,float d,float id){ return (d<r.x)?float2(d,id):r; }
+comp_248=`float2 map3(float3 p,float3 w,float3 W,float3 N,float2 El,float2 Rl,float2 Er,float2 Rr,float4 m){
+comp_249=` float2 r=float2(9,0); float d;
+comp_250=` for(int j=0;j<2;j++){
+comp_251=`  float sd=j*2-1; float3 hj=float3(W.x+sd*0.165,W.y-0.30,W.z); float3 an=float3(sd*0.15,0.15,0); float3 v=an-hj; float D=length(v);
+comp_252=`  float3 kn=(hj+an)*0.5+float3(0,-v.z,abs(v.y))/D*sqrt(max(0.8649-D*D*0.25,0.0004));
+comp_253=`  r=mn(r,min(c3(p,hj,kn,0.17,0.120),c3(p,kn,an,0.128,0.068)),1);
+comp_254=`  r=mn(r,max(c3(p,an+float3(0,-0.07,-0.05),an+float3(sd*0.04,-0.085,0.19),0.085,0.080),-p.y),2);
+comp_255=` }
+comp_256=` float sd=W.y+0.03-p.y; float s0=max(sd,0); float LS=T(0.58,0.66,0.66);
+comp_257=` float2 q=p.xz-float2(W.x+m.z*s0*s0*1.1,W.z*(1-0.5*s0)-0.02);
+comp_258=` d=length(q*float2(1,1.10))-(0.285+T(0.24,0.36,0.40)*saturate(sd/LS)+0.012*sin(atan2(q.x,q.y)*9)*s0);
+comp_259=` r=mn(r,max(d,max(-sd,sd-LS))*0.8,3);
+comp_260=` float3 ax=N-W; float t=saturate(dot(p-W,ax)/dot(ax,ax)); float3 k=p-W-ax*t; k.z*=1.28;
+comp_261=` r=mn(r,(length(k)-(0.262+0.06*smoothstep(0.1,0.6,t)-0.17*smoothstep(0.80,1.0,t)))*0.8,4);
+comp_262=` r=mn(r,e3(p-lerp(W,N,0.62)-float3(0,0,0.12),float3(0.25,0.16,0.18)),4);
+comp_263=` r=mn(r,c3(p,N+float3(0,-0.12,0),N+float3(0,0.15,0),0.085,0.085),5);
+comp_264=` float2 u=normalize(float2(m.y,1));
+comp_265=` for(int j2=0;j2<2;j2++){
+comp_266=`  float s=j2*2-1; float2 a=(j2==0)?El:Er; float2 b=(j2==0)?Rl:Rr; float2 tp=lerp(float2(0.13,1.09),float2(0.23,0.92),saturate(m.x));
+comp_267=`  float3 A=float3(s*0.27,-0.13,0); float3 E=float3(s*a.x,a.y,0.10); float3 R=float3(s*b.x,b.y,0.20); float3 H=float3(s*tp.x,tp.y,0.22);
+comp_268=`  float3 l=float3(dot(p.xy-N.xy,float2(u.y,-u.x)),dot(p.xy-N.xy,u),p.z-N.z);
+comp_269=`  r=mn(r,min(c3(l,A,E,0.125,0.100),c3(l,E,R,0.100,0.078)),6); r=mn(r,c3(l,R,H,0.080,0.052),9);
+comp_270=` }
+comp_271=` float3 h=hd3(p,N,m.y);
+comp_272=` r=mn(r,e3(h*float3(1+0.35*saturate(-h.y-0.05),1,1)-float3(0,-0.01,0.02),float3(0.385,0.42,0.375)),7);
+comp_273=` float fr=T(0.15+0.10*tri(h.x*4.2+0.3)-1.1*max(abs(h.x)-0.22,0),0.27-1.15*abs(h.x+0.05),0.10+0.09*tri(h.x*6.5+0.2)-0.6*max(abs(h.x)-0.25,0));
+comp_274=` d=e3(h-float3(0,0.03,-0.045),float3(0.45,0.46,0.45));
+comp_275=` r=mn(r,max(d,-max(h.y-fr,0.07-h.z)),8);
+comp_276=` float bd=min(max(0.15-h.y,0),1.2); float3 b=float3(h.x-m.w*bd*(0.5+0.4*bd),h.y-0.28*m.x*bd,h.z+0.10*m.x*bd); float3 b2=float3(abs(b.x),b.y,b.z);
+comp_277=` if(w.x>0.5) d=min(c3(b2,float3(0.33,0.30,-0.14),float3(0.54,0.12,-0.20),0.10,0.20),c3(b2,float3(0.54,0.12,-0.20),float3(0.60,-0.42,-0.28),0.20,0.05));
+comp_278=` if(w.y>0.5) d=min(min(c3(b,float3(0,0.14,-0.38),float3(0,-0.28,-0.60),0.16,0.17),c3(b,float3(0,-0.28,-0.60),float3(0,-0.98,-0.52),0.17,0.03)),c3(b2,float3(0.39,0.08,0.04),float3(0.44,-0.50,0.06),0.09,0.02));
+comp_279=` if(w.z>0.5) d=min(e3(b-float3(0,-0.45,-0.22),float3(0.37,0.88,0.19)),c3(b2,float3(0.39,0.10,0.10),float3(0.41,-1.05,0.14),0.075,0.02));
+comp_280=` return mn(r,d*0.9,8);
+comp_281=`}
+comp_282=`float3 face3(float3 k,float2 h,float fd,float s2,float cr,float3 w,float aa,float3 skd,float3 hd){
+comp_283=` float4 c=float4(k,1); float d;
+comp_284=`  float ux=h.x; float sgn=(ux>0)?1:-1;
+comp_285=`  F(max(fd+0.02,-0.0+ell(float2(abs(ux)-0.21,h.y+0.19),float2(0.07,0.04))*0.7+0.004),lerp(c.xyz,float3(1.0,0.62,0.55),0.40));
+comp_286=`  float2 ey=float2(abs(ux)-0.155,h.y+0.075);
+comp_287=`  float cl=(w.x>0.5&&SC<15.5||abs(SC-10)<0.5||SC>19.5&&w.x>0.5)?1:0;
+comp_288=`  if(cl>0.5){
+comp_289=`   F(max(fd,max(abs(length(ey-float2(0,-0.075))-0.095)-0.009,-ey.y-0.035)),float3(0.16,0.10,0.10));
+comp_290=`  } else {
+comp_291=`   float2 eo=ey*0.93; float dw=max(ell(eo,float2(0.088,0.098)),fd);
+comp_292=`   F(max(fd,max(ell(eo-float2(0.006,0.014),float2(0.100,0.106)),-ey.y+0.015-ey.x*0.1)),float3(0.10,0.07,0.12));
+comp_293=`   F(dw,1);
+comp_294=`   float2 ir=eo+float2(0.008,0.006);
+comp_295=`   F(max(ell(ir,float2(0.070,0.088)),dw),T(float3(0.24,0.14,0.10),float3(0.10,0.22,0.55),float3(0.33,0.20,0.58)));
+comp_296=`   F(max(ell(ir+float2(0,0.018),float2(0.056,0.066)),dw),T(float3(0.50,0.33,0.22),float3(0.28,0.55,0.95),float3(0.58,0.42,0.88)));
+comp_297=`   F(max(dw,ell(ir-float2(0,0.008),float2(0.032,0.044))),float3(0.03,0.03,0.08));
+comp_298=`   F(max(dw,ell(float2(ir.x*sgn+0.028,ir.y-0.040),float2(0.022,0.026))),1);
+comp_299=`  }
+comp_300=`  F(max(fd,max(abs(length(float2(ux,h.y)-float2(sgn*0.155,-0.10))-0.235)-0.006,0.17-h.y+abs(ey.x)*0.3)),hd*0.75);
+comp_301=`  F(max(abs(ux-0.005)-0.006,abs(h.y+0.195)-0.012),skd*0.75);
+comp_302=`  float2 mo=float2(ux,h.y+0.245);
+comp_303=`  float mh=0.142;
+comp_304=`  d=max(fd+0.01,max(ell(mo,float2(0.098,mh)),mo.y-0.012-abs(mo.x)*0.10));
+comp_305=`  F(d-0.010,float3(0.25,0.08,0.09));
+comp_306=`  F(d,float3(0.80,0.30,0.26));
+comp_307=`  F(max(d,ell(mo+float2(0,mh*0.90),float2(0.092,mh*0.72))),float3(0.98,0.56,0.46));
+comp_308=`  F(max(d,-mo.y-0.022),lerp(c.xyz,1,w.y));
+comp_309=` return c.xyz;
+comp_310=`}
+comp_311=`float4 girl3(float2 p,float3 w,float aa,float sn,float cs){
+comp_312=` float2 v2=up(q3); float cr=v2.x; float tilt=v2.y; v2=up(q4); float4 m=float4(cr,tilt,v2.x,v2.y);
+comp_313=` float3 W=float3(up(q1)+float2(0,1.5),-0.20*cr); float3 N=float3(up(q2)+float2(0,2.5),0.10*cr);
+comp_314=` float2 El=up(q5); float2 Rl=up(q6); float2 Er=up(q7); float2 Rr=up(q8);
+comp_315=` float3 vd=float3(-sn,0,cs); float3 rt=float3(cs,0,sn); float3 o=rt*p.x+float3(0,p.y,0)+vd*1.5; float t=0; float mind=9; float2 r=float2(9,0); float hit=0;
+comp_316=` for(int i=0;i<30;i++){
+comp_317=`  if(hit<0.5&&t<3.1){ r=map3(o-vd*t,w,W,N,El,Rl,Er,Rr,m); mind=min(mind,r.x); if(r.x<0.006) hit=1; else t+=max(r.x*0.92,0.008); }
+comp_318=` }
+comp_319=` float lw=max(0.022,1.2/aa);
+comp_320=` if(hit<0.5) return float4(0.09,0.06,0.10,saturate((lw-mind)*aa+0.5));
+comp_321=` float3 P=o-vd*t; float2 ee=float2(1,-1); float3 n=0; float ep=0.006;
+comp_322=` n+=ee.xyy*map3(P+ee.xyy*ep,w,W,N,El,Rl,Er,Rr,m).x; n+=ee.yyx*map3(P+ee.yyx*ep,w,W,N,El,Rl,Er,Rr,m).x;
+comp_323=` n+=ee.yxy*map3(P+ee.yxy*ep,w,W,N,El,Rl,Er,Rr,m).x; n+=ee.xxx*map3(P+ee.xxx*ep,w,W,N,El,Rl,Er,Rr,m).x; n=normalize(n);
+comp_324=` float id=r.y; float3 k=0.5;
+comp_325=` float3 skin=T(float3(0.98,0.80,0.65),float3(1.0,0.87,0.76),float3(1.0,0.89,0.82)); float3 skd=skin*float3(0.90,0.80,0.78);
+comp_326=` float3 hair=T(float3(0.46,0.38,0.36),float3(1.0,0.86,0.42),float3(0.72,0.68,0.93)); float3 hd=T(float3(0.33,0.26,0.26),float3(0.88,0.65,0.24),float3(0.52,0.48,0.76));
+comp_327=` float3 dk=float3(0.10,0.07,0.10); float e;
+comp_328=` if(id<1.5){
+comp_329=`  float yt=P.y*1.97/(W.y-0.30); e=T(1.43,1.46,1.44);
+comp_330=`  k=T(float3(0.37,0.37,0.39),float3(0.31,0.36,0.53),float3(0.91,0.94,1.0));
+comp_331=`  k=lerp(k,float3(0.86,0.88,0.9),w.y*saturate((0.032-abs(yt-1.33))*aa+0.5)); k=lerp(k,float3(0.36,0.38,0.46),w.z*step(1.24,yt));
+comp_332=`  k=lerp(k,skin,saturate((yt-e)*aa)); k=lerp(k,T(float3(0.36,0.36,0.38),float3(0.2,0.26,0.45),float3(0.80,0.30,0.55)),saturate((yt-1.72)*aa));
+comp_333=` } else if(id<2.5) k=T(float3(0.82,0.20,0.19),float3(0.13,0.11,0.12),float3(0.97,0.97,1.0));
+comp_334=` else if(id<3.5){
+comp_335=`  float sd=W.y+0.03-P.y; float LS=T(0.58,0.66,0.66); float s0=max(sd,0); float2 q=P.xz-float2(W.x+m.z*s0*s0*1.1,W.z*(1-0.5*s0)-0.02); float an=atan2(q.x,q.y);
+comp_336=`  k=T(float3(0.80,0.80,0.81),float3(0.23,0.30,0.52),float3(0.33,0.26,0.48));
+comp_337=`  if(n.y<-0.85) k*=0.35;
+comp_338=`  k*=lerp(1,0.74+0.40*frac(an*3.0+0.25),w.y*smoothstep(0.15,0.3,sd)); k*=lerp(1,0.86+0.2*smoothstep(-0.2,0.2,sin(an*4)),w.z);
+comp_339=`  e=LS-sd+0.02*sin(an*9); k=lerp(k,float3(0.84,0.86,0.88),w.y*step(-0.8,n.y)*saturate(saturate((0.026-abs(e-0.085))*aa+0.5)+saturate((0.026-abs(e-0.175))*aa+0.5)));
+comp_340=`  k=lerp(k,float3(0.80,0.20,0.17),w.x*step(abs(sd-0.12),0.065)); k=lerp(k,float3(0.98,0.75,0.28),w.x*step(0.05,max(abs(q.x),abs(sd-0.12)))*step(max(abs(q.x),abs(sd-0.12)),0.09)*step(0,q.y));
+comp_341=`  k=lerp(k,lerp(float3(0.96,0.94,0.97),float3(0.86,0.25,0.27),step(0.45,tri(an*1.6))),w.z*step(abs(sd-0.17),0.045));
+comp_342=` } else if(id<4.5){
+comp_343=`  float v=(P.y-W.y)/(N.y-W.y); float x=P.x-lerp(W.x,N.x,v);
+comp_344=`  k=T(float3(0.82,0.22,0.18),float3(0.95,0.97,1.0),float3(0.86,0.38,0.66)); k=lerp(skin,k,step(T(0.13,0.12,0.02),v));
+comp_345=`  k=lerp(k,float3(0.30,0.33,0.35),w.x*step(0.76,v)*step(0.17,abs(x))); k=lerp(k,skin,w.z*step(0.76,v)*step(0.17,abs(x)));
+comp_346=`  if(w.y>0.5){
+comp_347=`   float cf=(n.z<0.05)?max(abs(x)-0.27,0.58-v):max(0.72+abs(x)*0.55-v,0.05-abs(x)+max(0.97-v,0)*0.25);
+comp_348=`   if(cf<0) k=(abs(cf+0.035)<0.011&&n.z<0.05)?0.92:float3(0.22,0.29,0.50);
+comp_349=`   if(n.z>0.1){ if(v>0.86&&abs(x)<0.06+(v-0.86)*0.6) k=skin; float2 q=float2(x,v*1.0-0.70); if(max(abs(q.x)-0.035-0.16*saturate(-q.y),max(q.y-0.03,-q.y-0.40))<0) k=float3(0.80,0.20,0.18); }
+comp_350=`  }
+comp_351=`  if(w.z>0.5&&n.z>0.1&&abs(x)<0.010) k=float3(0.35,0.18,0.33);
+comp_352=` } else if(id<5.5) k=lerp(skd,float3(0.30,0.18,0.24),w.z*step(abs(P.y-N.y+0.02),0.035));
+comp_353=` else if(id<6.5||id>8.5){
+comp_354=`  float2 u=normalize(float2(tilt,1)); float2 l=float2(dot(P.xy-N.xy,float2(u.y,-u.x)),dot(P.xy-N.xy,u)); float s=(l.x>0)?1:-1; l.x=abs(l.x);
+comp_355=`  float2 E=(s>0)?Er:El; float2 R=(s>0)?Rr:Rl; float2 A=float2(0.27,-0.13); float2 ab=E-A; float a1=saturate(dot(l-A,ab)/dot(ab,ab)); float da=length(l-A-ab*a1); ab=R-E; float a2=saturate(dot(l-E,ab)/dot(ab,ab)); float db=length(l-E-ab*a2);
+comp_356=`  float3 fk=lerp(skin,float3(0.84,0.38,0.66),w.z); fk=lerp(fk,float3(0.78,0.18,0.18),w.x*step(s,0)*step(abs(a2-0.76),0.12));
+comp_357=`  float3 uk=T(((a1<0.46)?float3(0.30,0.33,0.35):skin),((abs(a1-0.88)<0.05)?float3(0.23,0.30,0.50):((a1<0.97)?float3(0.92,0.95,1.0):skin)),((a1<0.52)?skin:((a1<0.78)?float3(0.38,0.40,0.48):fk)));
+comp_358=`  k=(da<db)?uk:fk; if(id>8.5) k=skin;
+comp_359=` } else {
+comp_360=`  float3 h=hd3(P,N,tilt);
+comp_361=`  if(id<7.5){ k=skin; if(h.z>0) k=face3(k,h.xy,-1,0,cr,w,aa,skd,hd); }
+comp_362=`  else k=lerp(hair,hd,0.6*smoothstep(0.45,0.7,tri(atan2(h.x,-h.z)*2.6+0.4*h.y)));
+comp_363=` }
+comp_364=` float3 L=rt*0.45+float3(0,0.45,0)+vd*0.77; float li=dot(n,L);
+comp_365=` k*=lerp(float3(0.78,0.74,0.84),1,smoothstep(0.17,0.24,li));
+comp_366=` k=lerp(dk,k,smoothstep(0.02,0.20+0.6/aa,dot(n,vd)));
+comp_367=` return float4(k,1);
+comp_368=`}
+comp_369=`float seg(float2 p,float ax,float ay,float bx,float by){ return cap(p,float2(ax,ay),float2(bx,by),0.09,0.09); }
+comp_370=`float txt(float2 p,float k){
+comp_371=` float d=1;
+comp_372=` if(k<1.5){
+comp_373=`  float2 q=p; q.x=abs(q.x-0.55)-0.55;
+comp_374=`  d=abs(ell(p-float2(0,0.38),float2(0.36,0.36)))-0.13;
+comp_375=`  d=min(d,min(abs(ell(p-float2(1.02,0.38),float2(0.32,0.34)))-0.12,max(abs(p.x-1.38)-0.13,abs(p.y-0.38)-0.46)));
+comp_376=` } else {
+comp_377=`  float id=floor(p.x); float2 q=float2(p.x-id,p.y);
+comp_378=`  if(id==0||id==2) d=min(min(seg(q,0.5,1.0,0.5,0.8),seg(q,0.12,0.75,0.88,0.75)),min(seg(q,0.12,0.75,0.12,0.5),min(seg(q,0.88,0.75,0.75,0.35),seg(q,0.75,0.35,0.4,0.02))));
+comp_379=`  if(id==1||id==3) d=min(min(seg(q,0.1,0.85,0.9,0.85),seg(q,0.9,0.85,0.5,0.38)),seg(q,0.28,0.55,0.68,0.08));
+comp_380=`  if(id==4||id==6) { float m=(id==4)?1:-1; d=max(abs(length(q-float2(0.5+m*0.75,0.5))-0.72)-0.08,abs(q.y-0.5)-0.55); d=min(d,abs(length(q-float2(0.5+m*0.30,0.85))-0.09)-0.05); }
+comp_381=`  if(id==5) { float2 g=float2(abs(q.x-0.5),q.y); d=min(seg(g,0.38,0.85,0,0.1),seg(g,0,0.55,0.2,0.55)); }
+comp_382=` }
+comp_383=` return d;
+comp_384=`}
+comp_385=`shader_body
+comp_386=`{
+comp_387=` float lim=1-7*texsize.w;
+comp_388=` float2 bu=uv; bu.y=(bu.y>lim)?2*lim-bu.y:bu.y;
+comp_389=` float fl=frac(q22);
+comp_390=` float3 bg=tex2D(sampler_fc_main,bu).xyz;
+comp_391=` float3 b1=GetBlur1(bu); float3 b2=GetBlur2(bu);
+comp_392=` float gl=(S(6)||S(13)||S(14)||S(9)||S(12)||S(23)||S(24)||SC>15.5&&SC<19.5)?0.25:1;
+comp_393=` ret=bg+(b1*b1*0.35+b2*(0.30+0.25*fl))*gl;
+comp_394=` float H=max(7.2,8.4*texsize.y*texsize.z);
+comp_395=` float2 s=float2((uv.x-0.5)*H*texsize.x*texsize.w,uv.y*H-(H-7.2)*0.5);
+comp_396=` float px=H*texsize.w; float2 s0=s;
+comp_397=` if(S(20)){ s.x=(abs(s.x)-3.2)*2; s.y=frac(s.y/3.6)*7.2; px*=2; }
+comp_398=` float4 acc=0;
+comp_399=` float ring=(S(7)||S(13))?1:0; float cnt=S(7)?6:(S(13)?5:3);
+comp_400=` float ra=S(7)?-q26+2.2:q23*0.34+0.6; float rj=floor(0.5-ra/1.2566); ra+=rj*1.2566; float rd=(ra>0)?1:-1;
+comp_401=` float ro=S(8)?q30*0.35:((S(11)||S(25))?-q30:0);
+comp_402=` for(int i=0;i<6;i++){
+comp_403=`  float3 G=(i<0.5)?float3(q11,q12,q13):((i<1.5)?float3(q14,q15,q16):float3(q17,q18,q19));
+comp_404=`  float pk=floor(G.z/2048); float rs=G.z-pk*2048; float ty=frac(rs/8)*8; float yw=floor(rs/8)*0.0245437;
+comp_405=`  float sc=exp(pk*0.0016-3); float gh=0;
+comp_406=`  if(ring>0.5&&(S(13)||i>0.5)){
+comp_407=`   float o1=i-(S(7)?1:0); float o2=ceil(o1*0.5); float a=ra+((o1-2*floor(o1*0.5)>0.5)?-rd:rd)*o2*1.2566; float dp=1.55-cos(a)*(S(7)?0.635:0.55);
+comp_408=`   sc=(S(7)?1.4:1.15)/dp; G.x=(S(7)?7.56:4.4)*sin(a)/dp; G.y=(S(7)?3.5:3.7)+(S(7)?3.1:2.3)/dp; yw=0; gh=S(7)?1:0; ty=S(13)?2:frac(q13/8)*8;
+comp_409=`   if(S(7)&&false) G.x+=0.10*step(0.8,hs(floor(s.y*5)+floor(time*9)+i));
+comp_410=`  }
+comp_411=`  if(i<cnt&&ty<6.5&&acc.w<0.99){
+comp_412=`   float2 o=float2(s.x-G.x,G.y-s.y);
+comp_413=`   o=float2(o.x*cos(ro)+o.y*sin(ro),o.y*cos(ro)-o.x*sin(ro));
+comp_414=`   float2 p=o/sc; float al=1;
+comp_415=`   if(p.y<0){ al=0.50*saturate(1+p.y*0.55); p.y=-p.y; if(SC>15.5&&SC<19.5) al*=0.3; }
+comp_416=`   if(p.y>4.72&&S(0)){ p.y=9.44-p.y; al=0.32*step(sc,1.01); }
+comp_417=`   if(S(21)){ float2 b=(ty<0.5)?float2(1.1,1.8):float2(1.15,1.7); float2 fo=(ty<0.5)?float2(1.35,2.7):((ty<1.5)?float2(-2.4,3.6):float2(4.5,3.9)); fo=abs(s-fo)-b; al*=saturate(0.5-fo.x/px)*saturate(0.5-fo.y/px); }
+comp_418=`   if(gh>0.5){ float rl=frac(q23/3); rl=smoothstep(0.02,0.26,rl)*5; p.y=o.y/sc; if(p.y>-0.2&&(p.y<4.75||rl>0.01&&rl<4.99)){ p.y=(p.y+rl)/5; p.y=frac(p.y)*5; al=1; } else al=0; }
+comp_419=`   if(abs(p.x)<1.6&&p.y<4.75&&al>0.01){
+comp_420=`    float sh=(ty>2.5)?1:0; ty-=sh*4;
+comp_421=`    float3 w=float3((ty<0.5)?1:0,(ty>0.5&&ty<1.5)?1:0,(ty>1.5)?1:0);
+comp_422=`    float4 g; if(S(11)||S(5)) g=girl3(p,w,sc/px,sin(yw),cos(yw)); else g=girl(p,w,sc/px,sin(yw),cos(yw));
+comp_423=`    float3 gc=(p.y!=o.y/sc&&gh<0.5)?g.xyz*1.15:g.xyz;
+comp_424=`    if(gh>0.5){ float lu=dot(g.xyz,float3(0.3,0.5,0.2)); gc=lerp(float3(0.12,0.46,0.80),float3(0.88,1.0,1.0),lu*1.35-0.1)*(0.92+0.08*sin(s.y*22+time*9)); al*=0.80; }
+comp_425=`    gc=lerp(gc,float3(0.05,0.02,0.14),sh); al*=1-0.55*sh;
+comp_426=`    al*=saturate(g.w);
+comp_427=`    acc.xyz+=(1-acc.w)*al*gc; acc.w+=(1-acc.w)*al;
+comp_428=`   }
+comp_429=`  }
+comp_430=` }
+comp_431=` ret=ret*(1-acc.w)+acc.xyz;
+comp_432=` s=s0; px=H*texsize.w;
+comp_433=` float tr=floor(q24); float tp=frac(q24);
+comp_434=` if(q32>0.5){
+comp_435=`  float k=floor(q32); float u=frac(q32)*9;
+comp_436=`  for(int i=0;i<2;i++){
+comp_437=`   float2 p=float2(s.x-1.9+0.8*(k-1)*1.5-9*pow(saturate(1-u*1.2+i*1.2),2),3.4+i*1.6-s.y+0.10*sin(u*2))/float2(0.62,0.72);
+comp_438=`   if(p.x>-0.6&&p.x<7.2&&abs(p.y-0.5)<0.9&&u>i){
+comp_439=`    float d=txt(p,k); float a=saturate(8.5-u)*(1-0.45*i);
+comp_440=`    ret=lerp(ret,float3(0.40,0.02,0.42),saturate(0.5-(d-0.07)*20)*a); ret=lerp(ret,float3(0.98,0.38,1.0),saturate(0.5-d*30)*a);
+comp_441=`   }
+comp_442=`  }
+comp_443=` }
+comp_444=` if(tr==1){
+comp_445=`  float hw=3.6*texsize.x*texsize.w; float bt=tp*3-1.66; float vv=(2*hw+3)/1.25;
+comp_446=`  float b=s.y/0.8+0.3; float id=floor(b); float fb=frac(b); float r=3.6*frac(id*0.618+0.2);
+comp_447=`  float x=s.x+hw+r+0.2+vv*bt; float ln=2*hw+3.4;
+comp_448=`  float on=smoothstep(-0.1,0.35,x)*(1-smoothstep(ln-1.3,ln,x));
+comp_449=`  float3 k=lerp(float3(1.0,0.56,0.96),float3(0.98,0.42,0.66),smoothstep(0.15,0.85,fb)); k+=0.12*exp(-pow((fb-0.30)*6,2));
+comp_450=`  k=lerp(k,float3(0.62,0.02,0.26),smoothstep(0.86,0.92,fb));
+comp_451=`  ret=lerp(ret,k,on);
+comp_452=`  for(int i=0;i<4;i++){
+comp_453=`   float n=id+((i<3)?i-1:0); float rn=3.6*frac(n*0.618+0.2); float xs=s.x+hw+rn+0.2+vv*bt; float a=(i<3)?1:step(0.45,frac(n*0.755+0.1));
+comp_454=`   float2 q=float2(xs-((i<3)?0.15:3.4+rn),(b-n-0.45)*0.8); float d=sd5(q,(i<3)?0.62:0.36);
+comp_455=`   ret=lerp(ret,float3(1.0,0.60,1.0),a*saturate((0.05-abs(d))*26)); ret+=a*float3(0.45,0.10,0.45)*exp(-abs(d)*12);
+comp_456=`  }
+comp_457=` }
+comp_458=` if(tr==2||tr==3){
+comp_459=`  float e=1-(1-tp)*(1-tp);
+comp_460=`  for(int i=0;i<16;i++){
+comp_461=`   float n=hs(float2(i,tr+4)); float m=hs(float2(i,9)); float a=(tr==2)?n*6.2832:i*0.3927+tp; float R=(tr==2)?e*(1.2+6.5*m):e*4.2+0.2*m;
+comp_462=`   float2 p=s-float2(R*cos(a),3.6+R*sin(a)*0.95+((tr==2)?tp*tp*1.5:0)); float r=(tr==2)?0.18+0.5*n*m+0.25*e*m:0.26+0.2*n;
+comp_463=`   float ca=cos(tp*3+i); float si=sin(tp*3+i); p=float2(p.x*ca-p.y*si,p.x*si+p.y*ca);
+comp_464=`   float d=sd5(p,r); float f=saturate(2.2-2.2*tp);
+comp_465=`   if(tr==2) ret+=float3(1,0.35,0.95)*f*(saturate((0.045-abs(d))*30)+0.35*exp(-abs(d)*9));
+comp_466=`   else { ret=lerp(ret,float3(1,0.95,0.12),f*saturate(0.5-d*30)); ret+=float3(0.8,0.7,0.0)*f*0.5*exp(-max(d,0)*8); }
+comp_467=`  }
+comp_468=`  if(tr==2) ret+=float3(1,0.8,1)*exp(-dot(s-float2(0,3.6),s-float2(0,3.6))*1.2)*saturate(1-tp*2.5);
+comp_469=` }
+comp_470=` if(tr==4){
+comp_471=`  float2 q=s-float2(0,3.6); float r=length(q); float a=atan2(q.y,q.x);
+comp_472=`  ret+=float3(1,0.25,1)*(1-tp)*(1-tp)*(1.3*exp(-r*r*0.09)+0.5*exp(-r*0.4)*(0.5+0.5*sin(a*16)*sin(r*5)));
+comp_473=` }
+comp_474=` if(tr==5){ float x=(s.x-lerp(7,-8,tp)); ret=lerp(ret,float3(1,0.97,0.8),exp(-abs(x)*3)); }
+comp_475=` if(tr==6){
+comp_476=`  float2 c0=float2(lerp(3.2,-5.5,tp*3),0.5); float2 q=s-c0; float r=length(q); float a=atan2(q.y,q.x); float f=saturate(1.15-tp*3);
+comp_477=`  ret+=f*(float3(1,0.85,0.75)*(1.4*exp(-r*2.2)+0.35*exp(-r*0.7)*(0.6+0.4*sin(a*18)))+0.30*saturate(1-abs(r-3.6)*2.0-float3(0.0,0.3,0.6)*(r-3.0))*saturate(1-abs(r-3.6)));
+comp_478=` }
+comp_479=` ret=saturate(ret);
+comp_480=`}

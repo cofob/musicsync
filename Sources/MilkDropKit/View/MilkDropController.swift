@@ -63,7 +63,7 @@ import Observation
     public func configure(_ options: PresetCycler.Options) {
         let lists = options.builtIn != cycler.options.builtIn || options.reduceFlashing != cycler.options.reduceFlashing
         let previous = cycler.upcoming
-        cycler.setOptions(options)
+        apply(cycler.follow(options, now: now))
         if previous != cycler.upcoming { prepare(cycler.upcoming) }
         if lists || listing == nil { reload() }
     }
@@ -74,6 +74,7 @@ import Observation
     /// Shows a preset whose mood is close to `target` and was not shown by a mood lately; one of the closest few, at
     /// random. False (and nothing changes) when too few presets have a mood.
     @discardableResult public func random(matching target: Mood) -> Bool {
+        if let own = cycler.options.preferred, cycler.upcoming == own { advance(); return true }
         let eligible = Set(cycler.automaticNames)
         let known = entries.filter { eligible.contains($0.name) }.compactMap { entry in
             moods[entry.name].map { (name: entry.name, mood: $0) }

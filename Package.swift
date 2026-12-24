@@ -15,7 +15,7 @@ let package = Package(
         .target(name: "VisualizerDSP", path: "Sources/Playback/Visualizer", sources: ["Radix2.swift", "Spectrum.swift"]),
         .target(name: "MilkDropKit", dependencies: ["MilkDropABI", "VisualizerDSP", "Support"], sources: [
             "Portable", "Library/DemoTrack.swift", "Library/FlashReport.swift", "Library/PresetLook.swift",
-            "Library/PresetLibrary.swift", "Library/PresetMeasurer.swift", "Library/MoodMatcher.swift", "Library/PresetCycler.swift",
+            "Library/PresetLibrary.swift", "Library/PresetMeasurer.swift", "Library/MoodMatcher.swift", "Library/PresetCycler.swift", "Library/SongPresets.swift",
             "Audio", "EEL", "Preset", "Shader", "Resources.swift", "Render/BasicWave.swift",
             "Render/BlendPattern.swift", "Render/Blur.swift", "Render/Borders.swift", "Render/CompiledPreset.swift",
             "Render/CustomShapes.swift", "Render/CustomWaves.swift", "Render/Geometry.swift", "Render/MotionVectors.swift",

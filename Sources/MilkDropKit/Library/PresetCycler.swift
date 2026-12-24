@@ -14,6 +14,8 @@ public struct PresetCycler: Sendable {
         public var builtIn = true
         /// Empty means unrestricted. The browser always keeps the complete library.
         public var favorites: Set<String> = []
+        /// The preset of the present song (`SongPresets`): the automatic choice while it is eligible.
+        public var preferred: String?
         /// Leave out presets that flash too much or are not measured yet (`FlashReport`).
         public var reduceFlashing = false
         /// Ease jumps of the picture's brightness (`BrightnessLimiter`).
@@ -45,6 +47,11 @@ public struct PresetCycler: Sendable {
         setNames(self.names)
     }
     private var index = -1
+    /// What showed before the song's own preset.
+    private var before: String?
+    private var preferred: String? {
+        options.preferred.flatMap { names.contains($0) && !excluded.contains($0) ? $0 : nil }
+    }
     private var changed = 0.0
     private let random: @Sendable () -> Double
 
@@ -63,10 +70,25 @@ public struct PresetCycler: Sendable {
 
     public mutating func setOptions(_ options: Options) {
         let order = options.shuffle != self.options.shuffle
-        let changed = options.favorites != self.options.favorites
+        let changed = options.favorites != self.options.favorites || options.preferred != self.options.preferred
         self.options = options
         if changed { setNames(names) }
         else if order { pickUpcoming() }
+    }
+
+    /// `setOptions` for a song that starts or ends with its own preset (`preferred`): the change to show now, if any.
+    public mutating func follow(_ options: Options, now: Double) -> Change? {
+        let last = self.options.preferred
+        setOptions(options)
+        guard options.preferred != last, let current else { return nil }
+        if preferred != nil {
+            if last == nil { before = current }
+            return advance(now: now)
+        }
+        // The user can have another preset by now.
+        guard current == last else { return nil }
+        if !options.cycle, let before, before != last, names.contains(before) { return select(before, now: now, automatic: true) }
+        return advance(now: now)
     }
 
     /// `blend` nil: the options' blend time.
@@ -89,7 +111,7 @@ public struct PresetCycler: Sendable {
     /// The upcoming preset in random order (it is compiled already), else any random one.
     public mutating func random(now: Double) -> Change? {
         guard !rotation.isEmpty else { return nil }
-        let name = options.shuffle ? upcoming : nil
+        let name = options.shuffle && preferred == nil ? upcoming : nil
         return select(name ?? rotation[min(Int(random() * Double(rotation.count)), rotation.count - 1)], now: now)
     }
 
@@ -101,6 +123,7 @@ public struct PresetCycler: Sendable {
 
     public mutating func advance(now: Double) -> Change? {
         guard let upcoming else { return nil }
+        if upcoming == current, upcoming == preferred { (changed, manual) = (now, false); return nil }
         return select(upcoming, now: now, automatic: true)
     }
 
@@ -116,6 +139,7 @@ public struct PresetCycler: Sendable {
     }
 
     private mutating func pickUpcoming() {
+        if let preferred { upcoming = preferred; return }
         guard !automaticNames.isEmpty else { upcoming = nil; return }
         if options.shuffle {
             upcoming = automaticNames[min(Int(random() * Double(automaticNames.count)), automaticNames.count - 1)]

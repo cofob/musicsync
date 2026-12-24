@@ -57,6 +57,35 @@ import Testing
         }
     }
 
+    @Test func songWithItsOwnPreset() {
+        for shuffle in [false, true] {
+            var c = cycler(shuffle: shuffle)
+            _ = c.select("b", now: 0)
+            var o = c.options
+            o.favorites = ["a", "b"]
+            o.preferred = SongPresets.name(for: ["CaramellDansen (Original)", nil]).map { _ in "d" }
+            #expect(c.follow(o, now: 1)?.name == "d")
+            #expect(!c.manual)
+            #expect(c.tick(now: 12) == nil)  // it stays
+            #expect(c.current == "d")
+            #expect(c.step(1, now: 13)?.name != "d")
+            #expect(c.manual)
+            #expect(c.tick(now: 24)?.name == "d")
+            o.preferred = nil
+            #expect(o.favorites.contains(c.follow(o, now: 25)?.name ?? ""))
+        }
+        var c = cycler(shuffle: true)
+        _ = c.select("b", now: 0)
+        var o = c.options
+        (o.cycle, o.preferred) = (false, "d")
+        #expect(c.follow(o, now: 1)?.name == "d")
+        o.preferred = nil
+        #expect(c.follow(o, now: 2)?.name == "b")  // no timer: the user's preset returns
+        o.preferred = "missing"
+        #expect(c.follow(o, now: 3) == nil || c.current != "missing")
+        #expect(SongPresets.name(for: ["Vad heter du", "Supergott"]) == nil)
+    }
+
     @Test func alphabeticalSteps() {
         var c = cycler(shuffle: false)
         #expect(c.select("d", now: 0)?.name == "d")

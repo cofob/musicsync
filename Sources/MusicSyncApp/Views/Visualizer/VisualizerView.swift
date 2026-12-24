@@ -335,6 +335,9 @@ struct VisualizerView: View {
         (options.cycle, options.seconds, options.blend) = (cycles && !byParts, cycleSeconds, blend)
         (options.shuffle, options.builtIn, options.quality) = (shuffle, builtIn, backdrop ? min(quality, 0.5) : quality)
         options.favorites = PresetFavorites.shared.rotation
+        if !standalone, case .server(let song)? = model.player.current {
+            options.preferred = SongPresets.name(for: [song.title, song.album, song.artist])
+        }
         options.reduceFlashing = reducesFlashing
         options.limitBrightness = limitsBrightness
         return options

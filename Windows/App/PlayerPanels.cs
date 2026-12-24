@@ -83,7 +83,7 @@ sealed partial class MainWindow
                 var render = new MilkDrop(host.ReadVisualStereo, msg => {
                     host.status.Text = msg;
                     host.DispatcherQueue.TryEnqueue(CloseVisuals);
-                },() => host.display?.State.Mode, () => host.preset,host.ChoosePreset) { Settings = host.prefs, Warning = message => host.status.Text = message, Rejected = host.SkipBrokenPreset };
+                },() => host.display?.State.Mode, () => host.preset,host.ChoosePreset) { Settings = host.prefs, Preferred = () => host.SongPreset, Warning = message => host.status.Text = message, Rejected = host.SkipBrokenPreset };
                 host.StartVisuals();
                 Embedded = render;
                 UpdateToggle();
