@@ -9,6 +9,12 @@ struct ProjectorSettingsView: View {
     @AppStorage("projectorAwake", store: .app) private var awake = true
     @AppStorage("projectorAvoid", store: .app) private var avoid = true
     @AppStorage("projectorProfile", store: .app) private var profile = -1
+    @AppStorage("projectorCompute", store: .app) private var compute = false
+    @AppStorage("projectorAuto", store: .app) private var automatic = false
+    @AppStorage("projectorPriority", store: .app) private var priority = 0
+    private var place: Binding<Int> {
+        Binding { automatic ? 0 : compute ? 2 : 1 } set: { (automatic, compute) = ($0 == 0, $0 == 2) }
+    }
     @AppStorage("projectorOffset", store: .app) private var offset = 0.0
     @AppStorage("projectorTimeout", store: .app) private var timeout = 30
     @AppStorage("projectorIdle", store: .app) private var idle = 60
@@ -43,6 +49,7 @@ struct ProjectorSettingsView: View {
                     }
                     if !projector.metrics.isEmpty { Text(projector.metrics) }
                     if !projector.timing.isEmpty { Text(projector.timing) }
+                    if !projector.load.isEmpty { Text(projector.load) }
                     if projector.fallback { Text("No eligible presets. Showing Spectrum.") }
                 }
             } footer: {
@@ -60,7 +67,7 @@ struct ProjectorSettingsView: View {
                 }
                 Toggle("Keep projector awake during playback", isOn: $awake)
                 Stepper("Allow sleep after \(idle) seconds", value: $idle, in: 0...600, step: 15)
-                Picker("Rendering quality", selection: $profile) {
+                Picker("Resolution", selection: $profile) {
                     Text("Automatic").tag(-1)
                     Text("Ultra Low · 240p").tag(0)
                     Text("Low · 360p").tag(1)
@@ -69,6 +76,20 @@ struct ProjectorSettingsView: View {
                     Text("Desktop · 1080p").tag(4)
                     Text("Native display").tag(5)
                 }
+                Picker("Render presets", selection: place) {
+                    Text("Automatic").tag(0)
+                    Text("On the projector").tag(1)
+                    Text("Compute on this Mac").tag(2)
+                }
+                .help("Automatic uses the projector while it is fast enough. Compute on this Mac: this Mac analyzes the sound and runs the preset, and the projector draws the result. Without the Mac's frames the projector computes them itself.")
+                if automatic {
+                    Picker("Priority", selection: $priority) {
+                        Text("Balanced").tag(0)
+                        Text("Picture quality").tag(1)
+                    }
+                    .help("With Automatic resolution, Picture quality keeps at least 480p on the projector. Balanced lowers the resolution first.")
+                }
+                if automatic || compute, !projector.sceneReport.isEmpty { Text(projector.sceneReport) }
                 Toggle("Skip slow presets in automatic rotation", isOn: $avoid)
                 LabeledContent("\(projector.excluded.count) excluded presets") {
                     Button("Reset history") { projector.resetHistory() }
@@ -92,6 +113,7 @@ struct ProjectorSettingsView: View {
         .formStyle(.grouped)
         .settingsPageSize(width: 520)
         .onDisappear { server.closePairing() }
+        .task { await projector.measureLoad() }
     }
 }
 #endif

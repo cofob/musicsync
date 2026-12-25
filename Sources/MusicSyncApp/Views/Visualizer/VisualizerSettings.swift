@@ -36,7 +36,14 @@ enum VisualizerSettings {
     static let blend = "visualizerBlend"
     static let shuffle = "visualizerShuffle"
     static let builtIn = "visualizerBuiltIn"
+    /// Show presets whose files are broken (`PresetDefect`) too; off by default.
+    static let broken = "visualizerBrokenPresets"
+    static let compatibility = "visualizerCompatibility"
     static let quality = "visualizerQuality"
+    /// Steps of a MilkDrop effect per second, here and on a projector.
+    static let effectRate = "visualizerEffectRate"
+    /// Break long MilkDrop titles and lyrics into lines, here and on a projector; off by default, as MilkDrop cuts them.
+    static let wrapTitles = "visualizerWrapTitles"
     static let peaks = "visualizerPeaks"
     static let segmented = "visualizerSegmented"
     static let falloff = "visualizerFalloff"
@@ -151,7 +158,11 @@ struct VisualizerSettingsView: View {
     @AppStorage(VisualizerSettings.blend, store: .app) private var blend = 2.7
     @AppStorage(VisualizerSettings.shuffle, store: .app) private var shuffle = true
     @AppStorage(VisualizerSettings.builtIn, store: .app) private var builtIn = true
+    @AppStorage(VisualizerSettings.broken, store: .app) private var broken = false
+    @AppStorage(VisualizerSettings.compatibility, store: .app) private var compatibility = Compatibility.original
     @AppStorage(VisualizerSettings.quality, store: .app) private var quality = 1.0
+    @AppStorage(VisualizerSettings.effectRate, store: .app) private var effectRate = 60.0
+    @AppStorage(VisualizerSettings.wrapTitles, store: .app) private var wrapTitles = false
     @AppStorage(VisualizerSettings.peaks, store: .app) private var peaks = true
     @AppStorage(VisualizerSettings.segmented, store: .app) private var segmented = true
     @AppStorage(VisualizerSettings.falloff, store: .app) private var falloff = 1.6
@@ -207,16 +218,24 @@ struct VisualizerSettingsView: View {
                     Text("Normal").tag(1.0)
                     Text("Retina").tag(2.0)
                 }
+                Picker("Effect rate", selection: $effectRate) {
+                    ForEach([30.0, 60, 120], id: \.self) { Text("\(Int($0)) steps per second").tag($0) }
+                }
                 .pickerStyle(.segmented)
+                Toggle("Wrap long titles and lyrics", isOn: $wrapTitles)
+                Picker("Compatibility", selection: $compatibility) {
+                    ForEach(Compatibility.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
             } header: {
                 Text("MilkDrop")
             } footer: {
-                SettingsFooter("Next Preset is used by the changes above and the Next button. Blend time is how long two presets mix when the preset changes. Retina quality renders every screen pixel and uses more GPU.")
+                SettingsFooter("Next Preset is used by the changes above and the Next button. Blend time is how long two presets mix when the preset changes. Retina quality renders every screen pixel and uses more GPU. Effect rate sets how fast and strong effects are, the same on every display and on a projector. Wrap Long Titles and Lyrics shows long text on several lines, where the original MilkDrop cuts it. Compatibility chooses the program whose picture presets follow; projectM and Butterchurn look the same as MilkDrop Original for now.")
             }
             Section {
                 Toggle("Reduce flashing", isOn: Binding(get: { reduceFlashing ?? VisualizerSettings.systemReducesMotion }, set: { reduceFlashing = $0 }))
                 Toggle("Include built-in presets", isOn: $builtIn)
                     .disabled(presets.isEmpty && packs.installed.isEmpty)
+                Toggle("Include broken presets", isOn: $broken)
                 LabeledContent("Your presets", value: presets.isEmpty ? "None" : "\(presets.count)")
                 HStack {
                     #if os(macOS)
@@ -230,7 +249,7 @@ struct VisualizerSettingsView: View {
             } header: {
                 Text("Presets")
             } footer: {
-                SettingsFooter("MilkDrop (.milk) presets from Winamp. A preset whose shaders do not compile is skipped. Reduce Flashing also skips presets that flash too much: each is rendered for four seconds and checked against the photosensitivity limits (three flashes a second over a quarter of the screen). It follows the system's Reduce Motion until you choose, and presets not checked yet show once they are.")
+                SettingsFooter("MilkDrop (.milk) presets from Winamp. A preset whose shaders do not compile is skipped. Broken presets have damaged code, a missing shader or image, or an empty picture. Reduce Flashing also skips presets that flash too much: each is rendered for four seconds and checked against the photosensitivity limits (three flashes a second over a quarter of the screen). It follows the system's Reduce Motion until you choose, and presets not checked yet show once they are.")
             }
             PresetPacksSection(packs: packs)
         }

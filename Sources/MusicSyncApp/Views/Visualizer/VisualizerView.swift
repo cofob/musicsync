@@ -43,7 +43,11 @@ struct VisualizerView: View {
     @AppStorage(VisualizerSettings.blend, store: .app) private var blend = 2.7
     @AppStorage(VisualizerSettings.shuffle, store: .app) private var shuffle = true
     @AppStorage(VisualizerSettings.builtIn, store: .app) private var builtIn = true
+    @AppStorage(VisualizerSettings.broken, store: .app) private var broken = false
+    @AppStorage(VisualizerSettings.compatibility, store: .app) private var compatibility = Compatibility.original
     @AppStorage(VisualizerSettings.quality, store: .app) private var quality = 1.0
+    @AppStorage(VisualizerSettings.effectRate, store: .app) private var effectRate = 60.0
+    @AppStorage(VisualizerSettings.wrapTitles, store: .app) private var wrapTitles = false
     @AppStorage(VisualizerSettings.sections, store: .app) private var followsSections = false
     @AppStorage(VisualizerSettings.mood, store: .app) private var matchesMoodSetting = false
     @AppStorage(VisualizerSettings.reduceFlashing, store: .app) private var reduceFlashingSetting: Bool?
@@ -334,9 +338,15 @@ struct VisualizerView: View {
         var options = PresetCycler.Options()
         (options.cycle, options.seconds, options.blend) = (cycles && !byParts, cycleSeconds, blend)
         (options.shuffle, options.builtIn, options.quality) = (shuffle, builtIn, backdrop ? min(quality, 0.5) : quality)
+        (options.broken, options.compatibility) = (broken, compatibility)
         options.favorites = PresetFavorites.shared.rotation
+        if !standalone, case .server(let song)? = model.player.current {
+            options.preferred = SongPresets.name(for: [song.title, song.album, song.artist])
+        }
         options.reduceFlashing = reducesFlashing
         options.limitBrightness = limitsBrightness
+        options.effectRate = effectRate
+        options.wrapTitles = wrapTitles
         return options
     }
 

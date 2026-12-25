@@ -140,6 +140,13 @@ private struct PresetCard: View {
                         .help("Flashes too much for people sensitive to flashing lights")
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if !entry.defects.isEmpty {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.yellow)
+                        .padding(4).background(.black.opacity(0.6), in: Circle()).padding(5)
+                        .help(entry.defects.map(\.title).joined(separator: "\n"))
+                }
+            }
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
@@ -156,7 +163,7 @@ private struct PresetCard: View {
             flashing = flashes(entry) == true
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(flashing ? "\(entry.name), flashes" : entry.name)
+        .accessibilityLabel(([entry.name] + (flashing ? ["flashes"] : []) + entry.defects.map(\.title)).joined(separator: ", "))
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
     }
 }

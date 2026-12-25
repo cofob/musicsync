@@ -20,6 +20,17 @@ import Support
     }
     private(set) var metrics = ""
     private(set) var timing = ""
+    private(set) var load = ""
+    /// Where the projector's frames are computed, while the setting is on.
+    private(set) var sceneReport = ""
+    @ObservationIgnored private var scene: ProjectorScene?
+    @ObservationIgnored private var loadReport: [String: Any] = [:]
+    @ObservationIgnored private var sceneTarget = ProjectorScene.Target()
+    @ObservationIgnored private var sceneCaption = ""
+    @ObservationIgnored private var sceneLine = -1
+    /// The digest of the preset that the projector must compute.
+    @ObservationIgnored private var refused = ""
+    @ObservationIgnored private var preset = Data()
     @ObservationIgnored private var schedule = ProjectorSchedule()
     private var nowMs: Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
     private(set) var excluded = Set<String>()
@@ -51,6 +62,10 @@ import Support
     @ObservationIgnored private var output = AudioCapture()
     @ObservationIgnored private var cursor: Int64 = 0
     @ObservationIgnored private var ready = Date.distantPast
+    /// Automatic: this Mac computes the present preset, because the projector was too slow.
+    @ObservationIgnored private var moved = false
+    /// The projector needs no sound while computed frames arrive.
+    @ObservationIgnored private var silent = false
     @ObservationIgnored private var audioMode = "desktop"
     @ObservationIgnored private var retry = Date.distantPast
 
@@ -88,11 +103,21 @@ import Support
         }
     }
 
+    private func resetScene() {
+        scene = nil
+        sceneTarget = .init()
+        (sceneCaption, sceneLine) = ("", -1)
+        refused = ""
+    }
+
     private func connection(_ connected: Bool) {
+        resetScene()
+        sceneReport = ""
         app.player.visualizers += connected ? 1 : -1
         app.player.mixer.equalizer.projectsAudio = connected && server.scheduled
         schedule = ProjectorSchedule()
         timing = ""
+        loadReport = [:]
         lastState = Data()
         entry = nil
         digest = ""
@@ -143,7 +168,10 @@ import Support
         setAudio(!playing || audible == "desktop" ? "desktop" : (muted ? "projector" : "both"))
         let profile = d.object(forKey: "projectorProfile") as? Int ?? -1
         let avoid = d.object(forKey: "projectorAvoid") as? Bool ?? true
-        let key = "projector.1.MilkDropKit.\(server.pin).\(profile).\(avoid)"
+        let automatic = d.bool(forKey: "projectorAuto")
+        let computes = (automatic ? moved : d.bool(forKey: "projectorCompute")) && server.drawsScenes
+        // Presets too slow for the projector alone can be fast when this Mac computes them.
+        let key = "projector.1.MilkDropKit.\(server.pin).\(profile).\(avoid)" + (automatic ? ".auto" : computes ? ".mac" : "")
         if historyKey != key {
             historyKey = key
             history = avoid ? (d.dictionary(forKey: key) as? [String:String] ?? [:]) : [:]
@@ -159,10 +187,15 @@ import Support
         options.blend = d.object(forKey: VisualizerSettings.blend) as? Double ?? 2.7
         options.shuffle = d.object(forKey: VisualizerSettings.shuffle) as? Bool ?? true
         options.builtIn = d.object(forKey: VisualizerSettings.builtIn) as? Bool ?? true
+        options.broken = d.bool(forKey: VisualizerSettings.broken)
         options.favorites = PresetFavorites.shared.rotation
+        if case .server(let song)? = player.current {
+            options.preferred = SongPresets.name(for: [song.title, song.album, song.artist])
+        }
         options.reduceFlashing = VisualizerSettings.reducesFlashing
         options.limitBrightness = limit
         options.quality = d.object(forKey: VisualizerSettings.quality) as? Double ?? 1
+        options.effectRate = d.object(forKey: VisualizerSettings.effectRate) as? Double ?? 60
         if options != lastOptions {
             if options.reduceFlashing, lastOptions?.reduceFlashing != true {
                 Task {
@@ -206,22 +239,47 @@ import Support
         let selected = mode == "milkdrop" && !fallback ? controller.selectedEntry : nil
         if selected != entry { setEntry(selected) }
         if loadingAsset && playing { return }
-        var caption = "", captionSeconds = 4.0
+        var caption = "", captionSeconds = 4.0, line = -1
         if (d.object(forKey: VisualizerSettings.announce) as? Bool ?? true), -announced.timeIntervalSinceNow < 4,
            let current = player.current {
             caption = [current.artist, current.title].compactMap { $0 }.joined(separator: " – ")
-        } else if (d.object(forKey: VisualizerSettings.lyrics) as? Bool ?? true), let lyrics, let i = lyrics.line(at: player.elapsed) {
+        } else if (d.object(forKey: VisualizerSettings.lyrics) as? Bool ?? true), let lyrics,
+                  let i = lyrics.line(at: player.elapsed + (sceneTarget.live ? Double(schedule.lead) / 1000 : 0)) {
             caption = lyrics.lines[i].text
+            line = i
             if let start = lyrics.lines[i].start, i+1 < lyrics.lines.count, let next = lyrics.lines[i+1].start {
                 captionSeconds = min(max(next - start - 0.2, 2), 10)
             }
         }
+        let sends = computes && mode == "milkdrop" && !fallback && (digest.isEmpty || digest != refused)
+        if !computes {
+            if scene != nil { resetScene() }
+            sceneReport = automatic ? "The projector computes this preset." : d.bool(forKey: "projectorCompute") ? "Update MusicSync on the projector and this Mac to the same release to compute presets here." : ""
+        } else if scene == nil {
+            scene = ProjectorScene(send: { [weak self] in self?.server.scene($0, at: $1) },
+                                   refuse: { [weak self] in self?.refused = $0 })
+        }
+        if !sends, computes { sceneReport = "The projector computes this preset." }
+        if caption != sceneCaption || line != sceneLine {
+            (sceneCaption, sceneLine) = (caption, line)
+            scene?.title(caption, seconds: captionSeconds)
+        }
+        sceneTarget.blend = options.blend
+        if sceneTarget.effect != options.effectRate {
+            sceneTarget.effect = options.effectRate
+            scene?.aim(sceneTarget)
+        }
+        silent = sends && server.drawsSilently
+        let moves = automatic && !moved && server.drawsScenes && !digest.isEmpty
         let state: [String: Any] = [
+            "scene":sends ? 1 : 0, "moves":moves,
+            "floor":moves && profile < 0 && d.integer(forKey: "projectorPriority") == 1 ? 2 : 0,
             "type":"state", "playing":playing, "mode":fallback ? "spectrum" : mode, "profile":profile,
             "idle":d.object(forKey: "projectorIdle") as? Int ?? 60,
-            "awake":d.object(forKey: "projectorAwake") as? Bool ?? true, "caption":caption, "captionSeconds":captionSeconds,
+            "awake":d.object(forKey: "projectorAwake") as? Bool ?? true, "caption":caption, "captionSeconds":captionSeconds, "line":line,
+            "wrap":d.bool(forKey: VisualizerSettings.wrapTitles),
             "audio":audible != "desktop" && audioError.isEmpty, "volume":1.0, "id":digest,
-            "blend":options.blend, "limit":limit, "peaks":d.object(forKey: VisualizerSettings.peaks) as? Bool ?? true,
+            "blend":options.blend, "effect":Int(options.effectRate), "limit":limit, "peaks":d.object(forKey: VisualizerSettings.peaks) as? Bool ?? true,
             "segmented":d.object(forKey: VisualizerSettings.segmented) as? Bool ?? true,
             "falloff":d.object(forKey: VisualizerSettings.falloff) as? Double ?? 1.6
         ]
@@ -233,9 +291,11 @@ import Support
 
     private func setEntry(_ selected: PresetLibrary.Entry?) {
         entry = selected
+        moved = selected.map { places.contains($0.name) } ?? false
         loadingAsset = selected != nil
         digest = ""
         asset = ""
+        preset = Data()
         guard let selected else { return }
         Task {
             let result = await Task.detached(priority: .utility) {
@@ -244,7 +304,7 @@ import Support
             guard entry == selected else { return }
             loadingAsset = false
             guard let result else { metrics = "Cannot read preset"; return }
-            (asset,digest) = (result.encoded, result.digest)
+            (asset,digest,preset) = (result.encoded, result.digest, result.preset)
             if let old = history[selected.name], old != digest {
                 history[selected.name] = nil
                 applyHistory()
@@ -252,7 +312,39 @@ import Support
         }
     }
 
+    /// Runs while the settings are open. Reports the network, processor and graphics use of both devices.
+    func measureLoad() async {
+        var usage = SystemUsage(), bytes = server.traffic, time = Date()
+        defer { load = "" }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            let now = server.traffic, seconds = max(0.1, -time.timeIntervalSinceNow), mac = usage.sample()
+            func rate(_ n: Int) -> Double { Double(n) * 8 / 1e6 / seconds }
+            var lines: [String] = []
+            if server.connected {
+                lines.append(String(format: "Network: %.1f Mbit/s to the projector · %.2f Mbit/s back",
+                                    rate(now.sent - bytes.sent), rate(now.received - bytes.received)))
+                if let cpu = loadReport["cpu"] as? Int {
+                    let gpu = (loadReport["gpu"] as? Int).map { "\(min(100, max(0, $0)))%" } ?? "not measured"
+                    lines.append("Projector: processor \(min(100, max(0, cpu)))% · graphics \(gpu)")
+                }
+            }
+            lines.append(String(format: "This Mac: processor %.1f%% MusicSync, %.0f%% total", mac.app, mac.total)
+                + (mac.graphics.map { " · graphics \($0)% total" } ?? ""))
+            load = lines.joined(separator: "\n")
+            (bytes, time) = (now, Date())
+        }
+    }
+
+    /// Presets that were too slow for the projector, so that Automatic computes them here at once.
+    private var places: Set<String> {
+        get { Set(UserDefaults.app.stringArray(forKey: historyKey + ".places") ?? []) }
+        set { UserDefaults.app.set(newValue.sorted(), forKey: historyKey + ".places") }
+    }
+
     func resetHistory() {
+        places = []
+        moved = false
         history = [:]
         applyHistory()
         UserDefaults.app.removeObject(forKey: historyKey)
@@ -266,6 +358,7 @@ import Support
     private func receive(_ msg: [String: Any]) {
         switch msg["type"] as? String {
         case "ready": ready = Date()
+        case "usage": loadReport = msg
         case "timing":
             guard server.scheduled, let lead = msg["lead"] as? Int, let rtt = msg["rtt"] as? Int,
                   let jitter = msg["jitter"] as? Int else { return }
@@ -280,10 +373,30 @@ import Support
         case "asset":
             guard !digest.isEmpty, msg["id"] as? String == digest else { return }
             server.send(["type":"asset", "id":digest, "data":asset])
+        case "scene":
+            guard let scene, let width = msg["width"] as? Int, let height = msg["height"] as? Int, let fps = msg["fps"] as? Int else { return }
+            // Until the shaders of the next preset are ready, continue with the last one.
+            if !digest.isEmpty, msg["id"] as? String == digest { (sceneTarget.id, sceneTarget.preset) = (digest, preset) }
+            sceneTarget.width = max(16, min(4096, width))
+            sceneTarget.height = max(16, min(4096, height))
+            sceneTarget.fps = max(5, min(60, fps))
+            sceneTarget.live = msg["live"] as? Int == 1
+            sceneTarget.steps = min(4, max(1, msg["steps"] as? Int ?? 4))
+            scene.aim(sceneTarget)
+            if digest != refused {
+                sceneReport = sceneTarget.live ? "Computed on this Mac · \(sceneTarget.width) × \(sceneTarget.height) · \(sceneTarget.fps) FPS"
+                    : "The projector computes this preset."
+            }
         case "performance":
             guard let entry, !digest.isEmpty, msg["id"] as? String == digest,
                   let fps = msg["fps"] as? Int, let width = msg["width"] as? Int else { return }
-            let failed = msg["failed"] as? Bool == true
+            let failed = msg["failed"] as? Bool == true, hot = msg["heat"] as? Int ?? 0 > 0
+            if !failed, !moved, server.drawsScenes, UserDefaults.app.bool(forKey: "projectorAuto"), hot || msg["heavy"] as? Bool == true {
+                // Heat passes, so it only counts until the next preset.
+                moved = true
+                if !hot { places.insert(entry.name) }
+                return
+            }
             metrics = failed ? "Cannot load \(entry.name)" : "\(width) px • \(fps) FPS"
             if let memory = msg["memoryMiB"] as? Int, memory > 0 { metrics += " • \(memory) MiB" }
             guard failed || msg["heavy"] as? Bool == true,
@@ -373,8 +486,12 @@ import Support
     }
 
     private func send(_ pcm: Data, at presentation: Int64?) {
-        server.audio(ProjectorSchedule.packet(pcm, frame: stamp, sent: nowMs, playAt: presentation))
+        // The projector says at once when the computed frames stop. Then it needs the sound for its own picture.
+        if !silent || !sceneTarget.live || audioMode != "desktop" {
+            server.audio(ProjectorSchedule.packet(pcm, frame: stamp, sent: nowMs, playAt: presentation))
+        }
         stamp += Int64(ProjectorPCM.frames)
+        if let presentation { scene?.push(pcm, at: presentation) }
     }
 }
 #endif

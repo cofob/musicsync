@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 struct ProjectorAsset: Sendable {
     let digest: String
     let encoded: String
+    let preset: Data
 
     nonisolated init?(_ entry: PresetLibrary.Entry, textures: URL) {
         guard let file = try? FileHandle(forReadingFrom: entry.url) else { return nil }
@@ -39,6 +40,7 @@ struct ProjectorAsset: Sendable {
         }
         digest = SHA256.hash(data: packet).map { String(format: "%02x", $0) }.joined()
         encoded = packet.base64EncodedString()
+        preset = data
     }
 
     nonisolated private static func thumbnail(_ url: URL) -> Data? {
