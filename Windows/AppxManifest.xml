@@ -2,7 +2,7 @@
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap rescap">
-  <Identity Name="dev.cofob.MusicSync" Publisher="CN=MusicSync" Version="0.1.8.0" ProcessorArchitecture="x64"/>
+  <Identity Name="dev.cofob.MusicSync" Publisher="CN=MusicSync" Version="0.3.0.0" ProcessorArchitecture="x64"/>
   <Properties>
     <DisplayName>MusicSync</DisplayName>
     <PublisherDisplayName>cofob.dev</PublisherDisplayName>

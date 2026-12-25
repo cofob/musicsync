@@ -4,7 +4,7 @@
 
 <p align="center">Native macOS music player for Navidrome / OpenSubsonic servers, with offline downloads and iPod classic sync.</p>
 
-[Windows 11 preview and build instructions](Windows/README.md)
+[MusicSync for Windows 11](Windows/README.md) · [Android projector receiver](Android/README.md) · [MilkDrop renderer for the web](Web/README.md)
 
 ![MusicSync main window](docs/screenshot.webp)
 
@@ -80,6 +80,16 @@ The iPad app needs iPadOS 26. `MusicSync-iPad.ipa` on [Releases](https://github.
 3. On the iPad, in Settings > Privacy & Security, turn on Developer Mode; in Settings > General > VPN & Device Management, trust your Apple ID.
 
 With a free Apple ID, the app works for 7 days; refresh it in the tool before then. With a paid developer account, you can instead build and run it from Xcode (see Build).
+
+### Windows
+
+Download `MusicSync-Setup-x64.msi` from [Releases](https://github.com/cofob/musicsync/releases) and run it. It needs Windows 11, build 22621 or later. The installer is not signed, so SmartScreen can ask you to confirm. See [MusicSync for Windows](Windows/README.md).
+
+### Android projector
+
+Install `MusicSync-Android.apk` from [Releases](https://github.com/cofob/musicsync/releases) on a projector or TV with Android 11 or later. Update it together with the app on your computer. See [the receiver](Android/README.md).
+
+### First start
 
 Open Settings, enter your server address, user name and password, and click Save. The password is kept in the Keychain.
 
