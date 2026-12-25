@@ -83,7 +83,7 @@ With a free Apple ID, the app works for 7 days; refresh it in the tool before th
 
 ### Windows
 
-Download `MusicSync-Setup-x64.msi` from [Releases](https://github.com/cofob/musicsync/releases) and run it. It needs Windows 11, build 22621 or later. The installer is not signed, so SmartScreen can ask you to confirm. See [MusicSync for Windows](Windows/README.md).
+Download `MusicSync-Setup-x64.msi` from [Releases](https://github.com/cofob/musicsync/releases) and run it. It needs Windows 11, build 22621 or later. The installer is not signed, so SmartScreen can ask you to confirm. It includes [FFmpeg](https://ffmpeg.org) under the GPL. See [MusicSync for Windows](Windows/README.md).
 
 ### Android projector
 
