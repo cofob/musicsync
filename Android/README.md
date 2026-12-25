@@ -29,12 +29,12 @@ Standalone playback runs in the foreground. It suspends desktop discovery and pl
 
 ## Pairing
 
-1. Update both apps. The new connection direction requires Android 1.1 and Windows 0.1.2 or the updated macOS build. Open MusicSync on the projector and keep it in the foreground.
+1. Update both apps. Protocol 3 does not connect to earlier releases, and devices paired with them need to be paired again. Open MusicSync on the projector and keep it in the foreground.
 2. On the computer, open **Settings → Projector**. Enable projection on macOS. Select the projector from the mDNS list or enter the IP shown on Android. The desktop initiates TCP 8687 to Android. No inbound TCP rule is needed on the computer.
-3. Check that the same 12 characters appear on both screens. Select **Allow** on the projector, then **Codes match** on the computer. Reject unexpected requests. A black screen is normal when music is paused.
+3. Check that the same 6 digits appear on both screens. Select **Allow** on the projector, then **Codes match** on the computer. Reject unexpected requests. A black screen is normal when music is paused.
 4. Start playback on the desktop. Use **Settings → Visualizer** and the normal desktop visualizer controls to change the picture. The Mac window can be closed. Press Menu or the D-pad center to open connection settings, and Info for display diagnostics.
 
-Both devices remember the other device’s TLS certificate. To change computers, choose **Forget computer** on Android. To change projectors, forget the saved projector on the desktop. Keep the projector on a trusted LAN. Even with **Desktop only**, the paired device receives reconstructable music samples. Only pair a device you control.
+Both devices remember a random identifier of the other device. To change computers, choose **Forget computer** on Android. To change projectors, forget the saved projector on the desktop. The connection has no encryption. Anyone on the same network can read the music and track names, or copy an identifier and pose as the paired computer. Keep the projector on a trusted LAN. Even with **Desktop only**, the paired device receives reconstructable music samples. Only pair a device you control.
 
 ## Audio and power
 
@@ -53,6 +53,10 @@ Choose an executable on your computer for start, resume, pause or stop. Choosing
 | `MUSICSYNC_EVENT` | `playback_started`, `playback_resumed`, `playback_paused` or `playback_stopped` |
 | `MUSICSYNC_RECEIVER_HOST` | Last paired host address, possibly empty before pairing |
 | `MUSICSYNC_RECEIVER_NAME` | Paired device model, possibly empty |
+| `MUSICSYNC_RECEIVER_ID` | Random identifier of the paired device, Windows only |
+| `MUSICSYNC_RECEIVER_HOSTS` | Addresses of all connected projectors, separated by commas, Windows only |
+
+With several projectors, Windows runs the script once for each one. Use the host or the identifier to wake the right device, because devices of one model have the same name.
 
 Example for an existing Home Assistant webhook. Replace the placeholder with your own private URL. Keep secrets out of diagnostic output.
 
@@ -85,7 +89,7 @@ Use `adb install -r app/build/outputs/apk/debug/app-debug.apk` from the Android 
 
 ## Rendering and limits
 
-The receiver uses the shared [MilkDropKit renderer](../Renderer/README.md) with its own GLES 3 shader, mesh, feedback, title, blur and brightness passes. Spectrum and the stereo oscilloscope use the same Swift geometry as Windows. The desktop selects the preset and sends caption timing, palette and rendering options. Timing and local random choices may give slightly different pictures.
+The receiver uses the shared [MilkDropKit renderer](../Renderer/README.md) with its own GLES 3 shader, mesh, feedback, title, blur and brightness passes. Spectrum and the stereo oscilloscope use the same Swift geometry as Windows. The desktop selects the preset and sends caption timing, palette and rendering options. With `wrap` in the state, a caption that is too wide breaks into lines instead of ending with “…”. Standalone playback has the same option in the MilkDrop preset list. The list also has “Exact picture”, the `exact` key of the state. The shaders then calculate the original MilkDrop picture bit for bit on any GPU, which is many times slower. `OriginalShaders.bin` in the package has the original's shader code for the bundled presets. Timing and local random choices may give slightly different pictures.
 
 The Android engine has an 8 MiB EEL page budget. Custom preset files are limited to 1 MiB. Up to eight referenced local textures are resized to at most 512 pixels per side, within a 2 MiB combined asset limit. The receiver caches 16 preset packages. Use trusted presets.
 
@@ -101,13 +105,25 @@ At the lowest automatic tier a sustained rate below 30 FPS (28 FPS on this proje
 
 ## Protocol and checks
 
-Android advertises `_msdisplay._tcp` via DNS-SD. The Mac or PC connects with mutual TLS. Compare the first six bytes of SHA-256 over the desktop and receiver DER certificates in that order. Both sides save the full peer fingerprint. Each frame starts with a signed big-endian 32-bit length. Positive lengths carry UTF-8 JSON, starting with hello v2 and sync 1. A length of −3864 identifies a PCM packet. State snapshots carry playback status, mode, caption, asset digest, audio routing and display options. An asset request can retrieve the current or announced next SHA-256 digest. With `prepare=1`, Windows can send an MSG1 package with translated GLES stages and the original source. Android links the shaders on a shared EGL context before the switch. The decoded package contains the preset followed by zero or more filename and image pairs. Each field starts with a big-endian unsigned 32-bit length.
+Android advertises `_msdisplay._tcp` via DNS-SD. The Mac or PC opens a plain TCP connection. Its hello has `id` (64 random hex digits, saved) and `code` (6 random digits, shown on both screens while pairing). The receiver answers with its own saved `id` after **Allow**. Both sides save the other `id` and refuse a different one. Each frame starts with a signed big-endian 32-bit length. Positive lengths carry UTF-8 JSON, starting with hello v3 and sync 1. A length of −3864 identifies a PCM packet. State snapshots carry playback status, mode, caption, asset digest, audio routing and display options. An asset request can retrieve the current or announced next SHA-256 digest. With `prepare=1`, Windows can send an MSG1 package with translated GLES stages and the original source. Android links the shaders on a shared EGL context before the switch. The decoded package contains the preset followed by zero or more filename and image pairs. Each field starts with a big-endian unsigned 32-bit length.
 
 Each PCM packet has three big-endian 64-bit values. These are the frame counter, monotonic send time and first-sample presentation time in desktop milliseconds. The payload holds 960 interleaved stereo frames at 48 kHz, signed 16-bit little-endian. Counter discontinuities flush buffered samples. Android measures clock offset, round trip, jitter, render time and audio output delay. With `buffered=1`, Windows reserves 300–480 ms of PCM. Network bursts raise the requested margin. It decays after ten quiet seconds. Legacy timing requests use 40–240 ms. Android corrects drift gradually. Positive estimated skew means Android expects to play late. Extra processing inside the projector or speakers can still add delay. Performance reports identify the rendered asset and report FPS, width, PSS memory, thermal status and failure or overload.
 
 With `avc=1`, Windows can send Annex B H.264 access units of up to 1 MiB. The legacy length is −65536 minus the payload size. With `buffered=1`, a length of −2097152 minus the payload size precedes two big-endian 64-bit desktop timestamps in milliseconds (send and presentation), then the payload. Android holds up to 32 encoded frames, feeds MediaCodec near the deadline, and discards late output without breaking reference frames. Queue overflow waits for a new IDR.
 
-MediaCodec sends video directly to a SurfaceView. The receiver stops native frame callbacks and PCM visualization while video is active. It smooths small timing errors at 30 FPS and follows timestamp jumps of 20 ms or more immediately. The Windows encoder repeats headers and an IDR every 15 frames. After critical thermal pressure, dependent frames resume only after the next IDR.
+The hello field `scene` is the version of the frame format (`SceneCodec.version`). A desktop with the same version can compute MilkDrop frames. The state then has `scene=1`. A length of −4194304 minus the payload size precedes the same two timestamps and one frame of at most 384 KiB. `SceneCodec.swift` defines the frame: a 36-byte header, then LZ4 data with one to four effect steps. Each step has its uniforms, warp coordinates, shapes and waves. Each frame is complete, so a late one can be dropped. The receiver reports `{"type":"scene"}` about once per second and after each change, with the digest of the preset whose shaders are ready, the canvas size, the wanted FPS, the most steps it can draw per frame, the queue and late frames. The desktop shows a new preset only after that report. With `overlap=1` in hello, the desktop sends no PCM while `live=1`, unless the projector plays the sound. After 500 ms without a frame the receiver reports `live=0` at once and computes the preset itself. It returns to the desktop frames when three are waiting. The desktop sends one step per frame for a preset that needs more than 20 Mbit/s. If that is still too much, the receiver computes the preset.
+
+The `timing` message has `refresh`, the measured time between two panel refreshes in microseconds. The desktop makes frames for a whole number of refreshes, if that is within 3% of the wanted rate. The Rockchip panel runs at 60.38 Hz, so the video has 30.19 FPS. The receiver releases each video picture for every second refresh. A picture goes to the decoder 160 ms before its time, so that a large one is not late.
+
+A receiver with `titles=1` in its hello accepts `{"type":"title","id":…,"data":…}` before a state. The data is a base64 PNG with white text on a transparent 16:9 canvas. The state field `title` has the same identifier. If it is empty or unknown, the receiver draws `caption` with its own font.
+
+The state field `effect` is the number of effect steps per second (default 60). A 30 FPS projector draws two steps per frame, so effects are as strong as on a monitor. If a preset stays too slow at the lowest resolution, the receiver draws one step. Audio and per-frame code still run for every step.
+
+Every two seconds the receiver sends `{"type":"usage"}` with the CPU load of all cores in percent, the Android thermal status and, if the GPU has a timer, the GPU load. A new connection from the paired computer replaces the old one at once. The desktop retries after one second.
+
+With `overlap=1` a change between native drawing and video has no gap. The desktop starts the encoder in advance and sends `videoWidth` together with the preset. The receiver draws on, fades the first decoded picture in and reports `{"type":"picture","video":640}`. Then the desktop drops the preset. On the way back it keeps sending video until the receiver has drawn the preset and reports `video` 0. The state fields `floor` (lowest automatic quality level) and `moves` (the desktop can take over a slow preset) serve the automatic place. Performance reports add `target` FPS and the `heat` stage. They also carry `gpuUs` and `cpuUs` for each frame, `headroom` (100 is severe throttling, -1 unknown), the `steps` limit and the `screen` width. The state field `start` is the quality level that the desktop predicts for the preset. The state field `line` numbers the lyric line, so that two equal lines both appear. The desktop draws the text into video. The receiver draws it in every other mode.
+
+MediaCodec sends video directly to a SurfaceView. The receiver stops native frame callbacks and PCM visualization while video hides them. It smooths small timing errors at 30 FPS and follows timestamp jumps of 20 ms or more immediately. The Windows encoder repeats headers and an IDR every 15 frames, or 30 with low network use. After critical thermal pressure, dependent frames resume only after the next IDR.
 
 For hardware acceptance, try all three modes, manual and automatic preset changes, pause/resume, a seek, loss of Wi-Fi and projector sleep. Check audio fallback by disconnecting during projector-only playback. Record `adb shell dumpsys meminfo dev.cofob.projector` while idle, after startup and after two hours of cycling. Compare PSS with the intended 30 MiB idle, 80 MiB active and 120 MiB peak targets. Measure on the target GPU before relying on these budgets.
 
@@ -117,4 +133,4 @@ Enable **Connect at startup** to reconnect using the saved address. If the addre
 
 Projection uses the Windows mixer with FFmpeg. Pairing during a track switches to the mixer and restores the playback position and pause state. Press **Ctrl+T** to open the visualizer. The arrow keys step through presets, **B** opens the preset browser and **F** toggles full screen. Mode and preset changes also reach the receiver. **Ctrl+Shift+T** starts an independent local visualizer for a microphone or system audio.
 
-Under **Settings → Projector**, select a local .exe or .ps1 file and save. PowerShell scripts use the normal Windows execution policy. The same three environment variables as on the Mac are available. The projector connection must be enabled for automatic hook execution.
+Under **Settings → Projector**, select a local .exe or .ps1 file and save. PowerShell scripts use the normal Windows execution policy. The environment variables above are available. The projector connection must be enabled for automatic hook execution.

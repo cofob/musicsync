@@ -84,4 +84,14 @@ public final class DisplayProfileTest {
             assertFalse(profile.due(99008000000L, q, true));
         }
     }
+
+    @Test public void automaticRespectsTheFloorOfTheComputer() {
+        DisplayProfile projector = new DisplayProfile("rk3326_rgo", "Projector"), other = new DisplayProfile();
+        assertEquals(0, projector.first(0));
+        assertEquals(1, projector.ceiling(0));
+        assertEquals(2, projector.first(2));
+        assertEquals(2, projector.ceiling(2));
+        assertEquals(1, other.first(0));
+        assertEquals(4, other.ceiling(2));
+    }
 }

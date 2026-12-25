@@ -20,7 +20,7 @@ cp "${RENDERER_OUT:-Android/app/build/swift}/$abi/libMilkDropCore.so" "$runtime/
 cp Renderer/Tests/*.milk "$out/Renderer/Tests/"
 cp -R Sources/MilkDropKit/Resources/Presets "$out/Sources/MilkDropKit/Resources/"
 "$bin/${compiler}30-clang++" -std=c++20 -O2 -Wall -Wextra -IRenderer/ABI/include -IRenderer \
-    Renderer/Tests/GLES.cpp -o "$out/gles-test" -L"$out" -lMilkDropCore -lEGL -lGLESv3 \
+    Renderer/Tests/GLES.cpp Renderer/HLSLParser/Translate.cpp -o "$out/gles-test" -L"$out" -lMilkDropCore -lEGL -lGLESv3 \
     -Wl,-z,max-page-size=16384
 tar -C "$out" -cf "$out.tar" Renderer Sources frames gles-test libMilkDropCore.so libc++_shared.so
 echo "Created $out.tar"

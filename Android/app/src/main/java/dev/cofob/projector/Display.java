@@ -21,15 +21,27 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     static {
         System.loadLibrary("receiver");
     }
-    private static native long create(String textures);
+    private static native void originalShaders(android.content.res.AssetManager assets);
+    private static native long create(String textures, String programs, boolean exact);
     private static native void destroy(long engine);
     private static native void resize(long engine, int w, int h);
-    private static native int load(long engine, String path, double blend, boolean custom, boolean preload);
+    private static native int load(long engine, String path, double blend, boolean custom, boolean preload, boolean remote);
     private static native boolean draw(long engine, short[] samples, boolean limit, int mode, boolean peaks,
-                                       boolean segments, float falloff, float scale, int palette, boolean fast);
+                                       boolean segments, float falloff, float scale, int palette, boolean fast,
+                                       int effect, int steps);
+    static native int sceneVersion();
+    /** GPU time of finished frames since the last call, or -1 when this GPU has no timer. */
+    private static native long gpuTime(long engine);
+    private static native boolean replay(long engine, byte[] frame, int caption, boolean limit, boolean fast);
     private static native void title(long engine, int width, int height, byte[] rgba, double duration);
     static native void spectrum(short[] samples, float[] levels);
 
+    final SceneQueue scenes = new SceneQueue();
+    private volatile SceneQueue.Frame scene;
+    // Wanted frames of the computer that arrived, for the two load windows. UI thread only.
+    private int arrived, windowArrived, sampleArrived;
+    private boolean wasLive;
+    private String sceneFor = "";
     private final DisplayProfile pacing = new DisplayProfile(android.os.Build.DEVICE, android.os.Build.MODEL);
     private final short[] ring = new short[4096], pcm = new short[4096];
     private final Receiver host;
@@ -42,13 +54,42 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private int displayedStyle;
     private volatile String preview = "";
     void prepare(String path) { preview = path; }
+    /** Text that the computer has drawn with its own font. UI thread only. */
+    final TitlePictures titles = new TitlePictures();
     private volatile String wanted = "", failed = "";
     private volatile double blend;
     private volatile boolean active, limit;
+    /** Whether to calculate MilkDrop's picture bit for bit, and what the engine does now (GL thread only). */
+    private volatile boolean exact;
+    private boolean engineExact;
     private volatile int style, palette;
-    private volatile String caption = "";
-    private volatile double titleDuration = 4;
-    private String previousText = "";
+    /** Steps of a MilkDrop effect per second, whatever the frame rate is. */
+    private volatile int effect = 60;
+    /** Presets too heavy for several steps in a frame. They get one, so their effects are weaker. UI thread only. */
+    private final java.util.Set<String> single = new java.util.HashSet<>();
+    private volatile int steps = 4;
+    /** One caption. The GL thread always sees all its parts together. */
+    private static final class Title {
+        final String text;
+        final int line;
+        final boolean wrap;
+        final double seconds;
+        final Bitmap picture;
+        Title(String text, int line, boolean wrap, double seconds, Bitmap picture) {
+            this.text = text;
+            this.line = line;
+            this.wrap = wrap;
+            this.seconds = seconds;
+            this.picture = picture;
+        }
+        boolean same(Title o) {
+            return text.equals(o.text) && line == o.line && wrap == o.wrap && picture == o.picture;
+        }
+    }
+    private static final Title NONE = new Title("", -1, false, 4, null);
+    private volatile Title caption = NONE;
+    private Title previousTitle = NONE;
+    boolean failed() { return !failed.isEmpty(); }
     private volatile float scale = 1;
     private final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
@@ -68,6 +109,23 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private long lastMemoryCheck;
     private int memoryMiB;
     private volatile boolean automatic = true;
+    /** From the computer: the lowest quality for a cool projector, and whether it can take over presets that are too slow. */
+    private int floor;
+    private boolean moves;
+    private int lowest() { return hot || pacing.heat > 0 ? 0 : floor; }
+    int heat() { return Math.max(pacing.heat, hot ? 2 : 0); }
+    // Runs on the UI thread when the wanted picture has been drawn often enough to build up.
+    private volatile Runnable picture;
+    private int pictureFrames;
+    void whenDrawn(Runnable ready) {
+        pictureFrames = 0;
+        picture = ready;
+    }
+    private void pictureReady() {
+        Runnable ready = picture;
+        picture = null;
+        if (ready != null) post(ready);
+    }
     private long windowStart, retryHigher;
     private int windowFrames;
     private long settleUntil;
@@ -115,15 +173,37 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         } catch (NumberFormatException ignored) { /* Retry a transient sensor error. */ }
         applyHeat(now);
     }
+    private volatile long gpuTotal;
+    /** GPU time of all frames until now, or -1 when it is not known. */
+    long gpuNanos() { return gpuTotal; }
+    // Time of the drawing thread. Both sums and the count start again with each report.
+    private volatile long cpuTotal;
+    private long workGpu, workCpu;
+    private int workFrames, start = -1;
+    /** Microseconds for each frame since the last call: graphics or 0 if unknown, and the drawing thread. */
+    long[] work() {
+        long gpu = Math.max(0, gpuTotal), cpu = cpuTotal;
+        int count = completed.get(), drawn = Math.max(1, count - workFrames);
+        long[] result = {Math.max(0, gpu - workGpu) / drawn / 1000, Math.max(0, cpu - workCpu) / drawn / 1000};
+        workGpu = gpu;
+        workCpu = cpu;
+        workFrames = count;
+        return result;
+    }
+    int steps() { return steps; }
+    /** 100 at severe throttling, or -1. The only temperature that an app can read on some projectors. */
+    int headroom() { return Float.isFinite(headroom) ? Math.round(headroom * 100) : -1; }
+    int thermal() { return thermalStatus; }
     int videoHeat() {
         updateTemperature(SystemClock.elapsedRealtime());
-        return Math.max(pacing.heat, hot ? 2 : 0);
+        return heat();
     }
 
-    private void reduce(long now) {
-        learnedCeiling = quality - 1;
+    private void reduce(long now) { reduce(quality - 1, now); }
+    private void reduce(int to, long now) {
+        learnedCeiling = to;
         retryHigher = now + 90000;
-        setQuality(quality - 1);
+        setQuality(to);
     }
     final Classic classic;
 
@@ -177,25 +257,47 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
 
     void configure(JSONObject s, String path) {
         int p = s.optInt("profile", -1);
-        if (p != profile) {
+        int least = p < 0 ? Math.max(0, Math.min(3, s.optInt("floor"))) : 0;
+        moves = s.optBoolean("moves");
+        if (p != profile || least != floor) {
+            boolean fresh = p != profile || quality < least;
             profile = p;
+            floor = least;
             automatic = p < 0;
-            setQuality(automatic ? (pacing.panel30 ? 0 : 1) : Math.min(p, DisplayProfile.NATIVE));
+            // The size that was found for the old floor is still good above the new one.
+            if (fresh) setQuality(automatic ? pacing.first(least) : Math.min(p, DisplayProfile.NATIVE));
         }
         String mode = s.optString("mode", "spectrum");
         boolean milk = mode.equals("milkdrop") && !path.isEmpty();
         limit = s.optBoolean("limit");
         blend = s.optDouble("blend", 0);
+        int begin = automatic ? Math.min(s.optInt("start", -1), DisplayProfile.NATIVE) : -1;
+        boolean another = !path.equals(wanted);
         if (!path.equals(wanted)) {
             failed = "";
             wanted = path;
+            // The last preset was too slow for the size that the computer asks for. This one may not be.
+            if (automatic && begin < 0 && quality < lowest()) setQuality(pacing.first(floor));
             resetStats(blend + 0.5);
         }
+        // The computer has predicted the size for this preset.
+        if (begin >= 0 && (another || begin != start) && quality != begin) {
+            learnedCeiling = Math.max(learnedCeiling, begin);
+            setQuality(begin);
+        }
+        start = begin;
         classic.configure(s, mode.equals("scope"));
+        scenes.enable(milk && s.optInt("scene") == 1);
+        effect = Math.max(30, Math.min(120, s.optInt("effect", 60)));
+        steps = single.contains(wanted) ? 1 : 4;
+        if (!wanted.equals(sceneFor)) scenes.retry();
+        sceneFor = wanted;
         style = milk ? 2 : mode.equals("scope") ? 1 : 0;
         palette = s.optInt("palette", 0);
-        titleDuration = Math.max(2, Math.min(10, s.optDouble("captionSeconds", 4)));
-        caption = milk ? s.optString("caption", "") : "";
+        exact = s.optBoolean("exact", false);
+        caption = !milk ? NONE : new Title(s.optString("caption", ""), s.optInt("line", -1), s.optBoolean("wrap", false),
+            Math.max(2, Math.min(10, s.optDouble("captionSeconds", 4))), titles.get(s.optString("title", "")));
+        reportScene();
         if (!active) {
             // Exclude only the initial EGL creation and shader compile, never a live transition.
             settleUntil = SystemClock.elapsedRealtime() + 750;
@@ -249,30 +351,83 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         return (int) Math.round(1000 / Math.max(24, hz) + Math.min(60, drawMs));
     }
 
+    int goal() {
+        float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
+        return pacing.rate(hz, hot);
+    }
+    void reportScene() {
+        if (width > 0 && height > 0) host.sceneReport(current, width, height, goal(), steps);
+    }
+
     void tick(long vsync) {
         updateTemperature(SystemClock.elapsedRealtime());
         // Short window includes blends and swap stalls ignored by the slower telemetry.
-        if (automatic && active && quality > 0 && failed.isEmpty()) {
+        if (automatic && active && quality > lowest() && failed.isEmpty()) {
             long now = SystemClock.elapsedRealtime();
             int count = completed.get();
             if (now < settleUntil || windowStart == 0 || now - windowStart > 1000) {
                 windowStart = now;
                 windowFrames = count;
+                windowArrived = arrived;
             } else if (now - windowStart >= (pacing.panel30 ? 500 : 350)) {
                 float hz = getDisplay() == null ? 60 : getDisplay().getRefreshRate();
-                if (DisplayProfile.missesBudget(count-windowFrames, now-windowStart, pacing.goal(hz)))
+                int drawn = count - windowFrames;
+                if (scenes.live()) drawn = SceneQueue.load(drawn, arrived-windowArrived, Math.round(pacing.goal(hz)*(now-windowStart)/1000));
+                if (DisplayProfile.missesBudget(drawn, now-windowStart, pacing.goal(hz)))
                     reduce(now);
                 windowStart = now;
                 windowFrames = count;
+                windowArrived = arrived;
             }
         }
+        rescue();
         if (!pacing.due(vsync, quality, hot)) return;
         if (active && failed.isEmpty()) {
+            if (scenes.enabled()) {
+                long now = SystemClock.elapsedRealtime();
+                SceneQueue.Frame next = scenes.take(now + renderDelay(), now);
+                if (scenes.live() != wasLive) {
+                    // The wait for the missing frames is not the preset's fault.
+                    wasLive = !wasLive;
+                    windowStart = sampleStart = slowSince = rescueStart = 0;
+                    // The computer sends no sound for the picture while its frames arrive.
+                    reportScene();
+                }
+                if (next == null && scenes.live()) return;
+                if (next != null) arrived++;
+                scene = next;
+            } else scene = null;
             requested = vsync;
             requestRender();
         }
         else
             classic.invalidate();
+    }
+
+    private long rescueStart;
+    private int rescueFrames, rescueArrived;
+    /** Far below the target: say so after one second, and draw smaller until the computer has taken over. */
+    private void rescue() {
+        long now = SystemClock.elapsedRealtime();
+        int count = completed.get();
+        if (!moves || !active || !failed.isEmpty() || style != 2 || !current.equals(wanted) || heat() > 0) {
+            rescueStart = 0;
+            return;
+        }
+        if (rescueStart == 0) {
+            rescueStart = now;
+            rescueFrames = count;
+            rescueArrived = arrived;
+            return;
+        }
+        if (now - rescueStart < 1200) return;
+        int fps = (int) ((count - rescueFrames) * 1000L / (now - rescueStart));
+        // Frames missing on the network say nothing about this device.
+        if (scenes.live()) fps = SceneQueue.load(count - rescueFrames, arrived - rescueArrived, goal());
+        rescueStart = 0;
+        if (fps * 3 >= goal()) return;
+        host.report(fps, width, true, false, memoryMiB, thermalStatus);
+        if (automatic && quality > 0) reduce(0, now);
     }
 
     void measure() {
@@ -282,11 +437,15 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (sampleStart == 0) {
             sampleStart = now;
             frames.set(0);
+            sampleArrived = arrived;
             return;
         }
         if (dt < 950)
             return;
-        int fps = Math.round(frames.getAndSet(0) * 1000f / dt);
+        int fps = Math.round(frames.getAndSet(0) * 1000f / dt), shown = fps;
+        // Frames missing on the network say nothing about this device.
+        if (scenes.live()) fps = SceneQueue.load(Math.round(fps * dt / 1000f), arrived - sampleArrived, goal());
+        sampleArrived = arrived;
         sampleStart = now;
         // Some projector firmware has no thermal HAL. Keep FPS control independent.
         if (now >= nextHeadroom) {
@@ -307,16 +466,23 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             goodSince = 0;
         else if (goodSince == 0)
             goodSince = now;
-        boolean heavy = slow && !limited && now >= warmupUntil && (!automatic || quality == 0)
+        boolean heavy = slow && !limited && now >= warmupUntil && (!automatic || quality <= lowest())
             && now - slowSince >= (automatic ? 2000 : 5000);
+        if (heavy && !moves && style == 2 && steps > 1 && effect > goal()) {
+            single.add(wanted);
+            steps = 1;
+            slowSince = 0;
+            heavy = false;
+            reportScene();
+        }
         if (now - lastMemoryCheck > 15000) {
             lastMemoryCheck = now;
             memoryMiB = (int) (android.os.Debug.getPss() / 1024);
         }
-        host.report(fps, width, heavy, false, memoryMiB, thermalStatus);
-        if (automatic && (DisplayProfile.overloaded(quality, goal, fps) || hot) && quality > 0)
+        host.report(shown, width, heavy, false, memoryMiB, thermalStatus);
+        if (automatic && (DisplayProfile.overloaded(quality, goal, fps) || hot) && quality > lowest())
             reduce(now);
-        else if (automatic && !hot && pacing.heat == 0 && !temperatureUnavailable && goodSince > 0 && now - goodSince > 20000 && quality < (pacing.panel30 ? 1 : 4)
+        else if (automatic && !hot && pacing.heat == 0 && !temperatureUnavailable && goodSince > 0 && now - goodSince > 20000 && quality < (start >= 0 ? start : pacing.ceiling(floor))
             && (quality < learnedCeiling || now >= retryHigher)
             && (width < getWidth() || height < getHeight()))
             setQuality(quality + 1);
@@ -335,6 +501,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         height = h;
         GLES30.glViewport(0, 0, w, h);
         if (engine != 0) resize(engine, w, h);
+        post(this::reportScene);
     }
     private void release() {
         if (engine != 0)
@@ -342,36 +509,35 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         engine = 0;
         current = "";
         displayedStyle = 0;
-        previousText = "";
+        previousTitle = NONE;
     }
 
     // Only the text mask is rasterized on Android. Motion and feedback use
     // MilkDropKit's title mesh and the same timing as the Metal renderer.
     private void updateTitle() {
-        String text = caption;
-        if (text.equals(previousText)) return;
-        previousText = text;
-        if (text.isEmpty()) {
+        Title next = caption;
+        if (next.same(previousTitle)) return;
+        previousTitle = next;
+        if (next.text.isEmpty()) {
             title(engine, 0, 0, null, 0);
             return;
         }
         double ratio = Math.min(1, 1536.0 / Math.max(width, height));
         int w = Math.max(16, (int) (width * ratio)), h = Math.max(16, (int) (height * ratio));
-        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        android.text.TextPaint ink = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
-        ink.setTypeface(Typeface.create(Typeface.SERIF, Typeface.ITALIC));
-        ink.setColor(Color.WHITE);
-        ink.setTextSize(Math.max(6, w / 16f));
-        ink.setTextAlign(Paint.Align.CENTER);
-        String line = android.text.TextUtils.ellipsize(text, ink, w, android.text.TextUtils.TruncateAt.END).toString();
-        new Canvas(bitmap).drawText(line, w * .5f, h * .5f, ink);
+        Bitmap bitmap = next.picture != null ? TitleImage.fit(w, h, next.picture) : TitleImage.draw(w, h, next.text, next.wrap);
         ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
         bitmap.copyPixelsToBuffer(pixels);
         bitmap.recycle();
-        title(engine, w, h, pixels.array(), titleDuration);
+        // The computer sends its own title animation. It only needs this picture.
+        title(engine, w, h, pixels.array(), scenes.live() ? 0 : next.seconds);
     }
     @Override
     public void onDrawFrame(GL10 gl) {
+        long began = android.os.Debug.threadCpuTimeNanos();
+        drawFrame();
+        cpuTotal += android.os.Debug.threadCpuTimeNanos() - began;
+    }
+    private void drawFrame() {
         if (!active) {
             release();
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
@@ -379,11 +545,16 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         String next = wanted;
         if (width <= 0 || height <= 0) return;
+        if (engine != 0 && exact != engineExact) release();
         if (engine == 0) {
-            engine = create(new File(host.getFilesDir(), "textures").getPath());
+            engineExact = exact;
+            originalShaders(host.getAssets());
+            engine = create(new File(host.getFilesDir(), "textures").getPath(), new File(host.getCacheDir(), "programs").getPath(), engineExact);
             if (engine != 0) resize(engine, width, height);
         }
         long request = requested;
+        SceneQueue.Frame computed = scene;
+        scene = null;
         copy(pcm);
         int mode = style;
         // Continue animating the previous mode while the shared EGL worker
@@ -392,25 +563,31 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         if (engine != 0 && mode == 2 && !current.equals(next)) {
             double duration = current.isEmpty() ? 0 : blend;
             if (automatic && quality <= 1) duration = Math.min(duration, quality == 0 ? .25 : .65);
-            prepared = load(engine, next, duration, new File(next + ".textures").isDirectory(), false);
+            prepared = load(engine, next, duration, new File(next + ".textures").isDirectory(), false, scenes.live());
             if (prepared == 0) mode = displayedStyle;
         }
         String upcoming = preview;
         if (engine != 0 && mode == 2 && prepared > 0 && !upcoming.isEmpty() && !upcoming.equals(next)) {
-            int result = load(engine, upcoming, 0, new File(upcoming + ".textures").isDirectory(), true);
+            int result = load(engine, upcoming, 0, new File(upcoming + ".textures").isDirectory(), true, false);
             if (result != 0 && preview.equals(upcoming)) {
                 preview = "";
                 post(() -> host.prepared(upcoming, result > 0));
             }
         }
         if (engine != 0 && prepared > 0) updateTitle();
-        if (engine == 0 || prepared < 0
-            || !draw(engine, pcm, limit, mode, classic.caps, classic.segmented, classic.fall, scale, palette, automatic && quality <= 2)) {
+        // A frame for presets that are not here any more is rare. Compute that one.
+        boolean drawn = engine != 0 && prepared >= 0 && computed != null && mode == 2
+            && replay(engine, computed.bytes, previousTitle.text.isEmpty() ? 0 : SceneQueue.name(previousTitle.text), limit, automatic && quality <= 2);
+        if (computed != null) scenes.drawn(drawn);
+        if (!drawn && (engine == 0 || prepared < 0
+            || !draw(engine, pcm, limit, mode, classic.caps, classic.segmented, classic.fall, scale, palette, !engineExact && automatic && quality <= 2, effect, steps))) {
             release();
             failed = next;
+            pictureReady();
             post(() -> {
                 if (next.equals(wanted)) {
                     classic.setVisibility(VISIBLE);
+                    host.presetFailed();
                     host.report(0, width, false, true, memoryMiB, 0);
                 }
             });
@@ -418,7 +595,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         if (prepared > 0) {
             displayedStyle = mode;
-            current = mode == 2 ? next : "";
+            String ready = mode == 2 ? next : "";
+            if (!current.equals(ready)) {
+                current = ready;
+                post(this::reportScene);
+            }
+            if (picture != null && ++pictureFrames >= 20) pictureReady();
         }
         if (request != 0) {
             if (presentation && !EGLExt.eglPresentationTimeANDROID(EGL14.eglGetCurrentDisplay(),
@@ -427,6 +609,8 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             double elapsed = (System.nanoTime() - request) / 1e6;
             if (elapsed > 0 && elapsed < 100) drawMs += (elapsed - drawMs) / 8;
         }
+        long gpu = gpuTime(engine);
+        gpuTotal = gpu < 0 ? -1 : Math.max(0, gpuTotal) + gpu;
         frames.incrementAndGet();
         completed.incrementAndGet();
     }

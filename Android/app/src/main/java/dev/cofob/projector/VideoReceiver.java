@@ -16,6 +16,8 @@ final class VideoReceiver extends SurfaceView implements SurfaceHolder.Callback 
     private volatile Session active;
     private int width;
     volatile int heat;
+    private float alpha;
+    private android.animation.ValueAnimator fade;
     private final Object decoderLock = new Object();
     VideoReceiver(Receiver host) {
         super(host);
@@ -25,12 +27,45 @@ final class VideoReceiver extends SurfaceView implements SurfaceHolder.Callback 
         getHolder().addCallback(this);
         setVisibility(GONE);
     }
+    /** Another size keeps the last picture. The first video stays transparent until its picture is there. */
     void configure(int requested) {
         if (width == requested) return;
         stop();
+        if (width == 0 || requested == 0) {
+            if (fade != null) fade.cancel();
+            alpha = 0;
+        }
         width = requested;
         setVisibility(width == 0 ? GONE : VISIBLE);
         if (width != 0) start(getHolder().getSurface());
+    }
+    int streams() { return width; }
+    boolean visible() { return width != 0 && alpha > 0; }
+    /** Mixes the video with the picture below it. UI thread only. */
+    void fade(boolean in, Runnable end) {
+        if (fade != null) fade.cancel();
+        float to = in ? 1 : 0;
+        fade = android.animation.ValueAnimator.ofFloat(alpha, to);
+        fade.setDuration((long) (FADE * Math.abs(to - alpha)));
+        fade.setInterpolator(null);
+        fade.addUpdateListener(a -> {
+            alpha = (float) a.getAnimatedValue();
+            applyAlpha();
+        });
+        fade.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+            @Override public void onAnimationCancel(android.animation.Animator a) { cancelled = true; }
+            @Override public void onAnimationEnd(android.animation.Animator a) { if (!cancelled) end.run(); }
+        });
+        fade.start();
+    }
+    private static final int FADE = 450;
+    private void applyAlpha() {
+        android.view.SurfaceControl layer = getSurfaceControl();
+        if (layer == null || !layer.isValid()) return;
+        try (android.view.SurfaceControl.Transaction change = new android.view.SurfaceControl.Transaction()) {
+            change.setAlpha(layer, alpha).apply();
+        }
     }
     void submit(byte[] frame,long at) {
         Session s = active;
@@ -46,7 +81,10 @@ final class VideoReceiver extends SurfaceView implements SurfaceHolder.Callback 
         active = new Session(texture,width);
         active.start();
     }
-    public void surfaceCreated(SurfaceHolder holder) { start(holder.getSurface()); }
+    public void surfaceCreated(SurfaceHolder holder) {
+        applyAlpha();
+        start(holder.getSurface());
+    }
     public void surfaceDestroyed(SurfaceHolder holder) { stop(); }
     public void surfaceChanged(SurfaceHolder holder,int format,int w,int h) {}
 
@@ -69,16 +107,34 @@ final class VideoReceiver extends SurfaceView implements SurfaceHolder.Callback 
         }
     }
 
-    // The encoder targets 30 FPS, but Windows wake-ups jitter by several ms.
-    // Smooth only short deviations and immediately follow a real timeline jump.
+    /** Milliseconds before its time that a picture goes to the decoder. One large picture takes longer than a frame,
+     * and a picture that comes out late is lost, because the next one is already due. */
+    static final int AHEAD = 160;
+
+    // Smooth short deviations and follow a real jump of the time line at once. Then keep to every second refresh
+    // (or as many as 30 FPS need) until the time line is most of a refresh away. A time close to a refresh
+    // would otherwise fall on either side of it.
     static final class Cadence {
-        private long previous;
+        /** A lost picture does not end the rhythm. After more of them the time line starts again. */
+        private static final int LOST = 3;
+        private static final double FRAME = 33_333_333;
+        private final RefreshClock refresh;
+        private long previous, shown;
+        Cadence(RefreshClock refresh) { this.refresh = refresh; }
         long present(long targetNs) {
-            long expected = previous + 33_333_333L;
+            double period = refresh.period();
+            double step = period == 0 ? FRAME : Math.max(1, Math.round(FRAME / period)) * period;
+            long passed = Math.max(1, Math.round((targetNs - previous) / step));
+            if (previous == 0 || passed > LOST + 1) passed = 1;
+            long expected = previous + Math.round(passed * step);
             long error = targetNs - expected;
             if (previous == 0 || Math.abs(error) >= 20_000_000L) previous = targetNs;
             else previous = expected + error / 12;
-            return previous;
+            if (period == 0) return previous;
+            long next = shown == 0 ? 0 : refresh.nearest(shown + Math.round(passed * step));
+            shown = Math.abs(previous - next) <= .75 * period ? next : refresh.nearest(previous);
+            // The compositor shows a picture at the first refresh after its time.
+            return shown - Math.round(period / 2);
         }
     }
 
@@ -127,13 +183,15 @@ final class VideoReceiver extends SurfaceView implements SurfaceHolder.Callback 
                 long report = SystemClock.elapsedRealtime();
                 int frames = 0;
                 Packet data = null;
-                int missed = 0;
+                boolean shown = false;
+                int missed = 0, behind = 0;
+                long reserve = Long.MAX_VALUE;
                 long lastPresentedUs = -1;
-                Cadence cadence = new Cadence();
+                Cadence cadence = new Cadence(host.refresh);
                 long lastFrame = report;
                 while (active == this && !isInterrupted()) {
                     if (data == null) data = queue.poll(20,TimeUnit.MILLISECONDS);
-                    long wait = data == null ? 0 : data.at-SystemClock.elapsedRealtime()-65;
+                    long wait = data == null ? 0 : data.at-SystemClock.elapsedRealtime()-AHEAD;
                     if (wait > 0) Thread.sleep(Math.min(wait,25));
                     else if (data != null) {
                         int slot = codec.dequeueInputBuffer(2000);
@@ -164,15 +222,25 @@ final class VideoReceiver extends SurfaceView implements SurfaceHolder.Callback 
                         lastPresentedUs = info.presentationTimeUs;
                         long nowNs = System.nanoTime();
                         long targetNs = nowNs + delay*1_000_000L;
-                        codec.releaseOutputBuffer(index,Math.max(nowNs,cadence.present(targetNs)));
+                        long presentNs = cadence.present(targetNs);
+                        reserve = Math.min(reserve,(presentNs-nowNs)/1_000_000L);
+                        if (presentNs < nowNs) behind++;
+                        codec.releaseOutputBuffer(index,Math.max(nowNs,presentNs));
                         lastFrame = SystemClock.elapsedRealtime();
                         frames++;
+                        if (!shown) {
+                            shown = true;
+                            // Two refreshes of the panel after the time of the first picture.
+                            postDelayed(() -> { if (active == this) host.videoStarted(w); }, Math.max(0,delay)+66);
+                        }
                         if (lastFrame-report >= 2000) {
                             int fps = Math.round(frames*1000f/(lastFrame-report));
                             frames = 0;
                             report = lastFrame;
                             int queued = queue.size(), late = missed;
-                            missed = 0;
+                            android.util.Log.i("MusicSync.Video",fps+" FPS, "+queued+" queued, "+late+" dropped, "+behind+" late, reserve "+reserve+" ms");
+                            missed = behind = 0;
+                            reserve = Long.MAX_VALUE;
                             post(() -> { if (active == this) host.videoReport(w,fps,queued,late); });
                         }
                     }

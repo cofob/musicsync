@@ -1,5 +1,7 @@
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
 #include <jni.h>
+#include <android/asset_manager_jni.h>
 #include <android/imagedecoder.h>
 #include <android/bitmap.h>
 #include <android/log.h>
@@ -9,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstring>
+#include <utility>
 #include <memory>
 #include <string>
 
@@ -48,6 +52,54 @@ gles::ImagePtr decode(const fs::path& path) {
     return image;
 }
 
+/// GPU time of whole frames. Results arrive some frames later and nothing waits for them.
+struct GpuTimer {
+    static constexpr unsigned size = 8;
+    PFNGLBEGINQUERYEXTPROC start = nullptr;
+    PFNGLENDQUERYEXTPROC stop = nullptr;
+    PFNGLGETQUERYOBJECTUI64VEXTPROC result = nullptr;
+    GLuint queries[size]{};
+    unsigned head = 0, tail = 0;
+    bool open = false;
+    int64_t total = 0;
+    void initialize() {
+        const auto* names = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+        if (!names || !strstr(names, "GL_EXT_disjoint_timer_query")) return;
+        start = reinterpret_cast<PFNGLBEGINQUERYEXTPROC>(eglGetProcAddress("glBeginQueryEXT"));
+        stop = reinterpret_cast<PFNGLENDQUERYEXTPROC>(eglGetProcAddress("glEndQueryEXT"));
+        result = reinterpret_cast<PFNGLGETQUERYOBJECTUI64VEXTPROC>(eglGetProcAddress("glGetQueryObjectui64vEXT"));
+        if (supported()) glGenQueries(size, queries);
+        while (glGetError() != GL_NO_ERROR) {}
+    }
+    bool supported() const { return start && stop && result; }
+    void begin() {
+        if (!supported() || head - tail == size) return;
+        start(GL_TIME_ELAPSED_EXT, queries[head % size]);
+        open = true;
+    }
+    void end() {
+        if (open) { stop(GL_TIME_ELAPSED_EXT); ++head; }
+        open = false;
+        for (; tail != head; ++tail) {
+            GLuint ready = 0;
+            glGetQueryObjectuiv(queries[tail % size], GL_QUERY_RESULT_AVAILABLE, &ready);
+            if (!ready) break;
+            GLuint64 time = 0;
+            result(queries[tail % size], GL_QUERY_RESULT, &time);
+            if (time < 1'000'000'000) total += int64_t(time);
+        }
+        // An error here would look like a failed frame.
+        if (glGetError() != GL_NO_ERROR) start = nullptr;
+    }
+    int64_t take() { return supported() ? std::exchange(total, 0) : -1; }
+    ~GpuTimer() { if (queries[0]) glDeleteQueries(size, queries); }
+};
+struct Timed {
+    GpuTimer& timer;
+    explicit Timed(GpuTimer& t) : timer(t) { timer.begin(); }
+    ~Timed() { timer.end(); }
+};
+
 struct Engine {
     gles::GPU gpu;
     gles::Engine scene{gpu};
@@ -55,10 +107,13 @@ struct Engine {
     Textures assets;
     int width = 0, height = 0;
     float stereo[4096]{};
+    std::vector<uint8_t> packet;
+    GpuTimer timer;
     explicit Engine(const std::string& path) {
         assets.add(path);
         gpu.initialize();
         scene.initialize(0, 8192);
+        timer.initialize();
     }
 };
 
@@ -120,8 +175,25 @@ JNI(void) METHOD(spectrum)(JNIEnv* e, jclass, jshortArray pcm, jfloatArray bands
     e->ReleaseFloatArrayElements(bands, out, 0);
     e->ReleaseShortArrayElements(pcm, input, JNI_ABORT);
 }
-JNI(jlong) METHOD(create)(JNIEnv* e, jclass, jstring path) {
-    try { return reinterpret_cast<jlong>(new Engine(pathString(e, path))); }
+/// The shaders of known presets as the original's compiler made them. Without them the text of a preset is translated.
+JNI(void) METHOD(originalShaders)(JNIEnv* e, jclass, jobject manager) {
+    static const bool ready = [&] {
+        // Both stay open for the life of the process, because the bytes are a map of the package.
+        auto* assets = AAssetManager_fromJava(e, e->NewGlobalRef(manager));
+        auto* file = assets ? AAssetManager_open(assets, "OriginalShaders.bin", AASSET_MODE_BUFFER) : nullptr;
+        const auto* bytes = file ? static_cast<const uint8_t*>(AAsset_getBuffer(file)) : nullptr;
+        return bytes && md_original_shaders(bytes, intptr_t(AAsset_getLength64(file)));
+    }();
+    if (!ready) report("OriginalShaders.bin is missing or damaged");
+}
+/// `exact`: the shaders calculate the picture of the original on any GPU, which is slow. `programs`: the folder of the linked
+/// programs, which the system may empty. One engine exists at a time.
+JNI(jlong) METHOD(create)(JNIEnv* e, jclass, jstring path, jstring programs, jboolean exact) {
+    gles::fixed::use(exact);
+    try {
+        gles::programs::use(pathString(e, programs));
+        return reinterpret_cast<jlong>(new Engine(pathString(e, path)));
+    }
     catch (const std::exception& ex) { report(ex.what()); return 0; }
 }
 JNI(void) METHOD(destroy)(JNIEnv*, jclass, jlong ptr) {
@@ -132,13 +204,13 @@ JNI(void) METHOD(resize)(JNIEnv*, jclass, jlong ptr, jint w, jint h) {
     engine->width = w;
     engine->height = h;
 }
-JNI(jint) METHOD(load)(JNIEnv* e, jclass, jlong ptr, jstring path, jdouble blend, jboolean custom, jboolean preload) {
+JNI(jint) METHOD(load)(JNIEnv* e, jclass, jlong ptr, jstring path, jdouble blend, jboolean custom, jboolean preload, jboolean remote) {
     try {
         auto* engine = reinterpret_cast<Engine*>(ptr);
         auto file = pathString(e, path);
         auto folders = engine->assets;
         if (custom) folders.add(file + ".textures");
-        auto status = engine->compiler.poll(engine->scene,file,blend,folders,decode,preload);
+        auto status = engine->compiler.poll(engine->scene,file,blend,folders,decode,preload,remote);
         if (status && !engine->compiler.log.empty()) report(engine->compiler.log.c_str());
         return status;
     } catch (const std::exception& ex) { report(ex.what()); return -1; }
@@ -157,13 +229,15 @@ JNI(void) METHOD(title)(JNIEnv* e, jclass, jlong ptr, jint w, jint h, jbyteArray
     } catch (const std::exception& ex) { report(ex.what()); }
 }
 JNI(jboolean) METHOD(draw)(JNIEnv* e, jclass, jlong ptr, jshortArray pcm, jboolean limit,
-                          jint style, jboolean peaks, jboolean segments, jfloat falloff, jfloat scale, jint palette, jboolean fast) {
+                          jint style, jboolean peaks, jboolean segments, jfloat falloff, jfloat scale, jint palette, jboolean fast,
+                          jint effect, jint steps) {
     auto* engine = reinterpret_cast<Engine*>(ptr);
     if (!engine || !pcm || e->GetArrayLength(pcm) < 4096) return false;
     jshort samples[4096];
     e->GetShortArrayRegion(pcm, 0, 4096, samples);
     for (int i = 0; i < 4096; ++i) engine->stereo[i] = samples[i] / 32768.f;
     try {
+        Timed timed(engine->timer);
         if (style != 2) {
             MDClassic config{style,peaks,segments,limit,palette,falloff,scale};
             return engine->scene.classic(engine->stereo,engine->width,engine->height,48000,seconds(),config)
@@ -171,7 +245,25 @@ JNI(jboolean) METHOD(draw)(JNIEnv* e, jclass, jlong ptr, jshortArray pcm, jboole
         }
         engine->gpu.fastFeedback = fast;
         engine->gpu.limitBrightness(limit);
-        if (!engine->scene.render(engine->stereo, engine->width, engine->height, 48000, seconds(), true)) return false;
+        if (!engine->scene.render(engine->stereo, engine->width, engine->height, 48000, seconds(), {double(effect), steps})) return false;
         return glGetError() == GL_NO_ERROR;
     } catch (const std::exception& ex) { report(ex.what()); return false; }
 }
+JNI(jboolean) METHOD(replay)(JNIEnv* e, jclass, jlong ptr, jbyteArray frame, jint caption, jboolean limit, jboolean fast) {
+    auto* engine = reinterpret_cast<Engine*>(ptr);
+    const auto length = frame ? e->GetArrayLength(frame) : 0;
+    if (!engine || length < 1 || length > 384 * 1024) return false;
+    engine->packet.resize(size_t(length));
+    e->GetByteArrayRegion(frame, 0, length, reinterpret_cast<jbyte*>(engine->packet.data()));
+    try {
+        Timed timed(engine->timer);
+        engine->gpu.fastFeedback = fast;
+        engine->gpu.limitBrightness(limit);
+        return engine->scene.replay(engine->packet.data(), length, engine->width, engine->height, uint32_t(caption), seconds())
+            && glGetError() == GL_NO_ERROR;
+    } catch (const std::exception& ex) { report(ex.what()); return false; }
+}
+JNI(jlong) METHOD(gpuTime)(JNIEnv*, jclass, jlong ptr) {
+    return ptr ? reinterpret_cast<Engine*>(ptr)->timer.take() : -1;
+}
+JNI(jint) METHOD(sceneVersion)(JNIEnv*, jclass) { return md_scene_version(); }

@@ -20,25 +20,95 @@ public final class Receiver extends Activity {
     private Display display;
     private VideoReceiver video;
     private int videoWidth;
+    /** What the computer needs to compute the next frames. id is the preset whose shaders are ready. */
+    void sceneReport(String path, int width, int height, int fps, int steps) {
+        if (socket == null || !display.scenes.enabled()) return;
+        String id = path.isEmpty() ? "" : new File(path).getName().replace(".milk","");
+        socket.send(new JSONObjectBuilder().add("type","scene").add("id",id).add("width",width).add("height",height)
+            .add("fps",fps).add("steps",steps).add("live",display.scenes.live() ? 1 : 0).add("queued",display.scenes.size()).add("late",display.scenes.late()).toString());
+    }
     void videoReport(int width,int fps,int queued,int late) {
         video.heat = display.videoHeat();
         if (socket != null && videoWidth == width)
-            socket.send(new JSONObjectBuilder().add("type","avc").add("width",width).add("fps",fps).add("queued",queued).add("late",late).toString());
+            socket.send(new JSONObjectBuilder().add("type","avc").add("width",width).add("fps",fps).add("queued",queued).add("late",late).add("heat",display.heat()).toString());
     }
+    // The video hides this device's own picture, which is not drawn then.
+    private boolean covered;
+    // The video is no longer wanted, but stays until the own picture is ready.
+    private boolean leaving;
+    private final Runnable uncover = this::uncover;
     private void setVideo(int width) {
         if (videoWidth == width) return;
         videoWidth = width;
         if (width != 0) {
+            leaving = false;
+            ui.removeCallbacks(uncover);
             video.heat = display.videoHeat();
+            boolean running = video.visible() && video.streams() == width;
+            // The own picture stays on screen and in motion until videoStarted().
+            video.configure(width);
+            if (running) videoStarted(width);
+        } else if (video.visible() && (playing || animatingPause)) {
+            leaving = true;
+            draw(true);
+            display.resetStats(4);
+            // A preset that never arrives must not keep the video for ever.
+            ui.postDelayed(uncover, 10000);
+        } else closeVideo();
+    }
+    /** The first picture of the stream is in its layer. */
+    void videoStarted(int width) {
+        if (videoWidth != width) return;
+        video.fade(true, () -> {
+            if (videoWidth != width) return;
+            draw(false);
+            shown(width);
+        });
+    }
+    private void uncover() {
+        if (!leaving) return;
+        ui.removeCallbacks(uncover);
+        video.fade(false, () -> { if (leaving) closeVideo(); });
+    }
+    private void closeVideo() {
+        leaving = false;
+        ui.removeCallbacks(uncover);
+        video.configure(0);
+        draw(true);
+        shown(0);
+    }
+    // MediaCodec schedules its own output. No UI vsync callbacks while the video hides the picture.
+    private void draw(boolean own) {
+        if (covered != own) return;
+        covered = !own;
+        playout.visualize(own);
+        Choreographer.getInstance().removeFrameCallback(frame);
+        ui.removeCallbacks(watchRefresh);
+        if (own) {
+            lastPacket = SystemClock.elapsedRealtime();
+            if (playing || animatingPause) Choreographer.getInstance().postFrameCallback(frame);
+        } else {
             display.prepare("");
             display.stopRendering();
+            watchRefresh.run();
         }
-        video.configure(width);
-        playout.visualize(width == 0);
-        // MediaCodec schedules its own output. No UI vsync callbacks in video mode.
-        Choreographer.getInstance().removeFrameCallback(frame);
-        if (width == 0 && (playing || animatingPause))
-            Choreographer.getInstance().postFrameCallback(frame);
+    }
+    /** For the video, which has no frame callbacks of its own. */
+    final RefreshClock refresh = new RefreshClock();
+    private void refreshed(long vsync) {
+        android.view.Display panel = display.getDisplay();
+        if (panel != null) refresh.sample(vsync, panel.getRefreshRate());
+    }
+    private final Choreographer.FrameCallback refreshed = this::refreshed;
+    private final Runnable watchRefresh = new Runnable() {
+        public void run() {
+            if (!covered) return;
+            Choreographer.getInstance().postFrameCallback(refreshed);
+            ui.postDelayed(this, 500);
+        }
+    };
+    private void shown(int width) {
+        if (socket != null) socket.send(new JSONObjectBuilder().add("type","picture").add("video",width).toString());
     }
     private TextView overlay, status;
     private Button forget;
@@ -73,6 +143,7 @@ public final class Receiver extends Activity {
         Choreographer.getInstance().removeFrameCallback(this.frame);
         display.stopRendering();
         setVideo(0);
+        if (leaving) closeVideo();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     };
 
@@ -119,7 +190,7 @@ public final class Receiver extends Activity {
             .setMessage("Playback will stop. You can then pair another computer.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Forget", (dialog, which) -> {
-                prefs.edit().remove("desktopPin").remove("desktopName").apply();
+                prefs.edit().remove("desktopId").remove("desktopName").apply();
                 disconnect();
                 waiting();
             }).show());
@@ -129,6 +200,9 @@ public final class Receiver extends Activity {
         root.addView(scroll,
             new FrameLayout.LayoutParams(
                 Math.min(getResources().getDisplayMetrics().widthPixels, 880), -2, Gravity.CENTER));
+        // Android covers a focused view with a translucent white. These fill the screen, so black would turn gray.
+        root.setDefaultFocusHighlightEnabled(false);
+        scroll.setDefaultFocusHighlightEnabled(false);
         setContentView(root);
         root.setOnClickListener(v -> options());
         discovery = getSystemService(NsdManager.class);
@@ -251,7 +325,7 @@ public final class Receiver extends Activity {
         status.setText("MusicSync   •   " + Build.MODEL + "\n" +
             (name.isEmpty() ? "Open Settings → Projector on your computer.\nChoose this device and compare the code."
                             : "Waiting for " + name) + "\n" + address);
-        forget.setVisibility(prefs.contains("desktopPin") ? View.VISIBLE : View.GONE);
+        forget.setVisibility(prefs.contains("desktopId") ? View.VISIBLE : View.GONE);
         form.setVisibility(View.VISIBLE);
     }
 
@@ -296,7 +370,7 @@ public final class Receiver extends Activity {
     private void startReceiver() {
         if (!running || station != null || listener != null) return;
         final class Callbacks implements ProjectorListener.Events {
-            final ProjectorListener owner = new ProjectorListener(this);
+            final ProjectorListener owner = new ProjectorListener(identity(), Display.sceneVersion(), this);
             public void listening() {
                 String hosts = addresses();
                 ui.post(() -> {
@@ -312,15 +386,15 @@ public final class Receiver extends Activity {
                     listener = null;
                     status.setText("Unable to start projector. Retrying…");
                     form.setVisibility(View.VISIBLE);
-                    ui.postDelayed(restart, 5000);
+                    ui.postDelayed(restart, 1000);
                 });
             }
-            public void request(ProjectorListener.Link link, String name, String pin, String code) {
+            public void request(ProjectorListener.Link link, String name, String id, String code) {
                 ui.post(() -> {
                     if (listener != owner) { link.decide(false); return; }
-                    String saved = prefs.getString("desktopPin", "");
+                    String saved = prefs.getString("desktopId", "");
                     if (!saved.isEmpty()) {
-                        if (saved.equals(pin)) accept(link, prefs.getString("desktopName", name), pin);
+                        if (saved.equals(id)) accept(link, prefs.getString("desktopName", name), id);
                         else link.decide(false);
                         return;
                     }
@@ -329,9 +403,9 @@ public final class Receiver extends Activity {
                     confirmation = new AlertDialog.Builder(Receiver.this)
                         .setTitle("Pair with " + name + "?")
                         .setMessage("Allow only if your computer shows this code\n\n" +
-                            code.substring(0,4) + "  " + code.substring(4,8) + "  " + code.substring(8))
+                            code.substring(0,3) + " " + code.substring(3))
                         .setNegativeButton("Reject", (d, w) -> reject(link))
-                        .setPositiveButton("Allow", (d, w) -> accept(link, name, pin))
+                        .setPositiveButton("Allow", (d, w) -> accept(link, name, id))
                         .setOnCancelListener(d -> reject(link)).show();
                     confirmation.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
                 });
@@ -347,11 +421,19 @@ public final class Receiver extends Activity {
                 long arrival = SystemClock.elapsedRealtime();
                 if ("asset".equals(msg.optString("type"))) savePreset(msg);
                 if ("ping".equals(msg.optString("type"))) { link.send("{\"type\":\"pong\"}"); return; }
-                ui.post(() -> { if (socket == link) receive(msg, arrival); });
+                android.graphics.Bitmap title = "title".equals(msg.optString("type")) ? TitlePictures.decode(msg.optString("data")) : null;
+                ui.post(() -> {
+                    if (socket != link) return;
+                    if (title != null) display.titles.put(msg.optString("id"), title);
+                    else receive(msg, arrival);
+                });
             }
             public void video(ProjectorListener.Link link, byte[] frame,long sent,long at) {
                 long now = SystemClock.elapsedRealtime();
                 if (socket == link) video.submit(frame,at == 0 ? now : playout.clock.deadline(sent,at,now,1000));
+            }
+            public void scene(ProjectorListener.Link link, byte[] frame,long sent,long at) {
+                if (socket == link) display.scenes.add(frame,playout.clock.deadline(sent,at,SystemClock.elapsedRealtime(),1000));
             }
             public void audio(ProjectorListener.Link link, byte[] block) {
                 long arrival = SystemClock.elapsedRealtime();
@@ -375,14 +457,27 @@ public final class Receiver extends Activity {
         link.decide(false);
     }
 
-    private void accept(ProjectorListener.Link link, String name, String pin) {
-        if (!running || link.socket.isClosed() || (pending != link && !prefs.contains("desktopPin"))) {
+    /** Lets a computer notice that another projector answers at the saved address. Not a secret. */
+    private String identity() {
+        String id = prefs.getString("id", "");
+        if (id.isEmpty()) {
+            byte[] random = new byte[32];
+            new java.security.SecureRandom().nextBytes(random);
+            id = okio.ByteString.of(random).hex();
+            prefs.edit().putString("id", id).remove("desktopPin").apply();
+        }
+        return id;
+    }
+
+    private void accept(ProjectorListener.Link link, String name, String id) {
+        if (!running || link.socket.isClosed() || (pending != link && !prefs.contains("desktopId"))) {
             link.decide(false);
             return;
         }
         pending = null;
         confirmation = null;
-        prefs.edit().putString("desktopPin", pin).putString("desktopName", name).apply();
+        if (socket != null) disconnect(); // Its reader has not reported the break yet.
+        prefs.edit().putString("desktopId", id).putString("desktopName", name).apply();
         socket = link;
         scheduled = true;
         lastReady = 0;
@@ -394,6 +489,8 @@ public final class Receiver extends Activity {
         link.decide(true);
         probes = 3;
         probe.run();
+        usageAt = 0;
+        usage.run();
     }
 
     private void disconnect() {
@@ -402,10 +499,13 @@ public final class Receiver extends Activity {
         socket = null;
         scheduled = false;
         ui.removeCallbacks(probe);
+        ui.removeCallbacks(usage);
+        load = "";
         if (old != null) old.cancel();
         state = null;
         upcoming = "";
         display.prepare("");
+        display.scenes.enable(false);
         hash = "";
         idle();
     }
@@ -463,6 +563,15 @@ public final class Receiver extends Activity {
                 apply();
         }
     }
+    /** The text above the picture. MilkDrop draws its own into it, unless the spectrum replaces the preset. */
+    private String plainCaption(boolean replaced) {
+        return state != null && (replaced || !state.optString("mode").equals("milkdrop")) ? state.optString("caption") : "";
+    }
+    void presetFailed() {
+        if (station != null || covered) return;
+        caption = plainCaption(true);
+        label();
+    }
     private void apply() {
         if (!state.optBoolean("playing")) {
             idle();
@@ -470,7 +579,7 @@ public final class Receiver extends Activity {
         }
         int requestedWidth = state.optInt("videoWidth",0);
         if (requestedWidth != 640 && requestedWidth != 854 && requestedWidth != 1280) requestedWidth = 0;
-        boolean hasVisual = videoWidth == 0 && (playing || animatingPause);
+        boolean hasVisual = !covered && (playing || animatingPause);
         setVideo(requestedWidth);
         cancelPause();
         if (state.optBoolean("awake", true))
@@ -482,21 +591,22 @@ public final class Receiver extends Activity {
         // A new track can resume before the new preset finishes downloading.
         // Keep the previous renderer and start consuming PCM immediately.
         boolean available = !hash.isEmpty() && file.isFile();
-        if (videoWidth != 0) {
-            caption = state.optString("mode").equals("milkdrop") ? "" : state.optString("caption");
+        if (covered) {
+            caption = plainCaption(false);
             label();
         } else if (!hasVisual || available || hash.isEmpty()) {
             rendered = hash;
             display.configure(state, available ? file.getPath() : "");
-            caption = state.optString("mode").equals("milkdrop") ? "" : state.optString("caption");
+            caption = plainCaption(!available || display.failed());
             label();
+            if (leaving && (available || hash.isEmpty())) display.whenDrawn(uncover);
         }
         if (!playing) {
             Choreographer.getInstance().removeFrameCallback(frame);
             playing = true;
             lastPacket = SystemClock.elapsedRealtime();
             display.resetStats(3);
-            if (videoWidth == 0) Choreographer.getInstance().postFrameCallback(frame);
+            if (!covered) Choreographer.getInstance().postFrameCallback(frame);
             ui.postDelayed(stats, 1000);
         }
     }
@@ -515,7 +625,7 @@ public final class Receiver extends Activity {
         int seconds = state == null ? 0 : Math.min(600, state.optInt("idle", 60));
         if (seconds > 0) {
             animatingPause = true;
-            if (videoWidth == 0) Choreographer.getInstance().postFrameCallback(frame);
+            if (!covered) Choreographer.getInstance().postFrameCallback(frame);
             ui.postDelayed(finishPause, seconds * 1000L);
         } else
             finishPause.run();
@@ -529,13 +639,40 @@ public final class Receiver extends Activity {
             if (--probes > 0) ui.postDelayed(this, 160);
         }
     };
+    private long usageAt, usageCpu, usageGpu;
+    private String load = "";
+    /** The load of this app, in every mode and also while paused. */
+    private final Runnable usage = new Runnable() {
+        public void run() {
+            if (socket == null) return;
+            ui.postDelayed(this, 2000);
+            long now = SystemClock.elapsedRealtime(), cpu = android.os.Process.getElapsedCpuTime(), gpu = display.gpuNanos();
+            long time = now - usageAt;
+            if (usageAt != 0 && time > 0) {
+                int processor = (int) Math.min(100, Math.round(100.0 * (cpu - usageCpu) / time / Runtime.getRuntime().availableProcessors()));
+                JSONObjectBuilder report = new JSONObjectBuilder().add("type","usage").add("cpu",processor).add("thermal",display.thermal());
+                load = "\nCPU " + processor + "%";
+                if (!covered && gpu >= 0) {
+                    int graphics = (int) Math.min(100, Math.round((gpu - usageGpu) / 1e4 / time));
+                    report.add("gpu",graphics);
+                    load += " • GPU " + graphics + "%";
+                }
+                socket.send(report.toString());
+                if (diagnostics) label();
+            }
+            usageAt = now;
+            usageCpu = cpu;
+            usageGpu = gpu;
+        }
+    };
     private void reportTiming() {
         SyncClock c = playout.clock;
         if (!scheduled || socket == null || !c.valid(SystemClock.elapsedRealtime())) return;
         int render = display.renderDelay(), sound = playout.audioDelay();
         socket.send(new JSONObjectBuilder().add("type", "timing").add("rtt", c.rtt)
                     .add("jitter", c.variation()).add("render", render).add("audio", sound)
-                    .add("skew", playout.audioSkew()).add("buffer",c.buffer(SystemClock.elapsedRealtime())).add("lead", c.lead(render, sound)).toString());
+                    .add("skew", playout.audioSkew()).add("buffer",c.buffer(SystemClock.elapsedRealtime())).add("refresh", Math.round(refresh.period() / 1000))
+                    .add("lead", c.lead(render, sound)).toString());
         if (diagnostics) label();
     }
     private void syncClock() {
@@ -549,11 +686,22 @@ public final class Receiver extends Activity {
             c.lead(display.renderDelay(), playout.audioDelay()) + " ms" : "";
         if (!sync.isEmpty() && playout.audioSkew() != null)
             sync += " • est. skew " + playout.audioSkew() + " ms";
-        overlay.setText(diagnostics ? metrics + sync + "\n" + caption : caption);
+        CharSequence shown = caption;
+        android.graphics.Bitmap picture = caption.isEmpty() || state == null || station != null ? null
+            : display.titles.strip(state.optString("title"), overlay.getWidth());
+        if (picture != null) {
+            android.text.SpannableString image = new android.text.SpannableString("\uFFFC");
+            android.graphics.drawable.BitmapDrawable drawable = new android.graphics.drawable.BitmapDrawable(getResources(), picture);
+            drawable.setBounds(0, 0, picture.getWidth(), picture.getHeight());
+            image.setSpan(new android.text.style.ImageSpan(drawable), 0, 1, 0);
+            shown = image;
+        }
+        overlay.setText(diagnostics ? android.text.TextUtils.concat(metrics + load + sync + "\n", shown) : shown);
     }
     private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
         public void doFrame(long vsync) {
-            if (videoWidth != 0 || (!playing && !animatingPause)) return;
+            if (covered || (!playing && !animatingPause)) return;
+            refreshed(vsync);
             if (playing && station == null) playout.frame(SystemClock.elapsedRealtime());
             display.tick(vsync);
             Choreographer.getInstance().postFrameCallback(this);
@@ -568,8 +716,9 @@ public final class Receiver extends Activity {
                 ui.postDelayed(this, 2000);
                 return;
             }
+            if (display.scenes.live()) lastPacket = SystemClock.elapsedRealtime();
             if (videoWidth == 0 && SystemClock.elapsedRealtime() - lastPacket > 4500) {
-                // Track decoding can pause PCM while TLS pings still arrive.
+                // Track decoding can pause PCM while pings still arrive.
                 // The socket read timeout handles a lost connection separately.
                 idle();
                 return;
@@ -577,24 +726,34 @@ public final class Receiver extends Activity {
             if (SystemClock.elapsedRealtime() - lastSync >= 4000 || !playout.clock.valid(SystemClock.elapsedRealtime()))
                 syncClock();
             reportTiming();
-            if (videoWidth == 0) display.measure();
+            if (!covered) display.measure();
+            display.reportScene();
             ui.postDelayed(this, 2000);
         }
     };
     void report(int fps, int width, boolean heavy, boolean failed, int memoryMiB, int thermal) {
-        metrics = "MilkDropKit GLES  •  " + width + " px • " + fps + " FPS • " + memoryMiB + " MiB" + (failed ? " • Preset failed" : "");
+        metrics = "MilkDropKit GLES" + (display.scenes.live() ? " from the computer" : "") + "  •  " + width + " px • " + fps + " FPS • " + memoryMiB + " MiB" + (failed ? " • Preset failed" : "");
         label();
-        if (socket != null)
+        if (socket != null) {
+            long[] work = display.work();
             socket.send(new JSONObjectBuilder()
                             .add("type", "performance")
+                            .add("gpuUs", (int) Math.min(5000000, work[0]))
+                            .add("cpuUs", (int) Math.min(5000000, work[1]))
+                            .add("headroom", display.headroom())
+                            .add("steps", display.steps())
+                            .add("screen", display.getWidth())
                             .add("id", rendered)
                             .add("fps", fps)
+                            .add("target", display.goal())
+                            .add("heat", display.heat())
                             .add("memoryMiB", memoryMiB)
                             .add("thermal", thermal)
                             .add("width", width)
                             .add("heavy", heavy)
                             .add("failed", failed)
                             .toString());
+        }
     }
     private synchronized void sound(boolean enabled, float volume) {
         if (!enabled && audio != null) {

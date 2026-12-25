@@ -12,7 +12,12 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import java.io.*;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import org.json.JSONObject;
 
 /** Foreground player. The desktop listener stays suspended until the user returns to it. */
@@ -141,11 +146,8 @@ final class Station implements Player.Listener {
         preset = button(row, "Preset", this::choose);
         button(row, "Full screen", host::hideOptions);
         toggle.requestFocus();
-        try { presets = host.getAssets().list("presets"); }
-        catch (IOException ignored) {}
-        Arrays.sort(presets, String.CASE_INSENSITIVE_ORDER);
+        list();
         mode = prefs.getInt("stationMode", 2);
-        selection = Math.max(0, Arrays.asList(presets).indexOf(prefs.getString("stationPreset", "Geiss - Cosmic Dust 2.milk")));
         configure();
         if (mpd == null) tune();
         else mpd.start();
@@ -165,9 +167,43 @@ final class Station implements Player.Listener {
         return b;
     }
 
+    /** Presets with a defect in their own file are left out unless the user includes them. */
+    private void list() {
+        List<String> names = new ArrayList<>();
+        try { names.addAll(Arrays.asList(host.getAssets().list("presets"))); }
+        catch (IOException ignored) {}
+        if (!prefs.getBoolean("stationBrokenPresets", false)) {
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(host.getAssets().open("broken-presets.txt"), StandardCharsets.UTF_8))) {
+                Set<String> broken = new HashSet<>();
+                for (String name; (name = in.readLine()) != null;) broken.add(name);
+                names.removeAll(broken);
+            } catch (IOException ignored) {}
+        }
+        presets = names.toArray(new String[0]);
+        Arrays.sort(presets, String.CASE_INSENSITIVE_ORDER);
+        selection = Math.max(0, Arrays.asList(presets).indexOf(prefs.getString("stationPreset", "Geiss - Cosmic Dust 2.milk")));
+    }
+
     private void choose() {
         if (presets.length == 0) return;
+        boolean broken = prefs.getBoolean("stationBrokenPresets", false);
+        boolean wrap = prefs.getBoolean("stationWrap", false);
+        boolean exact = prefs.getBoolean("stationExact", false);
         new AlertDialog.Builder(host).setTitle("MilkDrop")
+            .setNegativeButton(wrap ? "Cut long titles" : "Wrap long titles", (d, i) -> {
+                prefs.edit().putBoolean("stationWrap", !wrap).apply();
+                render();
+            })
+            .setPositiveButton(exact ? "Fast picture" : "Exact picture (slow)", (d, i) -> {
+                prefs.edit().putBoolean("stationExact", !exact).apply();
+                render();
+            })
+            .setNeutralButton(broken ? "Hide broken presets" : "Include broken presets", (d, i) -> {
+                prefs.edit().putBoolean("stationBrokenPresets", !broken).apply();
+                list();
+                configure();
+                choose();
+            })
             .setSingleChoiceItems(presets, selection, (d, i) -> {
                 selection = i;
                 mode = 2;
@@ -200,7 +236,8 @@ final class Station implements Player.Listener {
     private void render() {
         String modeName = new String[]{"spectrum", "scope", "milkdrop"}[mode];
         JSONObject state = new JSONObject(java.util.Map.of("playing", true, "mode", modeName,
-            "limit", true, "blend", 0.6, "caption", track));
+            "limit", true, "blend", 0.6, "caption", track,
+            "wrap", prefs.getBoolean("stationWrap", false), "exact", prefs.getBoolean("stationExact", false)));
         display.configure(state, mode == 2 ? path : "");
         refresh();
     }

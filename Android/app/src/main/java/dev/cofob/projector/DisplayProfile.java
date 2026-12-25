@@ -17,6 +17,10 @@ final class DisplayProfile {
     }
 
     float goal(float hz) { return Math.min(hz, panel30 ? 30 : 60); }
+    /** The frames per second that due() lets through, except above 720p on a cool device. */
+    int rate(float hz, boolean hot) {
+        return Math.round(Math.min(goal(hz), heat >= 3 ? 10 : heat >= 2 ? 20 : hot ? 24 : 60));
+    }
 
     static int[] dimensions(int width, int height, int quality) {
         double scale = Math.min(1.0, MAX_EDGE[quality] / (double) Math.max(width, height));
@@ -59,6 +63,9 @@ final class DisplayProfile {
     }
 
     int heat;
+    /** The highest quality that Automatic tries. The floor that the computer asks for can be above the usual one. */
+    int ceiling(int floor) { return Math.max(floor, panel30 ? 1 : 4); }
+    int first(int floor) { return Math.max(floor, panel30 ? 0 : 1); }
     static boolean missesBudget(int frames, long elapsedMs, float refresh) {
         return frames * 1000L < Math.min(34f, refresh * .92f) * elapsedMs;
     }

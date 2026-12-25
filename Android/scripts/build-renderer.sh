@@ -10,8 +10,8 @@ ndk=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*)
 clang=("${ndk[0]}"/lib/clang/*)
 export PATH="${ndk[0]}/bin:$PATH"
 test -d "$sdk/ndk-sysroot" || { echo "Run the Android Swift SDK setup script first." >&2; exit 1; }
-sources=(Sources/Playback/Visualizer/{Radix2,Spectrum}.swift Sources/MilkDropKit/{Portable,Audio,EEL,Preset,Shader}/*.swift
-    Sources/MilkDropKit/Render/{BasicWave,BlendPattern,Blur,Borders,CompiledPreset,CustomShapes,CustomWaves,Geometry,MotionVectors,Noise,PresetEquations,Renderer,TitleMesh,WarpMesh}.swift)
+sources=(Sources/Playback/Visualizer/{Radix2,Spectrum}.swift Sources/MilkDropKit/{Portable,Audio,EEL,Preset,ProjectM,Shader}/*.swift
+    Sources/MilkDropKit/Render/{BasicWave,BlendPattern,Blur,Borders,CompiledPreset,CustomShapes,CustomWaves,EffectClock,Geometry,MeshPlaces,MotionVectors,Noise,PresetEquations,RandomStreams,Renderer,SceneFrame,SceneSimulation,TitleMesh,WarpMesh}.swift)
 abis=("$@")
 if [[ ${#abis[@]} == 0 ]]; then abis=(arm64-v8a armeabi-v7a x86_64); fi
 for abi in "${abis[@]}"; do
@@ -24,7 +24,7 @@ for abi in "${abis[@]}"; do
     dir="${RENDERER_OUT:-$PWD/Android/app/build/swift}/$abi"
     mkdir -p "$dir"
     echo "Building MilkDropKit for $abi"
-    swiftc -module-name MilkDropKit -parse-as-library -O -whole-module-optimization \
+    swiftc -module-name MilkDropKit -parse-as-library -O -whole-module-optimization -enforce-exclusivity=unchecked \
         -emit-library -static-stdlib -target "$arch-unknown-linux-android30" \
         -sdk "$sdk/ndk-sysroot" -resource-dir "$sdk/swift-resources/usr/lib/swift_static-$arch" \
         -Xclang-linker -fuse-ld=lld -Xclang-linker "-resource-dir=${clang[0]}" \
