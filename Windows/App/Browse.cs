@@ -36,24 +36,40 @@ sealed partial class MainWindow
 
     string? projectedSong;
     long projectedTitleEnd;
-    (string Text,double Seconds) Caption()
+    DispatcherTimer? captionClock;
+    // Between the updates of the whole state, so that short lyric lines appear and none is late.
+    void UpdateCaption()
     {
+        if (projectors.Any(l => l.Stream.Next?.Ready == true)) UpdateDisplay();
+        foreach (var link in projectors)
+        {
+            if (link.Display is not { Connected: true, State.Playing: true } receiver) continue;
+            var caption = Caption(receiver);
+            receiver.State = receiver.State with { Caption = caption.Text,CaptionSeconds = caption.Seconds,Line = caption.Line,Font = prefs.Font(caption.Line >= 0) };
+        }
+    }
+
+    (string Text,double Seconds,int Line) Caption(Projector receiver)
+    {
+        // This PC draws the text into pictures that the projector shows later.
+        double ahead = .25 + (receiver is { State: { Mode: "milkdrop" } state } &&
+            (state.VideoWidth != 0 || state.Scene != 0 && receiver.Scene?.Live == true) ? receiver.LeadMs/1000d : 0);
         var song = NowTrack;
         if (song?.Id != projectedSong)
         {
             projectedSong = song?.Id;
             projectedTitleEnd = Environment.TickCount64+4000;
         }
-        if (song == null) return ("",4);
+        if (song == null) return ("",4,-1);
         if (prefs.VisualLyrics && captionSong != song) _ = LoadCaptions(song);
         if (prefs.AnnounceSongs && Environment.TickCount64 < projectedTitleEnd)
-            return (string.Join(" – ",new[] { song.Artist,song.Title }.Where(t => !string.IsNullOrWhiteSpace(t))),4);
+            return (string.Join(" – ",new[] { song.Artist,song.Title }.Where(t => !string.IsNullOrWhiteSpace(t))),4,-1);
         if (prefs.VisualLyrics && captions is { Synced:true } lines && captionSong == song)
         {
-            int index = lines.At((mixer?.Position ?? seek.Value)+.25);
-            if (index >= 0) return (lines.Line[index].Value,CaptionDuration(lines,index));
+            int index = lines.At((mixer?.Position ?? seek.Value)+ahead);
+            if (index >= 0) return (lines.Line[index].Value,CaptionDuration(lines,index),index);
         }
-        return ("",4);
+        return ("",4,-1);
     }
 
     Task Lyrics() => LyricsFor(Selection());

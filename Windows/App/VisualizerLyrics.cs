@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
+using Windows.UI.Text;
 
 namespace MusicSync;
 
@@ -19,6 +20,7 @@ sealed partial class MainWindow
         bool controls;
         double offset;
         bool compact;
+        TitleFont look = TitleFont.Standard;
 
         public VisualizerLyrics()
         {
@@ -42,6 +44,14 @@ sealed partial class MainWindow
             Children.Add(rows);
             SizeChanged += (_,_) => Place();
             rows.SizeChanged += (_,_) => Place();
+        }
+
+        public void Use(TitleFont value)
+        {
+            if (look == value) return;
+            look = value;
+            foreach (var label in labels) ApplyFont(label,look,label.FontSize,FontWeights.Bold);
+            Place();
         }
 
         public void Update(Verses? verses,int row)
@@ -73,7 +83,7 @@ sealed partial class MainWindow
         void Place()
         {
             if (ActualHeight <= 0 || ActualWidth <= 0) return;
-            double size = Math.Clamp(ActualWidth/24,compact ? 17 : 22,56);
+            double size = Math.Clamp(ActualWidth/24,compact ? 17 : 22,56)*look.Size/100;
             rows.Margin = new(compact ? 14 : 35,0,compact ? 14 : 35,0);
             rows.Spacing = size*.38;
             labels[0].FontSize = labels[2].FontSize = Math.Max(12,size*.55);
@@ -86,6 +96,14 @@ sealed partial class MainWindow
             double y = Math.Min(ActualHeight*.72,available-height*.5-size*.55);
             move.Y = Math.Max(height*.5+size,y)-ActualHeight*.5;
         }
+    }
+
+    static void ApplyFont(TextBlock text,TitleFont look,double size,FontWeight weight)
+    {
+        text.FontFamily = look.Family.Length > 0 ? new(look.Family) : FontFamily.XamlAutoFontFamily;
+        text.FontSize = size*look.Size/100;
+        text.FontWeight = look.Look == TitleLook.Standard ? weight : look.Bold(false) ? FontWeights.Bold : FontWeights.Normal;
+        text.FontStyle = look.Italic(false) ? FontStyle.Italic : FontStyle.Normal;
     }
 
     static double CaptionDuration(Verses lines,int row)

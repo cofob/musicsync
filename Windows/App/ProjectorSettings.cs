@@ -2,19 +2,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Net;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using Windows.Security.Credentials;
 
 namespace MusicSync;
 
 sealed partial class MainWindow
 {
-    Projector? display;
     int displayOutput, modeIndex, quality, projectorPalette;
-    long nextPreset;
-    readonly HashSet<string> slow = [];
-    string metrics = "";
-    string? preset;
     static readonly string[] Modes = ["spectrum","scope","milkdrop"];
 
     async Task<Deck> DecodeSong(Song song,string file,CancellationToken cancel)
@@ -30,95 +24,152 @@ sealed partial class MainWindow
         finally { File.Delete(temporary); }
     }
 
-    static X509Certificate2 Identity()
-    {
-        const string resource = "MusicSync.Projector.v1";
-        var vault = new PasswordVault();
-        var path = Path.Combine(Root,"projector.pfx");
-        if (!File.Exists(path))
-        {
-            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var request = new CertificateRequest("CN=MusicSync Projector",key,HashAlgorithmName.SHA256);
-            using var identity = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddYears(10));
-            string password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            vault.Add(new PasswordCredential(resource,"identity",password));
-            File.WriteAllBytes(path,identity.Export(X509ContentType.Pfx,password));
-        }
-        var credential = vault.Retrieve(resource,"identity");
-        credential.RetrievePassword();
-        return X509CertificateLoader.LoadPkcs12FromFile(path,credential.Password,X509KeyStorageFlags.UserKeySet);
-    }
-
     async Task StopDisplay()
     {
-        if (display == null) return;
-        projectorPlan = null;
-        queuedFile = null;
-        videoSender?.Dispose();
-        videoSender = null;
-        var old = display;
-        display = null;
-        nextPreset = 0;
-        projectedSong = preset = manualFile = null;
-        projectorPalette = 0;
-        slow.Clear();
-        hooks = new();
-        if (mixer != null)
+        while (projectors.Count > 0) await StopLink(projectors[^1]);
+    }
+
+    async Task StopLink(ProjectorLink link)
+    {
+        if (!projectors.Remove(link)) return;
+        if (chosen == link) chosen = null;
+        link.Stop();
+        if (!projectors.Any(l => l.Stream == link.Stream)) link.Stream.Stop();
+        SaveModels();
+        if (projectors.Count == 0)
         {
-            mixer.Display = null;
-            mixer.ProjectorOnly = false;
+            captionClock?.Stop();
+            projectedSong = null;
+            projectorPalette = 0;
         }
-        else if (!closed && player.Source != null && loading != null) StopMixer();
-        await old.DisposeAsync();
+        ApplyProjectorSound();
+        if (projectors.Count == 0 && mixer == null && !closed && player.Source != null && loading != null) StopMixer();
+        await link.Display.DisposeAsync();
     }
 
     void UpdateDisplay()
     {
-        if (display == null) return;
-        var asset = display.State.Asset;
+        if (projectors.Count == 0) return;
         bool playing = Playing && mixer != null;
-        PlaybackHook(playing);
-        bool due = playing && Environment.TickCount64 >= nextPreset && !PlaybackVisuals().Any(v => v.Held) &&
-            (!following || !manualPreset && preset != null && slow.Contains(preset));
-        // Give a late GPU a bounded grace period on timed changes only.
-        if (due && nextPreset > 0 && display.Preload is {} next && display.PreparedId != next.Id &&
-            Environment.TickCount64 - nextPreset < 2000) due = false;
-        if (modeIndex == 2 && (nextPreset == 0 || due)) asset = Rotate();
-        var mode = modeIndex == 2 && asset == null ? "spectrum" : Modes[modeIndex];
-        var caption = Caption();
-        display.State = new(playing,caption.Text,mode,quality-1,displayOutput != 0,asset, Idle:projection.Idle, Awake:projection.Awake,
-            Limit:prefs.ReduceFlashing,Blend:prefs.BlendPresets ? prefs.BlendSeconds : 0,
-            Peaks:prefs.VisualPeaks,Segmented:prefs.VisualSegments,Falloff:prefs.VisualFalloff,
-            CaptionSeconds:caption.Seconds,Palette:projectorPalette,VideoWidth:VideoWidth(playing));
-        PlanRotation(display);
+        foreach (var link in projectors) PlaybackHook(link,playing);
+        bool held = PlaybackVisuals().Any(v => v.Held);
+        foreach (var rotation in Rotations)
+        {
+            bool due = playing && Environment.TickCount64 >= rotation.Next && !held &&
+                (!following || !rotation.Manual && rotation.Preset != null && rotation.Slow.Contains(rotation.Preset));
+            // Give late GPUs a bounded grace period on timed changes only.
+            if (due && rotation.Next > 0 && Environment.TickCount64 - rotation.Next < 2000 && projectors.Any(l => l.Rotation == rotation &&
+                l.Display is { Connected: true, Preload: {} next } && l.Display.PreparedId != next.Id)) due = false;
+            if (modeIndex == 2 && (rotation.Next == 0 || due)) rotation.Asset = Rotate(rotation);
+        }
+        ShareStreams();
+        foreach (var group in projectors.GroupBy(l => l.Stream).ToArray())
+        {
+            var members = group.ToArray();
+            foreach (var link in members) ChoosePlace(link,modeIndex == 2 ? link.Rotation.Asset : null);
+            int width = VideoWidth(group.Key,members,playing);
+            foreach (var link in members) UpdateLink(link,playing,link.Place == RenderPlace.Video && link.Display.CanStream ? width : 0);
+        }
+        foreach (var rotation in Rotations) PlanRotation(rotation);
     }
 
-    void EnableDisplay(string address)
+    void UpdateLink(ProjectorLink link,bool playing,int width)
     {
-        var instance = new Projector(Identity());
-        instance.Connection += connected => DispatcherQueue.TryEnqueue(() =>
+        var display = link.Display;
+        var asset = modeIndex == 2 ? link.Rotation.Asset : display.State.Asset;
+        var mode = modeIndex == 2 && asset == null ? "spectrum" : Modes[modeIndex];
+        var caption = Caption(display);
+        var before = display.State;
+        // Until the video hides it, the projector continues with the preset that it draws.
+        var held = link.Place == RenderPlace.Video && playing && display is { Overlaps: true, CanStream: true, VideoShown: 0 } &&
+            mode == "milkdrop" ? before.Held ?? before.Asset : null;
+        display.State = new(playing,caption.Text,mode,quality-1,displayOutput != 0 && link.Saved?.Sound != false,asset, Idle:projection.Idle, Awake:projection.Awake,
+            Floor:projection.Auto && link.Moves ? link.Auto.Floor : 0,Moves:link.Moves,Held:held,
+            Start:!projection.Auto || quality != 0 ? -1 : held != null ? before.Start : link.Auto.Level,
+            Limit:prefs.ReduceFlashing,Blend:prefs.BlendPresets ? prefs.BlendSeconds : 0,Effect:prefs.VisualEffectRate,
+            Peaks:prefs.VisualPeaks,Segmented:prefs.VisualSegments,Falloff:prefs.VisualFalloff,
+            CaptionSeconds:caption.Seconds,Line:caption.Line,Font:prefs.Font(caption.Line >= 0),Wrap:prefs.WrapTitles,Palette:projectorPalette,VideoWidth:width,
+            Scene:Scene(link,mode,held ?? asset));
+    }
+
+    /// Connects one more projector. saved: a paired one, or null to look it up by its address or to pair a new one.
+    void EnableDisplay(string address,PairedProjector? saved = null)
+    {
+        address = ProjectorPreferences.Plain(address);
+        saved ??= projection.Receivers.FirstOrDefault(p => p.Host.Equals(address,StringComparison.OrdinalIgnoreCase));
+        if (projectors.Any(l => saved != null && l.Saved == saved || l.Address.Equals(address,StringComparison.OrdinalIgnoreCase))) return;
+        if (projection.Identity.Length != 64)
         {
-            if (display != instance) return;
-            slow.Clear();
-            if (connected)
+            projection.Identity = Projector.NewIdentity();
+            SaveProjection();
+        }
+        var instance = new Projector(projection.Identity);
+        var link = new ProjectorLink(instance,address) { Saved = saved };
+        instance.Connection += connected => DispatcherQueue.TryEnqueue(() => ConnectionChanged(link,connected));
+        instance.PresetPerformance += report => DispatcherQueue.TryEnqueue(() => RecordPerformance(link,report));
+        instance.VideoPerformance += (width,fps,late,heat) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!projectors.Contains(link) || link.Place != RenderPlace.Video || instance.State.VideoWidth != width) return;
+            long now = Environment.TickCount64;
+            Model(link).Rest(heat);
+            var stream = link.Stream;
+            bool poor = fps < 24 || late > 6;
+            if (stream.Slowest != null && stream.Slowest != link && projectors.Contains(stream.Slowest)) return;
+            stream.Slowest = poor ? link : null;
+            bool changed = stream.Rate.Report(fps,late,heat,projection.Bitrate,now);
+            // Fewer bits first, then a smaller picture.
+            if (!changed && SamePicture)
             {
-                projection.Host = instance.ReceiverHost;
-                projection.Fingerprint = instance.Fingerprint;
-                projection.Name = instance.ReceiverName;
-                SaveProjection();
-                _ = SwitchCurrentTrackToMixer();
+                if (stream.Rate.Exhausted && width > 640 && (projection.Auto || projection.VideoWidth == 0))
+                {
+                    (stream.Narrowest,stream.NarrowUntil) = (width == 1280 ? 854 : 640,now+300000);
+                    stream.Rate.Reset();
+                    changed = true;
+                }
             }
-            status.Text = connected ? "Projector connected" : "Waiting for projector";
+            else if (!changed && projection.Auto && (stream.Rate.Exhausted || !poor) &&
+                link.Auto.Video(width,fps,late,heat,instance.CanCompute,now))
+            {
+                stream.Rate.Reset();
+                changed = true;
+            }
+            if (changed) UpdateDisplay();
         });
-        instance.PresetPerformance += (id,heavy,text) => DispatcherQueue.TryEnqueue(() =>
-            RecordPerformance(instance,id,heavy,text));
+        instance.Start(address,saved?.Id ?? "");
         CheckPresets();
-        display = instance;
+        if (SamePreset && projectors.Count > 0) link.Rotation = projectors[0].Rotation;
+        projectors.Add(link);
+        if (captionClock == null)
+        {
+            captionClock = new() { Interval = TimeSpan.FromMilliseconds(150) };
+            captionClock.Tick += (_,_) => UpdateCaption();
+        }
+        captionClock.Start();
         modeIndex = Math.Clamp(projection.Mode,0,2);
         quality = Math.Clamp(projection.Quality,0,6);
         displayOutput = Math.Clamp(projection.Output,0,2);
-        if (mixer != null) mixer.ProjectorOnly = displayOutput == 2;
-        instance.Start(address,projection.Fingerprint);
-        if (mixer != null) mixer.Display = display;
+        ApplyProjectorSound();
+    }
+
+    void ConnectionChanged(ProjectorLink link,bool connected)
+    {
+        if (!projectors.Contains(link)) return;
+        link.Rotation.Slow.Clear();
+        link.Auto.Reset();
+        if (connected)
+        {
+            // The same device can have two addresses.
+            if (projectors.Any(l => l != link && l.Saved?.Id == link.Display.Receiver))
+            {
+                status.Text = "This projector is already connected";
+                _ = StopLink(link);
+                return;
+            }
+            link.Saved = projection.Remember(link.Display.Receiver,link.Display.ReceiverHost,link.Display.ReceiverName);
+            SaveProjection();
+            _ = SwitchCurrentTrackToMixer();
+        }
+        string name = projectors.Count > 1 ? ProjectorTitle(link) : "Projector";
+        status.Text = connected ? name+" connected" : "Waiting for "+(projectors.Count > 1 ? name : "projector");
     }
 }

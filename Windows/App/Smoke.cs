@@ -11,6 +11,7 @@ static class Smoke
 {
     public static bool Background => Enabled && !Demo.Public;
     public static bool GpuOnly => Enabled && Environment.GetCommandLineArgs().Contains("--gpu-test");
+    public static bool Projectors => Enabled && Environment.GetCommandLineArgs().Contains("--projector-test");
     public static bool Enabled => Environment.GetCommandLineArgs().Contains("--smoke-test");
     public static readonly string Folder = Path.Combine(Path.GetTempPath(),"MusicSync-smoke-" + Environment.ProcessId);
     public static void Trace(string text) { if (Enabled) Log(text); }

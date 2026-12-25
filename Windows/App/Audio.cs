@@ -54,7 +54,7 @@ sealed partial class MainWindow
     {
         // Publish the playing state before the first WASAPI read, including
         // resume. Otherwise the UI timer can miss the entire prefilled buffer.
-        if (display != null) display.State = display.State with { Playing = true };
+        foreach (var link in projectors) link.Display.State = link.Display.State with { Playing = true };
         output?.Play();
     }
 
@@ -62,7 +62,7 @@ sealed partial class MainWindow
     {
         player.Pause();
         output?.Pause();
-        if (display != null) display.State = display.State with { Playing = false };
+        foreach (var link in projectors) link.Display.State = link.Display.State with { Playing = false };
         SaveBookmark();
     }
 
@@ -125,7 +125,7 @@ sealed partial class MainWindow
             status.Text = "Decoding " + song.Title;
             var deck = await DecodeSong(song,file,token);
             if (token.IsCancellationRequested) return;
-            mixer = new Mixer(deck) { Speed = playbackSpeed, Volume = (float)player.Volume, Display = display,
+            mixer = new Mixer(deck) { Speed = playbackSpeed, Volume = (float)player.Volume, Displays = projectors.Select(l => l.Display).ToArray(),
                 ProjectorOnly = display != null && displayOutput == 2 };
             ApplyEqualizer();
             if (endpoint == null) output = new WasapiOut(AudioClientShareMode.Shared,true,100);

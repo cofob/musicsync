@@ -183,6 +183,7 @@ sealed partial class MainWindow : Window
                 player.PlaybackSession.Position = TimeSpan.FromSeconds(e.NewValue);
         };
         PresetCatalog.Changed += MeasurementsChanged;
+        Projector.DrawTitle = TitleImage.Png;
         RestoreAudio();
         EnableMediaKeys();
         timer.Tick += (_, _) =>
@@ -232,7 +233,9 @@ sealed partial class MainWindow : Window
         ((FrameworkElement)sender).Loaded -= Start;
         await Task.Yield();
         PresetCompiler.Initialize();
+        ApplyCompat();
         if (!Smoke.Enabled) _ = Task.Run(ClearOldShares);
+        if (Smoke.Projectors) { await ProjectorSmoke(); return; }
         if (Smoke.GpuOnly) { await RendererSmoke(); return; }
         if (Smoke.Enabled && !Demo.Public) { await SmokeTest(); return; }
         if (Demo.Public)
@@ -258,9 +261,9 @@ sealed partial class MainWindow : Window
             });
             return;
         }
-        if (projection.AutoConnect && projection.Fingerprint.Length == 64 && projection.Host.Length > 0)
+        if (projection.AutoConnect) foreach (var saved in projection.Receivers.Where(p => p.Enabled).ToArray())
         {
-            try { EnableDisplay(projection.Host); }
+            try { EnableDisplay(saved.Host,saved); }
             catch (Exception ex) { status.Text = "Projector unavailable · " + ex.Message; }
         }
         Run(async () =>

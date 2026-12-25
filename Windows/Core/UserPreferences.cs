@@ -52,6 +52,11 @@ public sealed class UserPreferences
     public int VisualMode { get; set; } = 2;
     public bool AnnounceSongs { get; set; } = true;
     public bool VisualLyrics { get; set; } = true;
+    /// Break long MilkDrop titles into lines. MilkDrop itself cuts them.
+    public bool WrapTitles { get; set; }
+    public TitleFont LyricFont { get; set; } = TitleFont.Standard;
+    public TitleFont AnnouncementFont { get; set; } = TitleFont.Standard;
+    public TitleFont Font(bool lyric) => lyric ? LyricFont : AnnouncementFont;
     public bool KeepVisualControls { get; set; }
     public bool VisualMetrics { get; set; }
     public int FavoritesView { get; set; }
@@ -72,12 +77,17 @@ public sealed class UserPreferences
     public bool VisualParts { get; set; }
     public bool VisualMood { get; set; }
     public bool FilterFlashing { get; set; }
+    public bool ShowBrokenPresets { get; set; }
+    public int MilkDropCompat { get; set; }
+    public static readonly string[] CompatModes = ["MilkDrop Original","projectM","Butterchurn"];
     [System.Text.Json.Serialization.JsonIgnore]
     public int VisualChange => VisualParts ? VisualMood ? 3 : 2 : VisualSeconds == 0 ? 0 : 1;
     public static readonly string[] VisualChanges = ["Manually","On a timer","With song parts","Match the mood"];
     public bool BlendPresets { get; set; } = true;
     public double BlendSeconds { get; set; } = 2.7;
     public int VisualFrameRate { get; set; }
+    // Steps of a MilkDrop effect per second, on every screen. More steps make it stronger.
+    public int VisualEffectRate { get; set; } = 60;
     public int VisualScale { get; set; } = 100;
     public bool ReduceFlashing { get; set; } = true;
     public bool VisualPeaks { get; set; } = true;
@@ -104,6 +114,7 @@ public sealed class UserPreferences
     public static readonly int[] Timeouts = [10,20,30,60,100];
     public static readonly int[] Limits = [0,1,2,5,10,20,50,100];
     public static readonly int[] VisualFrameRates = [0,30,60,90,120,144,165,240];
+    public static readonly int[] VisualEffectRates = [30,60,120];
     public static readonly int[] VisualScales = [50,67,75,85,100];
     public static readonly double[] VisualBlendTimes = [.5,1,1.5,2,2.5,2.7,3,3.5,4,4.5,5,5.5,6,6.5,7,7.5,8,8.5,9,9.5,10];
     public static readonly int[] PresetIntervals = [0,10,15,20,30,45,60,90,120,180];
@@ -118,6 +129,8 @@ public sealed class UserPreferences
         foreach (var (name,chord) in keys)
             if (chord.Valid && Shortcuts.Titles.ContainsKey(name)) Shortcuts.Assign(prefs.Bindings,name,chord);
         prefs.HiddenRows ??= [];
+        prefs.LyricFont = TitleFont.Normalize(prefs.LyricFont);
+        prefs.AnnouncementFont = TitleFont.Normalize(prefs.AnnouncementFont);
         prefs.Shelves ??= [];
         prefs.ShelfOrder ??= [];
         prefs.FavoritePresets = new(prefs.FavoritePresets ?? [],StringComparer.OrdinalIgnoreCase);
@@ -155,7 +168,9 @@ public sealed class UserPreferences
         prefs.FavoritesView = Math.Clamp(prefs.FavoritesView,0,2);
         prefs.StatsPeriod = Math.Clamp(prefs.StatsPeriod,0,2);
         prefs.VisualMode = Math.Clamp(prefs.VisualMode,0,2);
+        if ((uint)prefs.MilkDropCompat >= CompatModes.Length) prefs.MilkDropCompat = 0;
         if (!VisualFrameRates.Contains(prefs.VisualFrameRate)) prefs.VisualFrameRate = 0;
+        if (!VisualEffectRates.Contains(prefs.VisualEffectRate)) prefs.VisualEffectRate = 60;
         if (!VisualScales.Contains(prefs.VisualScale)) prefs.VisualScale = 100;
         if (!VisualBlendTimes.Contains(prefs.BlendSeconds)) prefs.BlendSeconds = 1.5;
         prefs.VisualFalloff = Math.Clamp(prefs.VisualFalloff,.1,8);

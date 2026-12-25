@@ -34,15 +34,26 @@ try
     UserPreferences.Write(preferences,snapshotPrefs);
     Check(UserPreferences.Read(preferences).LyricAccess == ServiceRule.Allow,"Existing lyrics preference migration");
     Check(UserPreferences.Read(preferences).Bindings["show"] == bindings["show"],"Shortcut preferences");
+    Check(!new UserPreferences().WrapTitles && !new ProjectorState().Wrap,"MilkDrop cuts long titles by default");
     Check(UserPreferences.Read(preferences) is { UseLyricsService:true, ShelfOrder:["Most Played","Discover"] },"Preference round trip");
     snapshotPrefs.FavoritePresets.Add("Aurora");
+    Check(UserPreferences.Read(preferences) is { LyricFont.Custom:false, AnnouncementFont.Custom:false },"Default fonts");
+    snapshotPrefs.LyricFont = new("Arial",150,TitleLook.Bold);
+    snapshotPrefs.AnnouncementFont = new("Georgia",33,(TitleLook)9);
     snapshotPrefs.RotateFavorites = true;
     UserPreferences.Write(preferences,snapshotPrefs);
     var restoredPrefs = UserPreferences.Read(preferences);
+    Check(restoredPrefs.Font(true) == new TitleFont("Arial",150,TitleLook.Bold) && restoredPrefs.Font(false) == new TitleFont("Georgia"),"Separate fonts for lyrics and announcements");
     Check(restoredPrefs.PresetRotation(["sky.milk","Pack/aurora.milk"]) is ["Pack/aurora.milk"],"Favorite presets survive restarts and moves");
     Check(restoredPrefs.PresetRotation(["safe.milk"]) is ["safe.milk"],"Unavailable favorites fall back to eligible presets");
     restoredPrefs.RotateFavorites = false;
     Check(restoredPrefs.PresetRotation(["sky.milk","aurora.milk"]).Length == 2,"All presets remain available");
+    var dance = new Song("1","CaramellDansen (Swedish Original)","Caramell");
+    Check(SongPresets.Find(dance,["sky.milk","Pack/caramelldansen.milk"]) == "Pack/caramelldansen.milk" &&
+        SongPresets.Find(dance with { Title = "Speedy mix",Album = "Caramelldansen" },["Caramelldansen.milk"]) == "Caramelldansen.milk" &&
+        SongPresets.Find(dance,["sky.milk"]) == null && SongPresets.Find(null,["Caramelldansen.milk"]) == null &&
+        SongPresets.Find(dance with { Title = "Vad heter du" },["Caramelldansen.milk"]) == null,"A song with its own preset");
+    PresetDefectsTest.Run(root);
     if (args.Contains("--preferences-only")) { Console.WriteLine("Passed preference and preset rotation checks."); return; }
     Check(TrackColumns.Normalize(["artist","artist","unknown"]).SequenceEqual(["title","artist"]),"Repair stale column keys");
     var parsed = Song.Parse(System.Text.Json.Nodes.JsonNode.Parse("""{"id":"a","title":"A","size":5689000000,"bitRate":128,"path":"Music/a.mp3"}""")!);
@@ -73,7 +84,10 @@ try
     signed24.Read(stereo);
     Check(stereo[^2] == -1 && stereo[^1] == .5f,"24-bit PCM endpoints");
     Console.WriteLine("Passed visualizer live input fixtures.");
+    ProjectorAutoTest.Run();
+    ProjectorModelTest.Run();
     await ProjectorTest.Run(root);
+    await ProjectorGroupTest.Run(root);
     if (args.Contains("--projector-only")) return;
     using (var archive = new MemoryStream())
     {

@@ -13,7 +13,7 @@ sealed partial class MainWindow
             if (host.display == null) { Message("Connect a projector first."); return; }
             if (!PresetCatalog.Allowed(file,Prefs)) { Message(PresetCatalog.Unavailable(file)); return; }
             host.ChoosePreset(file);
-            if (host.preset != file) Message("Could not load this preset.");
+            if ((host.chosen is { } one ? [one.Rotation] : host.Rotations).Any(r => r.Preset != file)) Message("Could not load this preset.");
         }
 
         void ProjectorPresets()
@@ -63,9 +63,10 @@ sealed partial class MainWindow
                 var name = host.preset == null ? "" : Path.GetFileNameWithoutExtension(host.preset);
                 current.Text = !enabled ? "Connect a projector to choose a preset." :
                     host.modeIndex != 2 || name.Length == 0 ? "Choose a preset to start MilkDrop." : name;
-                var receiver = host.display;
-                upcoming.Text = receiver?.CanPrepare == true && host.queuedFile != null && receiver.Preload != null ?
-                    $"Next · {Path.GetFileNameWithoutExtension(host.queuedFile)}  ·  {receiver.Preparation}" : "";
+                var receiver = (host.chosen ?? host.projectors.FirstOrDefault())?.Display;
+                var queued = (host.chosen ?? host.projectors.FirstOrDefault())?.Rotation.QueuedFile;
+                upcoming.Text = receiver?.CanPrepare == true && queued != null && receiver.Preload != null ?
+                    $"Next · {Path.GetFileNameWithoutExtension(queued)}  ·  {receiver.Preparation}" : "";
                 upcoming.Visibility = upcoming.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 previous.IsEnabled = next.IsEnabled = enabled && files.Length > 0;
                 random.IsEnabled = enabled && files.Length > 1;
@@ -78,6 +79,12 @@ sealed partial class MainWindow
             query.TextChanged += (_,_) => Filter();
             update += Refresh;
             Refresh();
+            if (!host.SamePreset && host.projectors.Count > 1)
+            {
+                var each = host.projectors.ToArray();
+                Section("Preset control",Options("Choose presets for",["All projectors",..each.Select(host.ProjectorTitle)],host.chosen == null ? 0 : Array.IndexOf(each,host.chosen)+1,
+                    i => { host.chosen = i == 0 || !host.projectors.Contains(each[i-1]) ? null : each[i-1]; Refresh(); },"Also for presets that you choose in the visualizer."));
+            }
             Section("Projector presets",Inset(new StackPanel { Spacing = 10, Children = {
                 current,upcoming,Layout(false,(previous,false),(next,false),(random,false),(favorite,false)),
                 query,list,apply } }));

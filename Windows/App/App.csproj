@@ -18,8 +18,11 @@
     <Content Include="../../Sources/MilkDropKit/Resources/Textures/*" Link="Textures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../Sources/MilkDropKit/Resources/Presets/*.milk" Link="Presets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../Visualizer/PresetMeasures.json" Link="Presets/PresetMeasures.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../../Sources/MilkDropKit/Resources/BrokenPresets.json" Condition="Exists('../../Sources/MilkDropKit/Resources/BrokenPresets.json')" Link="Presets/BrokenPresets.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../../Sources/MilkDropKit/Resources/OriginalShaders.bin" Condition="Exists('../../Sources/MilkDropKit/Resources/OriginalShaders.bin')" Link="OriginalShaders.bin" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../Sources/MilkDropKit/Resources/LICENSE.txt" Link="Presets/LICENSE.txt" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../docs/icon.png" Link="icon.png" CopyToOutputDirectory="PreserveNewest"/>
+    <Compile Include="../Tests/FakeProjector.cs"/>
     <ProjectReference Include="../Core/Core.csproj"/>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260209005"/>
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1"/>

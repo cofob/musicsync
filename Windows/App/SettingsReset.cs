@@ -84,6 +84,7 @@ sealed partial class MainWindow
         if (autoPlay) SetAutoPlay(false);
         UpdateMediaKeys();
         presetFiles = null;
+        ApplyCompat();
         if (page == "Home") ShowHome();
         else if (library != null && page is "Songs" or "Albums" or "Artists" or "Favorites") Run(() => Browse(page));
         SavePreferences();

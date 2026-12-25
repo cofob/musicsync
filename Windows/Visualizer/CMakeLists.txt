@@ -8,7 +8,8 @@ target_include_directories(Renderer INTERFACE ../../Renderer ../../Renderer/ABI/
 target_link_libraries(Renderer INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/MilkDropCore.lib"
     d3d11 dxgi d3dcompiler windowscodecs ole32 bcrypt)
-add_library(MusicSyncVisualizer SHARED Visualizer.cpp PlaybackTap.cpp Preview.cpp)
+set(TRANSLATOR ../../Renderer/HLSLParser/Translate.cpp)
+add_library(MusicSyncVisualizer SHARED Visualizer.cpp PlaybackTap.cpp Preview.cpp ${TRANSLATOR})
 target_link_libraries(MusicSyncVisualizer PRIVATE Renderer user32 mmdevapi)
-add_executable(RendererTests EXCLUDE_FROM_ALL ../../Renderer/Tests/Direct3D.cpp)
+add_executable(RendererTests EXCLUDE_FROM_ALL ../../Renderer/Tests/Direct3D.cpp ${TRANSLATOR})
 target_link_libraries(RendererTests PRIVATE Renderer)

@@ -62,6 +62,36 @@ sealed partial class MainWindow
 
     sealed partial class SettingsWindow
     {
+        static string[]? fonts;
+        static string[] Fonts()
+        {
+            if (fonts != null) return fonts;
+            using var installed = new System.Drawing.Text.InstalledFontCollection();
+            return fonts = installed.Families.Select(f => f.Name).Where(n => n.Length > 0).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        }
+
+        void Lettering(string title,string text,TitleFont font,Action<TitleFont> save)
+        {
+            // A font that was removed stays in the list, so that opening this page does not change the setting.
+            var names = font.Family.Length > 0 && !Fonts().Contains(font.Family) ? [font.Family,..Fonts()] : Fonts();
+            var sample = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center };
+            void Change(TitleFont value)
+            {
+                font = value;
+                save(value);
+                // As MilkDrop shows it.
+                ApplyFont(sample,value with { Family = value.Family.Length > 0 ? value.Family : "Times New Roman" },24,Microsoft.UI.Text.FontWeights.Normal);
+                if (value.Look == TitleLook.Standard) sample.FontStyle = Windows.UI.Text.FontStyle.Italic;
+            }
+            Change(font);
+            Section(title,
+                Options("Font",["Default",..names],font.Family.Length == 0 ? 0 : Array.IndexOf(names,font.Family)+1,
+                    i => Change(font with { Family = i == 0 ? "" : names[i-1] }),"Any TrueType font of this PC, also on a projector. Default is Times New Roman in MilkDrop. Applies from the next text.",230),
+                Options("Size",TitleFont.Sizes.Select(n => n+"%").ToArray(),Array.IndexOf(TitleFont.Sizes,font.Size),i => Change(font with { Size = TitleFont.Sizes[i] }),"MilkDrop cuts large text sooner, unless long titles and lyrics wrap."),
+                Options("Style",TitleFont.Looks,(int)font.Look,i => Change(font with { Look = (TitleLook)i })),
+                Inset(sample));
+        }
+
         void Visualizer()
         {
             host.CheckPresets();
@@ -78,23 +108,30 @@ sealed partial class MainWindow
             };
             var style = Choice("Style",MilkDrop.Styles,Prefs.VisualMode,i => { if (!reflecting) host.VisualStyle(i); });
             var lyrics = ToggleControl("Show synced lyrics",Prefs.VisualLyrics,on => Prefs.VisualLyrics = on);
+            var wrap = ToggleControl("Wrap long titles and lyrics",Prefs.WrapTitles,on => Prefs.WrapTitles = on);
             var pin = ToggleControl("Keep controls visible",Prefs.KeepVisualControls,on => Prefs.KeepVisualControls = on);
             var metrics = ToggleControl("Show frame rate",Prefs.VisualMetrics,on => Prefs.VisualMetrics = on);
             var announce = ToggleControl("Announce songs",Prefs.AnnounceSongs,on => Prefs.AnnounceSongs = on);
             var limit = ToggleControl("Limit brightness changes",Prefs.ReduceFlashing,on => Prefs.ReduceFlashing = on);
             Section("Visualizer",Setting("Style",style),
                 Setting("Show synced lyrics",lyrics),Setting("Announce songs",announce),
+                Setting("Wrap long titles and lyrics",wrap,"MilkDrop shows long text on several lines, here and on a projector. The original MilkDrop cuts it with “…”. Applies from the next title or line."),
                 Setting("Keep controls visible",pin,"Move the pointer to reveal controls. Press P to pin them or right-click MilkDrop for presets."),
                 Setting("Limit brightness changes",limit,"Ease sudden changes in brightness with a short fade."),
                 Setting("Separate window",Button("Open visualizer",host.OpenMilkDrop),
                     "Ctrl+T opens the visualizer. B browses presets, R picks a random one, arrow keys step through them and F toggles full screen."),
                 Setting("Standalone visualizer",Button("Choose audio…",host.OpenStandalone),
                     "Ctrl+Shift+T opens a separate window for system audio or a microphone. Choose a device to start."));
+            Lettering("Lyrics text","A line of the lyrics",Prefs.LyricFont,font => Prefs.LyricFont = font);
+            Lettering("Announcement text","Artist – Song title",Prefs.AnnouncementFont,font => Prefs.AnnouncementFont = font);
             Section("Rendering",
                 Setting("Show frame rate",metrics,"Press I to show or hide resolution and frame rate while rendering."),
                 Options("Frame rate",rates.Select(f => f == 0 ? "Match display" : f+" FPS").ToArray(),
                     Array.IndexOf(rates,Prefs.VisualFrameRate),i => Prefs.VisualFrameRate = rates[i],
                     "Match display follows the monitor’s refresh rate."),
+                Options("Effect rate",UserPreferences.VisualEffectRates.Select(f => f+" steps per second").ToArray(),
+                    Array.IndexOf(UserPreferences.VisualEffectRates,Prefs.VisualEffectRate),i => Prefs.VisualEffectRate = UserPreferences.VisualEffectRates[i],
+                    "Sets how fast and strong MilkDrop effects are, the same on this screen and on a projector. The frame rate does not change them. Most presets are made for 30 to 60."),
                 Options("Render resolution",scales.Select(s => s == 100 ? "100% · Native" : s+"%").ToArray(),
                     Array.IndexOf(scales,Prefs.VisualScale),i => Prefs.VisualScale = scales[i],
                     "Lower the scale to reduce GPU use."),
@@ -113,6 +150,7 @@ sealed partial class MainWindow
                 Enable(timing,i != 0);
             });
             var reduce = ToggleControl("Reduce flashing",Prefs.FilterFlashing,on => { if (!reflecting) host.FilterPresets(on); });
+            var broken = ToggleControl("Include broken presets",Prefs.ShowBrokenPresets,on => { if (!reflecting) host.IncludeBroken(on); });
             var report = Paragraph("");
             var processing = Paragraph("");
             update += () =>
@@ -125,8 +163,10 @@ sealed partial class MainWindow
                     metrics.IsOn = Prefs.VisualMetrics;
                     lyrics.IsOn = Prefs.VisualLyrics;
                     announce.IsOn = Prefs.AnnounceSongs;
+                    wrap.IsOn = Prefs.WrapTitles;
                     limit.IsOn = Prefs.ReduceFlashing;
                     reduce.IsOn = Prefs.FilterFlashing;
+                    broken.IsOn = Prefs.ShowBrokenPresets;
                     if (!change.IsDropDownOpen) change.SelectedIndex = Prefs.VisualChange;
                     if (!cadence.IsDropDownOpen) cadence.SelectedIndex = Array.IndexOf(times,Prefs.VisualSeconds > 0 ? Prefs.VisualSeconds : 20);
                     Enable(timing,Prefs.VisualSeconds > 0);
@@ -148,8 +188,11 @@ sealed partial class MainWindow
                     Enable(duration,on);
                 }),duration);
             Section("MilkDrop",
+                Options("Compatibility",UserPreferences.CompatModes,Prefs.MilkDropCompat,host.ChangeCompat,
+                    "projectM and Butterchurn currently look the same as MilkDrop Original."),
                 Setting("Reduce flashing",reduce,"Skip unchecked presets and ones that flash during the test clip. Results can vary with the music."),
                 Inset(new StackPanel { Spacing = 6, Children = { report,processing } }),
+                Setting("Include broken presets",broken,"Show presets with damaged code, missing shaders or images, or an empty picture."),
                 ToggleRow("Include built-in presets",Prefs.VisualBuiltIn,on =>
                 {
                     Prefs.VisualBuiltIn = on;
@@ -176,7 +219,8 @@ sealed partial class MainWindow
             void Load()
             {
                 files.Clear();
-                foreach (var path in MilkDrop.PresetFiles()) files[Path.GetFileNameWithoutExtension(path)] = path;
+                foreach (var path in MilkDrop.PresetFiles().Where(path => !PresetCatalog.Damaged(path,Prefs)))
+                    files[Path.GetFileNameWithoutExtension(path)] = path;
                 Filter();
             }
             void Show()
@@ -215,6 +259,14 @@ sealed partial class MainWindow
                 Paragraph("Select .milk presets and any matching PNG, JPEG or BMP textures together."),
                 query,list,Layout(false,(count,true),(load,false),(open,false)),project } }));
             Load();
+            var listed = (PresetCatalog.Revision,Prefs.ShowBrokenPresets);
+            update += () =>
+            {
+                var state = (PresetCatalog.Revision,Prefs.ShowBrokenPresets);
+                if (state == listed) return;
+                listed = state;
+                Load();
+            };
             var precompile = Button("Compile all presets",() =>
             {
                 if (PresetCompiler.Running) PresetCompiler.Stop();

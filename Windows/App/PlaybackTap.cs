@@ -103,7 +103,7 @@ sealed partial class MainWindow
         try
         {
             milk = new MilkDrop(ReadVisualStereo,message => status.Text = message,
-                () => display?.State.Mode, () => preset, ChoosePreset) { Settings = prefs, Warning = message => status.Text = message, Rejected = SkipBrokenPreset };
+                () => display?.State.Mode, () => preset, ChoosePreset) { Settings = prefs, Preferred = () => SongPreset, Warning = message => status.Text = message, Rejected = SkipBrokenPreset };
             StartVisuals();
             milk.Closed += () => { milk = null; visualWindow = null; StopVisuals(); };
             visualWindow = new PlayerView(this,false);

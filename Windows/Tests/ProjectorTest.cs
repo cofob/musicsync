@@ -2,10 +2,8 @@ using NAudio.Wave;
 using MusicSync;
 using System.Buffers.Binary;
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -23,16 +21,13 @@ static class ProjectorTest
         var settings = new ProjectorPreferences { Host = "192.168.1.1", Paths = { [ProjectorHooks.Start] = "wake.exe" } };
         settings.Save(root);
         if (ProjectorPreferences.Read(root).Paths[ProjectorHooks.Start] != "wake.exe") throw new Exception("Hook settings lost");
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var csr = new CertificateRequest("CN=MusicSync Projector",key,HashAlgorithmName.SHA256);
-        using var created = csr.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddYears(1));
-        var cert = X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pfx),null,X509KeyStorageFlags.UserKeySet);
-        await using var server = new Projector(cert);
+        string desktop = Projector.NewIdentity(), receiver = Projector.NewIdentity(), code = "";
+        await using var server = new Projector(desktop);
         using var listener = new TcpListener(IPAddress.Loopback,0);
         listener.Start();
         using var timeout = new CancellationTokenSource(15000);
         var stop = timeout.Token;
-        async Task Send(SslStream client,object payload)
+        async Task Send(NetworkStream client,object payload)
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
             byte[] header = new byte[4];
@@ -40,7 +35,7 @@ static class ProjectorTest
             await client.WriteAsync(header,stop);
             await client.WriteAsync(bytes,stop);
         }
-        async Task<byte[]> Receive(SslStream client)
+        async Task<byte[]> Receive(NetworkStream client)
         {
             byte[] header = new byte[4];
             await client.ReadExactlyAsync(header,stop);
@@ -50,7 +45,7 @@ static class ProjectorTest
             await client.ReadExactlyAsync(data,stop);
             return data;
         }
-        async Task<JsonNode> Message(SslStream client,string type)
+        async Task<JsonNode> Message(NetworkStream client,string type)
         {
             while (true)
             {
@@ -60,20 +55,18 @@ static class ProjectorTest
                 return result;
             }
         }
-        async Task<SslStream> Accept(bool pairing,int buffered = 0)
+        async Task<NetworkStream> Accept(bool pairing,int buffered = 0,int scene = 0,int overlap = 0)
         {
             var tcp = await listener.AcceptTcpClientAsync(stop);
-            var stream = new SslStream(tcp.GetStream(),false,(_,remote,_,_) =>
-                remote?.GetCertHashString() == cert.GetCertHashString());
-            await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions {
-                ServerCertificate = cert, ClientCertificateRequired = true
-            },stop);
-            if ((await Message(stream,"hello")).Num("v") != 2) throw new Exception("TLS negotiation");
-            await Send(stream,new {type = "hello",v = 2,sync = 1,prepare = pairing ? 0 : 1,avc = buffered,buffered,name = "Android"});
+            var stream = tcp.GetStream();
+            var hello = await Message(stream,"hello");
+            if (hello.Num("v") != 3 || hello.Str("id") != desktop) throw new Exception("Hello");
+            code = hello.Str("code");
+            await Send(stream,new {type = "hello",v = 3,id = receiver,sync = 1,prepare = pairing ? 0 : 1,avc = buffered,buffered,scene,overlap,name = "Android"});
             if (pairing)
             {
                 while (!server.CanConfirm) await Task.Delay(10,stop);
-                if (server.Code != Projector.PairingCode(cert.RawData,cert.RawData) || server.Connected)
+                if (code.Length != 6 || server.Code != code || server.Connected)
                     throw new Exception("Confirmation gate");
                 server.Confirm();
             }
@@ -99,7 +92,7 @@ static class ProjectorTest
         var state = await Message(socket,"state");
         if (state["captionSeconds"]?.GetValue<double>() != 6.25 || state.Num("palette") != 4) throw new Exception("Caption timing or palette lost");
         var performance = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.PresetPerformance += (id,heavy,_) => performance.TrySetResult(id == asset.Id && heavy);
+        server.PresetPerformance += report => performance.TrySetResult(report.Id == asset.Id && report.Heavy);
         await Send(socket,new { type = "performance",id = "stale",heavy = true });
         await Send(socket,new { type = "performance",id = asset.Id,heavy = true,fps = 12,width = 426,memoryMiB = 35 });
         if (!await performance.Task.WaitAsync(stop)) throw new Exception("Stale performance report");
@@ -115,7 +108,10 @@ static class ProjectorTest
         if (pcm.Length != 3864 || BinaryPrimitives.ReadInt64BigEndian(pcm) != 960 ||
             BinaryPrimitives.ReadInt16LittleEndian(pcm.AsSpan(24)) != 16384) throw new Exception("PCM framing");
         socket.Close();
+        var pause = System.Diagnostics.Stopwatch.StartNew();
         using var reconnected = await Accept(false);
+        if (pause.ElapsedMilliseconds > 1900) throw new Exception("Slow reconnection");
+        if (server.Traffic.Sent < 4+pcm.Length || server.Traffic.Received < 100) throw new Exception("Traffic");
         var initial = await Message(reconnected,"state");
         if (!server.CanPrepare) throw new Exception("Missing prepare negotiation");
         server.Preload = custom;
@@ -137,6 +133,10 @@ static class ProjectorTest
         await Send(reconnected,new { type = "timing", lead = 9999, rtt = 64, jitter = 8 });
         await Send(reconnected,new { type = "clock",sent = 59 });
         await Message(reconnected,"clock");
+        await Send(reconnected,new { type = "usage",cpu = 12,gpu = 140,thermal = 1 });
+        await Send(reconnected,new { type = "clock",sent = 60 });
+        await Message(reconnected,"clock");
+        if (server.Usage != new ProjectorUsage(12,100,1)) throw new Exception("Usage report");
         if (server.LeadMs != 240) throw new Exception("Unsafe timing report");
         long first = Projector.Clock+160;
         for (int i=0;i<5;i++) server.Push(new float[1764],960*i,first+20*i);
@@ -147,7 +147,7 @@ static class ProjectorTest
                 throw new Exception("Arrival jitter changed the playout deadline");
         }
         var input = Enumerable.Range(0,44100).Select(i => i%71/100f).ToArray();
-        var mixer = new Mixer(new Deck(input,1)) { Display = server, OutputMilliseconds = () => 0 };
+        var mixer = new Mixer(new Deck(input,1)) { Displays = [server], OutputMilliseconds = () => 0 };
         var local = new float[input.Length];
         for (int i=0;i<input.Length;i+=1764)
             if (mixer.Read(local,i,1764) != 1764) throw new Exception("Read-ahead lost the tail");
@@ -189,6 +189,126 @@ static class ProjectorTest
             BinaryPrimitives.ReadInt64BigEndian(wire.AsSpan(4)) <= 0 ||
             BinaryPrimitives.ReadInt64BigEndian(wire.AsSpan(12)) != deadline ||
             !wire.AsSpan(20).SequenceEqual(idr)) throw new Exception("Timed AVC framing");
-        Console.WriteLine("Passed projector TLS, confirmation, clock, asset, PCM, reconnect and timed AVC.");
+        video.Close();
+
+        // The receiver draws its own preset until the video hides it, and shows the video until its own picture is ready.
+        server.State = new(true,"","milkdrop",Asset:asset,VideoWidth:640);
+        using (var overlap = await Accept(false,1,0,1))
+        {
+            var both = await Message(overlap,"state");
+            if (both.Num("videoWidth") != 640 || both.Str("id") == "" || server.VideoShown != 0) throw new Exception("Picture dropped before the video");
+            await Send(overlap,new { type = "picture",video = 640 });
+            if ((await Message(overlap,"state")).Str("id") != "" || server.VideoShown != 640) throw new Exception("Hidden picture still drawn");
+            server.State = server.State with { VideoWidth = 0 };
+            if ((await Message(overlap,"state")).Str("id") == "") throw new Exception("No preset after the video");
+            if (server.VideoFrame(854,idr,deadline) || !server.VideoFrame(640,idr,deadline)) throw new Exception("Video stopped too early");
+            await Send(overlap,new { type = "picture",video = 0 });
+            await Send(overlap,new { type = "clock",sent = 5 });
+            await Message(overlap,"clock");
+            if (server.VideoShown != 0 || server.VideoFrame(640,idr,deadline)) throw new Exception("Video after the change");
+            var other = new PresetAsset(new string('a',64),asset.Bytes);
+            server.State = server.State with { Asset = other,Held = asset };
+            await Send(overlap,new { type = "clock",sent = 6 });
+            await Message(overlap,"clock");
+            server.State = server.State with { Caption = "Held" };
+            if ((await Message(overlap,"state")).Str("id") != both.Str("id")) throw new Exception("Held preset");
+        }
+
+        server.Preload = null;
+        // An old receiver never gets the mode.
+        server.State = new(true,"","milkdrop",Asset:asset,Scene:1);
+        using (var old = await Accept(false))
+            if ((await Message(old,"state")).Num("scene") != 0 || server.CanCompute) throw new Exception("Scene sent to an old receiver");
+        using (var other = await Accept(false,1,ProjectorScene.Version+1))
+            if ((await Message(other,"state")).Num("scene") != 0 || server.CanCompute) throw new Exception("Scene sent to another version");
+        // No sound for the picture while the computed frames arrive.
+        using (var quiet = await Accept(false,1,ProjectorScene.Version,1))
+        {
+            string shown = (await Message(quiet,"state")).Str("id");
+            var block = new float[1764];
+            async Task<long> Sound(int live)
+            {
+                await Send(quiet,new { type = "scene",id = shown,width = 426,height = 240,fps = 30,live });
+                await Send(quiet,new { type = "clock",sent = 8 });
+                byte[] header = new byte[4];
+                while (true) // Skip the sound of the last call.
+                {
+                    await quiet.ReadExactlyAsync(header,stop);
+                    int length = BinaryPrimitives.ReadInt32BigEndian(header);
+                    var data = new byte[Math.Abs(length)];
+                    await quiet.ReadExactlyAsync(data,stop);
+                    if (length > 0 && System.Text.Encoding.UTF8.GetString(data).Contains("\"clock\"")) break;
+                }
+                long bytes = server.Traffic.Sent;
+                server.Push(block,0);
+                await Task.Delay(100,stop);
+                return server.Traffic.Sent-bytes;
+            }
+            if (await Sound(0) < 3840 || await Sound(1) >= 3840 || await Sound(0) < 3840) throw new Exception("Sound with computed frames");
+            server.State = server.State with { Audio = true };
+            if (await Sound(1) < 3840) throw new Exception("Sound for the projector's speaker");
+            server.State = server.State with { Audio = false };
+        }
+        using var scenes = await Accept(false,1,ProjectorScene.Version);
+        var advertised = await Message(scenes,"state");
+        if (advertised.Num("scene") != 1 || !server.CanCompute) throw new Exception("Scene negotiation");
+        async Task Settle() { await Send(scenes,new { type = "clock",sent = 7 }); await Message(scenes,"clock"); }
+        await Send(scenes,new { type = "scene",id = "",width = 426,height = 240,fps = 30 });
+        await Settle();
+        if (server.Scene is not { Asset: null, Width: 426, Fps: 30 }) throw new Exception("Scene target without shaders");
+        string id = advertised.Str("id");
+        await Send(scenes,new { type = "scene",id,width = 426,height = 240,fps = 30,live = 1 });
+        await Settle();
+        if (server.Scene is not { Live: true } ready || ready.Asset != asset || ready.Id != Convert.ToUInt64(id[..16],16)) throw new Exception("Scene target");
+        async Task<(long at,byte[] data)> Scene()
+        {
+            byte[] header = new byte[20];
+            while (true)
+            {
+                await scenes.ReadExactlyAsync(header.AsMemory(0,4),stop);
+                int length = BinaryPrimitives.ReadInt32BigEndian(header);
+                if (length > 0) { await scenes.ReadExactlyAsync(new byte[length],stop); continue; }
+                if (length >= -4194304 || length < -4194304-ProjectorScene.Largest) throw new Exception("Scene length");
+                await scenes.ReadExactlyAsync(header.AsMemory(4),stop);
+                byte[] data = new byte[-4194304-length];
+                await scenes.ReadExactlyAsync(data,stop);
+                return (BinaryPrimitives.ReadInt64BigEndian(header.AsSpan(12)),data);
+            }
+        }
+        long due = Projector.Clock+200;
+        server.SceneFrame([9,9],Projector.Clock-1000);
+        server.SceneFrame([1,2,3],due);
+        var first3 = await Scene();
+        if (first3.at != due || first3.data is not [1,2,3]) throw new Exception("Scene framing");
+        if (ProjectorScene.Name("a") != 0xE40C292C) throw new Exception("Caption name");
+        if (Environment.GetEnvironmentVariable("MUSICSYNC_TEST_GLES") == "1")
+        {
+            using var sender = new ProjectorScene(server,(samples,at) => { for (int i=0;i<4096;i++) samples[i] = MathF.Sin(i*.1f)*.5f; return at; });
+            var times = new List<long>();
+            for (int i=0;i<30;i++)
+            {
+                var (at,data) = await Scene();
+                if (!data.AsSpan(0,3).SequenceEqual("MSC"u8) || BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(12)) != ready.Id) throw new Exception("Scene packet");
+                times.Add(at);
+            }
+            if (sender.Failed || sender.Blocks(asset) || times.Zip(times.Skip(1),(a,b) => b-a).Any(d => d is < 33 or > 34))
+                throw new Exception("Scene pacing: "+string.Join(' ',times.Zip(times.Skip(1),(a,b) => b-a)));
+            Console.WriteLine("Passed frames computed by MilkDropCore.");
+        }
+        // Another projector at the saved address, then one that still expects TLS.
+        foreach (bool tls in new[] { false,true })
+        {
+            await using var client = new Projector(desktop);
+            client.Start("127.0.0.1",Projector.NewIdentity(),((IPEndPoint)listener.LocalEndpoint).Port);
+            using var tcp = await listener.AcceptTcpClientAsync(stop);
+            var stream = tcp.GetStream();
+            await Message(stream,"hello");
+            if (tls) await stream.WriteAsync(new byte[] { 0x15,3,1,0,2,2,10 },stop);
+            else await Send(stream,new {type = "hello",v = 3,id = receiver,sync = 1,name = "Other"});
+            while (client.Status.StartsWith("Conn") || client.Status.StartsWith("Compare")) await Task.Delay(10,stop);
+            if (client.Connected || !client.Status.StartsWith(tls ? "Update MusicSync" : "Another projector"))
+                throw new Exception("Accepted a wrong receiver: "+client.Status);
+        }
+        Console.WriteLine("Passed projector hello, confirmation, identity, clock, asset, PCM, reconnect, timed AVC and scenes.");
     }
 }

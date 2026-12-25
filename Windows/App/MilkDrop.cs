@@ -21,7 +21,7 @@ sealed partial class MilkDrop : IDisposable
     static extern int ms_init(nint context,string textures,StringBuilder device,int capacity);
     [DllImport(Library,CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern int ms_render(nint context,int width,int height,float sx,float sy,
-        float[] samples,string? preset,double blend,in Classic config,[Out] byte[]? pixels,int backdrop);
+        float[] samples,string? preset,double blend,in Classic config,[Out] byte[]? pixels,int backdrop,double effect,double now);
     [DllImport(Library)] static extern int ms_title(nint context,byte[]? rgba,int width,int height,double seconds);
     [StructLayout(LayoutKind.Sequential)]
     struct Classic
@@ -45,7 +45,7 @@ sealed partial class MilkDrop : IDisposable
     public bool Suspended { get; set; }
     public MilkDrop CreatePreview() => new(source,_ => {},() => null,() => null,_ => {}) {
         Preview = true, Settings = new() { VisualSeconds = 0, VisualFrameRate = 30,
-            BlendPresets = false, ReduceFlashing = Settings.ReduceFlashing } };
+            BlendPresets = false, ShowBrokenPresets = true, ReduceFlashing = Settings.ReduceFlashing } };
     public bool Held { get; set; }
     public bool FollowsParts { get; set; }
     public bool Waiting => Mode == 2 && Settings.FilterFlashing && files.Length == 0;
@@ -64,6 +64,9 @@ sealed partial class MilkDrop : IDisposable
     readonly HashSet<string> skipped = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyCollection<string> Skipped => skipped;
     public Action? OnTick;
+    /// The preset of the present song (`SongPresets`).
+    public Func<string?>? Preferred;
+    string? preferred, before;
     public static readonly string[] Styles = ["Spectrum","Oscilloscope","MilkDrop"];
     int frames, presets;
     public int ActivatedPresets => Volatile.Read(ref presets);
@@ -81,7 +84,7 @@ sealed partial class MilkDrop : IDisposable
     long change;
     volatile bool stopped;
     bool attached;
-    readonly record struct Options(double Blend,int Fps,Classic Visual);
+    readonly record struct Options(double Blend,int Fps,int Effect,Classic Visual);
     sealed record Viewport(int Width,int Height,float ScaleX,float ScaleY,Options Config);
     volatile Viewport? viewport;
     public sealed record Capture(int Width,int Height,byte[] Pixels);
@@ -102,7 +105,7 @@ sealed partial class MilkDrop : IDisposable
 
     public static string[] EligiblePresets(UserPreferences settings, IEnumerable<string>? skipped = null)
     {
-        var all = PresetFiles();
+        var all = PresetFiles().Where(f => !MainWindow.PresetCatalog.Damaged(f,settings)).ToArray();
         var own = settings.VisualBuiltIn ? all : all.Where(path => !IsBuiltIn(path)).ToArray();
         return (own.Length == 0 ? all : own)
             .Where(f => MainWindow.PresetCatalog.Allowed(f,settings) && skipped?.Contains(f) != true)
@@ -125,7 +128,14 @@ sealed partial class MilkDrop : IDisposable
             withheld = false;
             Surface.Opacity = 1;
         }
+        // The next tick picks a replacement.
+        if (shown != null && MainWindow.PresetCatalog.Damaged(shown,Settings))
+        {
+            shown = null;
+            Interlocked.Exchange(ref pending,null);
+        }
     }
+    public void LoadAgain() { if (shown != null) Queue(shown); }
 
     public MilkDrop(Action<float[]> source,Action<string> error,Func<string?> projectionMode,
         Func<string?> shared,Action<string?> choose)
@@ -220,6 +230,7 @@ sealed partial class MilkDrop : IDisposable
         Environment.TickCount64 + Settings.VisualSeconds*1000L;
     public void SelectPreset(string path)
     {
+        MainWindow.PresetCatalog.Inspect(path);
         if (!MainWindow.PresetCatalog.Allowed(path,Settings))
         {
             Notify(MainWindow.PresetCatalog.Unavailable(path));
@@ -249,9 +260,37 @@ sealed partial class MilkDrop : IDisposable
     {
         if (Held) return;
         if (Mode != 2) { Palette++; return; }
+        if (Own is {} own)
+        {
+            if (shown != own) Queue(own);
+            else RestartRotation();
+            return;
+        }
         if (files.Length == 0) return;
         string? match = mood == null ? null : MainWindow.PresetCatalog.Match(files,shown,mood);
         Queue(match ?? (Settings.VisualShuffle ? RandomFile() : files[(index+1)%files.Length]));
+    }
+
+    string? Own => Preferred?.Invoke() is {} file && !skipped.Contains(file) ? file : null;
+
+    /// A song with its own preset starts or ends.
+    void FollowSong()
+    {
+        var own = Own;
+        if (own == preferred || Held) return;
+        var last = preferred;
+        preferred = own;
+        if (own != null)
+        {
+            if (last == null) before = shown;
+            Advance(null);
+        }
+        // The user can have another preset by now.
+        else if (shown == last)
+        {
+            if (Settings.VisualSeconds == 0 && before != null && before != last && MainWindow.PresetCatalog.Allowed(before,Settings)) Queue(before);
+            else Advance(null);
+        }
     }
 
     string RandomFile()
@@ -283,7 +322,8 @@ sealed partial class MilkDrop : IDisposable
             var file = shared();
             if (file != null && file != shown && MainWindow.PresetCatalog.Allowed(file,Settings)) Queue(file);
         }
-        else if (files.Length > 0 && (shown == null || (!FollowsParts && Environment.TickCount64 >= change)))
+        else FollowSong();
+        if (projectionMode() == null && files.Length > 0 && (shown == null || (!FollowsParts && Environment.TickCount64 >= change)))
             Advance(null);
     }
 
@@ -307,7 +347,7 @@ sealed partial class MilkDrop : IDisposable
         int width = Math.Clamp((int)Math.Round(Surface.ActualWidth*sx),16,16384);
         int height = Math.Clamp((int)Math.Round(Surface.ActualHeight*sy),16,16384);
         viewport = new(width,height,sx,sy,new(Settings.BlendPresets ? Settings.BlendSeconds : 0,
-            Background ? 30 : Settings.VisualFrameRate,new Classic {
+            Background ? 30 : Settings.VisualFrameRate,Settings.VisualEffectRate,new Classic {
                 Mode = Mode, Limit = Settings.ReduceFlashing ? 1 : 0, Peaks = Settings.VisualPeaks ? 1 : 0,
                 Segmented = Settings.VisualSegments ? 1 : 0, Palette = Palette,
                 Falloff = (float)Settings.VisualFalloff, Scale = sx
@@ -400,13 +440,13 @@ sealed partial class MilkDrop : IDisposable
                 }
                 else deadline = now;
                 source(samples);
-                if (Interlocked.Exchange(ref announcement,null) is { } text) UploadTitle(context,target,text);
+                if (Interlocked.Exchange(ref announcement,null) is { } text) UploadTitle(context,target.Width,target.Height,text,Settings.WrapTitles,Settings.Font(text.Lyric));
                 string? preset = Interlocked.Exchange(ref pending,null);
                 lastRequest = preset ?? lastRequest;
                 var request = Volatile.Read(ref snapshot);
                 var bytes = request == null ? null : new byte[checked(target.Width*target.Height*4)];
                 int status = ms_render(context,target.Width,target.Height,target.ScaleX,target.ScaleY,
-                    samples,preset,withheld ? 0 : config.Blend,config.Visual,bytes,Background ? 1 : 0);
+                    samples,preset,withheld ? 0 : config.Blend,config.Visual,bytes,Background ? 1 : 0,config.Effect,0);
                 if (status == -2 && lastRequest is { } path)
                 {
                     var reason = NativeError(context).Message;

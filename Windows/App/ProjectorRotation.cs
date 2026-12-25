@@ -2,10 +2,11 @@ namespace MusicSync;
 
 sealed partial class MainWindow
 {
-    string? manualFile;
-    bool manualPreset;
-    long replacementAfter;
-    string HistoryKey => $"MilkDropKit.1:{projection.Name}:{quality}";
+    // Presets too slow for the projector alone can be fast when this PC computes them.
+    string HistoryKey(ProjectorLink link) => $"MilkDropKit.1:{link.Saved?.Key}:{quality}"+(projection.Auto ? ":auto" : link.Computes ? ":pc" : "");
+    // A preset that one projector cannot draw would leave a gap on it, so that all of a group skip it.
+    HashSet<string> Excluded(Rotation rotation) => !projection.AvoidSlow ? [] : projectors.Where(l => l.Rotation == rotation && l.Display.Connected)
+        .SelectMany(l => projection.Exclusions.GetValueOrDefault(HistoryKey(l)) ?? []).ToHashSet();
     string[]? presetFiles;
 
     void ChoosePreset(string? selected)
@@ -13,142 +14,197 @@ sealed partial class MainWindow
         if (display == null || selected != null && !PresetCatalog.Allowed(selected,prefs)) return;
         modeIndex = projection.Mode = 2;
         SaveProjection();
-        manualFile = selected;
-        nextPreset = 0;
+        foreach (var rotation in chosen is { } one ? [one.Rotation] : Rotations) (rotation.ManualFile,rotation.Next) = (selected,0);
         UpdateDisplay();
+    }
+
+    // The preset of the present song, on all displays.
+    string? SongPreset => SongPresets.Name(queue.ElementAtOrDefault(position)) == null ? null :
+        SongPresets.Find(queue[position],presetFiles ??= MilkDrop.EligiblePresets(prefs));
+    string? songPreset;
+
+    void FollowSongPreset()
+    {
+        var own = SongPreset;
+        if (own == songPreset || PlaybackVisuals().Any(v => v.Held)) return;
+        var last = songPreset;
+        songPreset = own;
+        foreach (var rotation in Rotations)
+        {
+            if (own != null)
+            {
+                if (last == null) rotation.Before = rotation.Preset;
+                rotation.Next = 0;
+            }
+            // The user can have another preset by now.
+            else if (rotation.Preset == last)
+            {
+                if (prefs.VisualSeconds == 0 && rotation.Before != last) rotation.ManualFile = rotation.Before;
+                rotation.Next = 0;
+            }
+        }
+        if (modeIndex == 2) UpdateDisplay();
     }
 
     void SkipBrokenPreset(string path)
     {
-        if (display == null || path != preset) return;
-        slow.Add(path);
-        nextPreset = 0;
-        UpdateDisplay();
+        var broken = Rotations.Where(r => r.Preset == path).ToArray();
+        foreach (var rotation in broken) { rotation.Slow.Add(path); rotation.Next = 0; }
+        if (broken.Length > 0) UpdateDisplay();
     }
 
-    sealed record Plan(Projector Display, string[] Files, string? Current, string? Song,
-        int Part, bool Shuffle, bool Favorites, string History, bool AvoidSlow, int Schedule);
-    Plan? projectorPlan;
-    string? queuedFile;
-    double[]? queuedMood;
+    sealed record Plan(string[] Files, string? Current, string? Song,
+        int Part, bool Shuffle, bool Favorites, string History, int Schedule);
 
-    void PlanRotation(Projector receiver)
+    void PlanRotation(Rotation rotation)
     {
-        if (!receiver.CanPrepare || receiver.State.VideoWidth != 0 || modeIndex != 2 || prefs.VisualSeconds == 0 || preset == null)
+        var members = projectors.Where(l => l.Rotation == rotation).ToArray();
+        // Video has no use for a prepared preset.
+        void Offer(PresetAsset? asset) { foreach (var link in members) link.Display.Preload = link.Display.CanPrepare && link.Display.State.VideoWidth == 0 ? asset : null; }
+        if (!members.Any(l => l.Display.CanPrepare && l.Display.State.VideoWidth == 0) || modeIndex != 2 || prefs.VisualSeconds == 0 || rotation.Preset == null || SongPreset != null)
         {
-            receiver.Preload = null;
-            queuedFile = null;
-            projectorPlan = null;
+            Offer(null);
+            (rotation.Queued,rotation.QueuedFile,rotation.Plan) = (null,null,null);
             return;
         }
         var files = presetFiles ??= MilkDrop.EligiblePresets(prefs);
-        var request = new Plan(receiver,files,preset,analysisKey,lastPart,prefs.VisualShuffle,
-            prefs.RotateFavorites,HistoryKey,projection.AvoidSlow,prefs.VisualChange);
-        if (request == projectorPlan) return;
-        projectorPlan = request;
-        queuedFile = null;
-        receiver.Preload = null;
-        queuedMood = prefs.VisualMood && sectionAnalysis is {} analysis && lastPart >= 0 &&
+        var request = new Plan(files,rotation.Preset,analysisKey,lastPart,prefs.VisualShuffle,
+            prefs.RotateFavorites,string.Join("|",members.Select(HistoryKey))+projection.AvoidSlow,prefs.VisualChange);
+        if (request == rotation.Plan) { Offer(rotation.Queued); return; }
+        (rotation.Plan,rotation.Queued,rotation.QueuedFile) = (request,null,null);
+        Offer(null);
+        rotation.QueuedMood = prefs.VisualMood && sectionAnalysis is {} analysis && lastPart >= 0 &&
             lastPart < analysis.Sections.Length ? analysis.Target(analysis.Sections[lastPart]) : null;
-        var choices = prefs.PresetRotation(files.Where(f => !slow.Contains(f)).ToArray());
+        var choices = prefs.PresetRotation(files.Where(f => !rotation.Slow.Contains(f)).ToArray());
         if (prefs.VisualShuffle) Random.Shared.Shuffle(choices);
-        else if (Array.IndexOf(choices,preset) is int index && index >= 0)
+        else if (Array.IndexOf(choices,rotation.Preset) is int index && index >= 0)
             choices = [..choices[(index+1)..],..choices[..(index+1)]];
-        if (queuedMood != null && PresetCatalog.Match(choices,preset,queuedMood) is {} match)
+        if (rotation.QueuedMood != null && PresetCatalog.Match(choices,rotation.Preset,rotation.QueuedMood) is {} match)
             choices = [match,..choices.Where(f => f != match)];
-        _ = LoadAhead(request,choices);
+        _ = LoadAhead(rotation,request,choices);
     }
 
-    async Task LoadAhead(Plan request,string[] choices)
+    async Task LoadAhead(Rotation rotation,Plan request,string[] choices)
     {
         foreach (var file in choices)
         {
-            if (file == request.Current) continue;
+            if (file == request.Current || Elsewhere(rotation,file)) continue;
             try
             {
                 var asset = await Task.Run(() => PresetAsset.Load(file,MilkDrop.UserPresets,ProjectorTexture));
-                if (!ReferenceEquals(projectorPlan,request) || closed || display != request.Display) return;
-                if (asset.Id == display.State.Id || request.AvoidSlow &&
-                    projection.Exclusions.GetValueOrDefault(request.History)?.Contains(asset.Id) == true) continue;
-                queuedFile = file;
-                display.Preload = asset;
+                if (!ReferenceEquals(rotation.Plan,request) || closed || !projectors.Any(l => l.Rotation == rotation)) return;
+                if (asset.Id == rotation.Asset?.Id || Excluded(rotation).Contains(asset.Id)) continue;
+                (rotation.Queued,rotation.QueuedFile) = (asset,file);
+                PlanRotation(rotation);
                 return;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                if (!ReferenceEquals(projectorPlan,request)) return;
-                slow.Add(file);
+                if (!ReferenceEquals(rotation.Plan,request)) return;
+                rotation.Slow.Add(file);
             }
         }
     }
 
-    PresetAsset? Rotate()
+    // Projectors with separate presets never show the same one by chance.
+    bool Elsewhere(Rotation rotation,string file) => !SamePreset && Rotations.Any(r => r != rotation && r.Preset == file);
+
+    PresetAsset? Rotate(Rotation rotation)
     {
         presetFiles ??= MilkDrop.EligiblePresets(prefs);
-        var skip = display?.Connected == true && projection.AvoidSlow ? projection.Exclusions.GetValueOrDefault(HistoryKey) : null;
-        if (manualFile != null && !PresetCatalog.Allowed(manualFile,prefs)) manualFile = null;
-        if (manualFile == null && queuedFile is {} fileAhead && display?.Preload is {} next &&
-            projectorPlan?.Display == display && projectorPlan.Files == presetFiles && projectorPlan.Current == preset &&
-            projectorPlan.Shuffle == prefs.VisualShuffle && projectorPlan.Favorites == prefs.RotateFavorites &&
-            (projectorMood == null || queuedMood?.SequenceEqual(projectorMood) == true) &&
-            !slow.Contains(fileAhead) && skip?.Contains(next.Id) != true && PresetCatalog.Allowed(fileAhead,prefs))
+        var skip = Excluded(rotation);
+        if (rotation.ManualFile != null && !PresetCatalog.Allowed(rotation.ManualFile,prefs)) rotation.ManualFile = null;
+        if (rotation.ManualFile == null && SongPreset is {} own && !rotation.Slow.Contains(own))
         {
-            manualPreset = false;
-            projectorMood = null;
-            preset = fileAhead;
-            nextPreset = prefs.VisualSeconds > 0 ? Environment.TickCount64 + prefs.VisualSeconds*1000L : long.MaxValue;
+            try
+            {
+                var asset = own == rotation.Preset && rotation.Asset is {} same ? same : PresetAsset.Load(own,MilkDrop.UserPresets,ProjectorTexture);
+                if (!skip.Contains(asset.Id))
+                {
+                    (rotation.Manual,rotation.Mood,rotation.Preset,rotation.Next) = (false,null,own,NextChange());
+                    return asset;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
+            rotation.Slow.Add(own);
+        }
+        if (rotation.ManualFile == null && rotation.QueuedFile is {} fileAhead && rotation.Queued is {} next && !Elsewhere(rotation,fileAhead) &&
+            rotation.Plan is {} projectorPlan && projectorPlan.Files == presetFiles && projectorPlan.Current == rotation.Preset &&
+            projectorPlan.Shuffle == prefs.VisualShuffle && projectorPlan.Favorites == prefs.RotateFavorites &&
+            (rotation.Mood == null || rotation.QueuedMood?.SequenceEqual(rotation.Mood) == true) &&
+            !rotation.Slow.Contains(fileAhead) && !skip.Contains(next.Id) && PresetCatalog.Allowed(fileAhead,prefs))
+        {
+            rotation.Manual = false;
+            rotation.Mood = null;
+            rotation.Preset = fileAhead;
+            rotation.Next = NextChange();
             return next;
         }
-        var candidates = manualFile != null ? new[] { manualFile } :
-            prefs.PresetRotation(presetFiles.Where(file => !slow.Contains(file)).ToArray());
-        manualPreset = manualFile != null;
-        manualFile = null;
+        var candidates = rotation.ManualFile != null ? new[] { rotation.ManualFile } :
+            prefs.PresetRotation(presetFiles.Where(file => !rotation.Slow.Contains(file)).ToArray());
+        rotation.Manual = rotation.ManualFile != null;
+        rotation.ManualFile = null;
         if (prefs.VisualShuffle) Random.Shared.Shuffle(candidates);
-        else if (!manualPreset && Array.IndexOf(candidates,preset) is int index && index >= 0)
+        else if (!rotation.Manual && Array.IndexOf(candidates,rotation.Preset) is int index && index >= 0)
             candidates = [..candidates[(index+1)..],..candidates[..(index+1)]];
-        if (!manualPreset && projectorMood != null &&
-            PresetCatalog.Match(candidates.Where(f => !slow.Contains(f)),preset,projectorMood) is { } match)
+        if (!rotation.Manual && rotation.Mood != null &&
+            PresetCatalog.Match(candidates.Where(f => !rotation.Slow.Contains(f)),rotation.Preset,rotation.Mood) is { } match)
             candidates = [match,..candidates.Where(f => f != match)];
-        projectorMood = null;
-        nextPreset = prefs.VisualSeconds > 0 ? Environment.TickCount64 + prefs.VisualSeconds*1000L : long.MaxValue;
+        rotation.Mood = null;
+        rotation.Next = NextChange();
         foreach (var file in candidates)
         {
-            if (!manualPreset && (slow.Contains(file) || (file == preset && candidates.Length > 1))) continue;
+            if (!rotation.Manual && (rotation.Slow.Contains(file) || (file == rotation.Preset || Elsewhere(rotation,file)) && candidates.Length > 1)) continue;
             try
             {
                 var asset = PresetAsset.Load(file,MilkDrop.UserPresets,ProjectorTexture);
-                if (!manualPreset && skip?.Contains(asset.Id) == true) { slow.Add(file); continue; }
-                preset = file;
+                if (!rotation.Manual && skip.Contains(asset.Id)) { rotation.Slow.Add(file); continue; }
+                rotation.Preset = file;
                 return asset;
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                slow.Add(file);
-                if (manualPreset) status.Text = e.Message;
+                rotation.Slow.Add(file);
+                if (rotation.Manual) status.Text = e.Message;
             }
         }
         // Keep the sole remaining eligible asset instead of alternating it with Spectrum.
-        if (!manualPreset && preset != null && PresetCatalog.Allowed(preset,prefs) && !slow.Contains(preset) && display?.State.Asset is {} last &&
-            skip?.Contains(last.Id) != true) return last;
-        preset = null;
+        if (!rotation.Manual && rotation.Preset != null && PresetCatalog.Allowed(rotation.Preset,prefs) && !rotation.Slow.Contains(rotation.Preset) && rotation.Asset is {} last &&
+            !skip.Contains(last.Id)) return last;
+        rotation.Preset = null;
         return null;
     }
 
-    void RecordPerformance(Projector instance,string id,bool heavy,string text)
+    void RecordPerformance(ProjectorLink link,PresetReport report)
     {
-        if (display != instance || id.Length == 0 || id != instance.State.Id) return;
-        metrics = text;
-        if (!heavy || !projection.AvoidSlow || preset == null) return;
-        if (!projection.Exclusions.TryGetValue(HistoryKey,out var excluded))
-            projection.Exclusions[HistoryKey] = excluded = [];
-        if (excluded.Add(id)) SaveProjection();
-        slow.Add(preset);
-        if (!manualPreset)
+        var (instance,auto,rotation) = (link.Display,link.Auto,link.Rotation);
+        string id = report.Id;
+        if (!projectors.Contains(link) || id.Length == 0 || id != instance.State.Id) return;
+        link.Metrics = report.Text;
+        if (projection.Auto) LearnFrom(link,report);
+        if (link.Place == RenderPlace.Video && !report.Failed) return; // Only until the video is ready.
+        if (projection.Auto)
         {
-            nextPreset = Math.Min(nextPreset,Math.Max(Environment.TickCount64,replacementAfter));
-            if (nextPreset <= Environment.TickCount64)
+            if (auto.Report(report,instance.CanCompute,instance.CanStream,Environment.TickCount64))
             {
-                replacementAfter = Environment.TickCount64 + 10000;
+                RememberPlace(link,id);
+                UpdateDisplay();
+                return;
+            }
+            // Heat passes. A slow preset has just moved, or there is nowhere left for it.
+            if (report.Heavy && (report.Heat > 0 || link.Place == RenderPlace.Video || link.Moves)) return;
+        }
+        if (!report.Heavy && !report.Failed || !projection.AvoidSlow || rotation.Preset == null) return;
+        if (!projection.Exclusions.TryGetValue(HistoryKey(link),out var excluded))
+            projection.Exclusions[HistoryKey(link)] = excluded = [];
+        if (excluded.Add(id)) SaveProjection();
+        rotation.Slow.Add(rotation.Preset);
+        if (!rotation.Manual)
+        {
+            rotation.Next = Math.Min(rotation.Next,Math.Max(Environment.TickCount64,rotation.ReplacementAfter));
+            if (rotation.Next <= Environment.TickCount64)
+            {
+                rotation.ReplacementAfter = Environment.TickCount64 + 10000;
                 UpdateDisplay();
             }
         }

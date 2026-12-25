@@ -21,11 +21,12 @@ internal static class GlesPreset
     [DllImport("MilkDropCore",CallingConvention=CallingConvention.Cdecl)]
     static extern void md_release_preset(IntPtr preset);
 
-    internal static PresetAsset Prepare(PresetAsset original)
+    // The warp and comp shaders in GLES, and the textures that each one reads. Null if this computer cannot translate them.
+    internal static (string[] Stages,List<string>[] Textures)? Translate(PresetAsset original)
     {
-        if (!OperatingSystem.IsWindows()) return original;
+        if (!OperatingSystem.IsWindows()) return null;
         int n = BinaryPrimitives.ReadInt32BigEndian(original.Bytes);
-        if (n < 1 || n > original.Bytes.Length-4) return original;
+        if (n < 1 || n > original.Bytes.Length-4) return null;
         var source = original.Bytes[4..(4+n)];
         string[] stages = ["",""];
         List<string>[] textures = [[],[]];
@@ -45,13 +46,19 @@ internal static class GlesPreset
         try
         {
             var preset = md_compile(source,n,2,ref compiler);
-            if (preset == IntPtr.Zero) return original;
+            if (preset == IntPtr.Zero) return null;
             md_release_preset(preset);
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-        { return original; }
+        { return null; }
         finally { GC.KeepAlive(shader); GC.KeepAlive(sampler); }
+        return (stages,textures);
+    }
 
+    internal static PresetAsset Prepare(PresetAsset original)
+    {
+        if (Translate(original) is not var (stages,textures)) return original;
+        int n = BinaryPrimitives.ReadInt32BigEndian(original.Bytes);
         using var packet = new MemoryStream();
         packet.Write(new byte[4]);
         packet.Write("MSG1"u8);

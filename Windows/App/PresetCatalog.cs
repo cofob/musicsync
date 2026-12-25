@@ -17,6 +17,8 @@ sealed partial class MainWindow
         static CancellationTokenSource? active;
         static Task? running;
         static bool measuring;
+        static readonly PresetDefects defects = new(Path.Combine(AppContext.BaseDirectory,"Presets","BrokenPresets.json"));
+        public static int Revision { get; private set; }
         public static event Action? Changed;
         public static int Total { get; private set; }
         public static int Checked => reports.Count;
@@ -24,11 +26,16 @@ sealed partial class MainWindow
         public static int Errors { get; private set; }
         public static bool Busy => active != null;
         public static bool? Flashes(string file) => reports.TryGetValue(file,out var v) ? v[6] == 0 : null;
-        public static bool Allowed(string file,UserPreferences settings) => !PresetCompiler.Broken(file) &&
+        public static bool Damaged(string file,UserPreferences settings) => !settings.ShowBrokenPresets && defects.Suspect(file);
+        public static string? Defect(string file) => defects.Reason(file);
+        public static void Inspect(string file) => defects.Check(file);
+        public static bool Allowed(string file,UserPreferences settings) => !PresetCompiler.Broken(file) && !Damaged(file,settings) &&
             (!settings.FilterFlashing || Flashes(file) == false);
 
         public static string Unavailable(string file) => PresetCompiler.Broken(file) ?
             "The preset could not compile. Edit the file and run Compile all presets again." :
+            defects.Suspect(file) ? (Defect(file) ?? "The file is damaged")+
+                ". Review Include broken presets and Reduce flashing in Visualizer settings." :
             "Reduce flashing is on. Choose a checked preset or change Visualizer settings.";
 
         public static string? Match(IEnumerable<string> files,string? current,double[] target)
@@ -88,6 +95,7 @@ sealed partial class MainWindow
                     foreach (var file in MilkDrop.PresetFiles())
                     {
                         token.ThrowIfCancellationRequested();
+                        defects.Check(file);
                         try
                         {
                             if (new FileInfo(file) is not { Exists:true,Length: > 0 and <= 1048576 }) continue;
@@ -109,6 +117,7 @@ sealed partial class MainWindow
                 Errors = 0;
                 reports.Clear();
                 foreach (var item in found) reports.Add(item.Key,item.Value);
+                Revision++;
                 Changed?.Invoke();
                 if (!measure || missing.Count == 0) return;
                 int processed = 0;
@@ -155,9 +164,10 @@ sealed partial class MainWindow
     {
         if (closed) return;
         RefreshRotation();
-        if (display != null && (preset == null || !PresetCatalog.Allowed(preset,prefs)))
+        var gone = Rotations.Where(r => r.Preset == null || !PresetCatalog.Allowed(r.Preset,prefs)).ToArray();
+        if (gone.Length > 0)
         {
-            nextPreset = 0;
+            foreach (var rotation in gone) rotation.Next = 0;
             UpdateDisplay();
         }
     }

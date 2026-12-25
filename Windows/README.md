@@ -45,11 +45,11 @@ Click the visualizer icon on the player bar or in Now Playing or MiniPlayer. Mov
 | Ctrl+F, arrows, Home, End, Page Up, Page Down | Search and navigate the preset browser |
 | Enter / Escape | Choose a preset or dismiss the browser |
 
-The normal visualizer follows MusicSync through its playback mixer or Windows process loopback. Standalone capture requires choosing system audio or a microphone. The standalone window has its own audio source. **Settings → Visualizer** controls frame rate, scale, blending, preset packs, announcements, synced lyrics and brightness limiting. **Match display** follows the monitor refresh rate when the GPU can keep up.
+The normal visualizer follows MusicSync through its playback mixer or Windows process loopback. Standalone capture requires choosing system audio or a microphone. The standalone window has its own audio source. **Settings → Visualizer** controls frame rate, scale, blending, preset packs, announcements, synced lyrics and brightness limiting. **Wrap long titles and lyrics** shows long MilkDrop text on several lines, also on a projector. It is off by default because the original MilkDrop cuts such text with “…”. **Match display** follows the monitor refresh rate when the GPU can keep up. **Effect rate** (30, 60 or 120 steps per second, default 60) sets how fast and strong MilkDrop effects are. It is the same on a monitor and a projector. A faster monitor shows mixtures of the last two steps.
 
 The Windows renderer caches compiled Direct3D shaders and can precompile imported presets or generate previews from Settings. The preview device runs independently of the player.
 
-Preset rotation supports manual steps, a timer, detected song sections and mood matching. Local analysis of streamed tracks can temporarily download audio over an unmetered connection. The timer provides a fallback when a song cannot be analyzed. Reduce flashing excludes unmeasured presets and those flagged during a test clip. Different music can produce different results. Import only trusted files.
+Preset rotation supports manual steps, a timer, detected song sections and mood matching. Local analysis of streamed tracks can temporarily download audio over an unmetered connection. The timer provides a fallback when a song cannot be analyzed. Reduce flashing excludes unmeasured presets and those flagged during a test clip. Different music can produce different results. Presets with damaged code, missing shaders or images, or an empty picture stay hidden. Turn on **Include broken presets** to load them. The preset browser then shows what is wrong with each one. **Compatibility** selects MilkDrop Original, projectM or Butterchurn. The last two currently look the same as MilkDrop Original. Import only trusted files.
 
 ## Comparing the interfaces
 
@@ -87,10 +87,24 @@ Run `-SmokeTest` on an interactive desktop for an isolated test of WinUI, settin
 
 - Select a WASAPI output in **Settings → Playback**. These modes, device conversion and Android projection require FFmpeg beside the executable or on PATH. The mixer decodes tracks into memory, which can be expensive for long recordings.
 - In MilkDrop, open **Presets → Browse presets** and star any thumbnail. Choose **Favorites** to search your saved presets. The Presets menu also lets you star the current preset and enable **Rotate favorites only**. Manual selection stays available for other presets. If no favorites are eligible, rotation uses the available library.
-- Open **Settings → Projector** on a trusted LAN. Open [Android receiver 1.1](../Android/README.md), choose its name from the mDNS list or enter its address. Compare the codes, select **Allow** on the projector, then **Codes match** on Windows. The PC initiates TLS to TCP 8687 on Android. No inbound desktop TCP rule is needed. The receiver gets audio samples even in desktop-only mode. Projector scripts are optional local programs.
+- Open **Settings → Projector** on a trusted LAN. Open the [Android receiver](../Android/README.md), choose its name from the mDNS list or enter its address. Compare the codes, select **Allow** on the projector, then **Codes match** on Windows. The PC opens a TCP connection to port 8687 on Android. It has no encryption. Both apps must use projector protocol 3. No inbound desktop TCP rule is needed. The receiver gets audio samples even in desktop-only mode. Projector scripts are optional local programs.
 - With Android receiver 1.1, the mixer reads ahead automatically and uses the WASAPI playback position to schedule sound and visuals. Projector settings show the round trip, jitter and requested lead in milliseconds. Estimated skew is positive when Android expects to play late. Extra processing inside the display or speakers can still add delay. Older receivers continue to work without scheduled playback.
 - Browser remote uses unencrypted HTTP on TCP 49807. Use only on a trusted network. Swift is required for pairing.
 - Open **Manage queue → Server queue** to save or restore a queue. Saving replaces the server queue. Automatic queue saving is opt-in. The player can offer to resume a newer server queue and remembers dismissed offers.
+
+### Text font
+
+**Settings → Visualizer** has separate **Lyrics text** and **Announcement text** settings: font, size and style. They apply to all visualizer styles, here and on projectors. The projector does not need the font, because this PC sends the drawn text as a small picture. An older Android receiver keeps its own font.
+
+### Several projectors
+
+Choose **Settings → Projector → Add projector…** for each device. **Several projectors → Picture** sets what they show:
+
+- **Same picture** (default): this PC draws once and sends the same H.264 frames to all projectors for the same moment. The slowest projector limits the bitrate and the size.
+- **Same preset, drawn separately**: the presets change together. Each projector has its own rendering location and resolution, so small random details can differ.
+- **Separate presets**: each projector has its own rotation. **Preset control** selects one of them for manual changes.
+
+Each projector has its own sound switch. Playback scripts run once for each connected projector. macOS supports one projector.
 
 ## Projector presets
 
@@ -98,7 +112,7 @@ Use **Settings → Visualizer → Preset library → Import…** to select a .mi
 
 Android requests the selected preset over the paired connection on a cache miss. The receiver caches up to 16 packages. The desktop can include up to eight referenced textures from the import folder in a 2 MiB package. **Compile ahead** prepares the desktop renderer. With a compatible receiver, Windows also predicts the next rotation entry, translates the shader stages for GLES, and sends the package in the background. The Android GPU driver links the program. Check **Next preset ready** in projector settings.
 
-For native rendering, choose **Automatic** under **Quality**. The mixer prepares 300–480 ms of audio for the paired receiver. To render on the PC, enable **Stream video from this PC** and select 640 × 360, 854 × 480, or 1280 × 720. The PC uses H.264 at 30 FPS. With PC-only audio and a compatible receiver it renders 460–640 ms ahead of playback. Live loopback cannot supply future samples. The video status shows queued frames and late frames discarded in the latest reporting period. Lower the resolution if the link cannot sustain the stream.
+For native rendering, choose **Automatic** under **Resolution**. The mixer prepares 300–480 ms of audio for the paired receiver. Under **Rendering location**, **Automatic** draws on the projector while it is fast enough, then computes on this PC, then streams video. Before a preset starts, the PC has measured its work: shader operations, texture reads, painted area, lines, processor time and network size. From that it predicts the time on the projector and chooses the place and the resolution. It learns the speed of this projector, single presets and the load at which it gets hot from the reports of the projector (`projector-model.json`). **Reset** under **Performance history** clears this. **Priority** decides what gives way first: balanced, picture quality (at least 854 px on the projector, 1280 × 720 video), low network use or low load on this PC (both 640 × 360 video). The picture fades between the places. **Compute on this PC** analyzes the sound and runs the preset code, waves and shapes on the PC. The projector only draws the result, at its own resolution. This helps with presets that are too slow for its CPU. It needs a receiver with this feature. The projector computes the preset itself if the frames stop or a preset is too large for the network. Slow presets have a separate history in this mode. **Load** shows the network traffic and the CPU and GPU use of the projector and this PC in every mode. To render on the PC, choose **Stream video from this PC** and select 640 × 360, 854 × 480, or 1280 × 720. The PC uses H.264 at 30 FPS. With PC-only audio, no sound goes to the projector while it shows video or computed frames. With a compatible receiver the video renders 460–640 ms ahead of playback. **Video bitrate** limits the stream to 1–20 Mbit/s. **Automatic** follows the size and the priority: 2.5, 4 or 7 Mbit/s, up to 14 Mbit/s for picture quality and from 1.2 Mbit/s for low network use. It goes down before the size does when the stream cannot keep up. Live loopback cannot supply future samples. The video status shows queued frames and late frames discarded in the latest reporting period. Lower the resolution if the link cannot sustain the stream.
 
 ## Device testing
 

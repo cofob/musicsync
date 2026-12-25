@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using System.Runtime.InteropServices;
 using Windows.System;
 using Windows.UI;
 
@@ -29,8 +30,7 @@ sealed partial class MainWindow
         prefs.VisualSeconds = seconds;
         foreach (var visual in PlaybackVisuals()) visual.RestartRotation();
         standalone?.RestartRotation();
-        if (display?.State.Asset != null) nextPreset = seconds == 0 ? long.MaxValue :
-            Environment.TickCount64 + seconds*1000L;
+        RestartProjectorTimer();
         SavePreferences();
     }
 
@@ -42,6 +42,24 @@ sealed partial class MainWindow
             if (prefs.FavoritePresets.Count == 0) prefs.RotateFavorites = false;
             RefreshRotation();
         }
+        SavePreferences();
+    }
+
+    [DllImport("MilkDropCore",CallingConvention=CallingConvention.Cdecl)]
+    static extern void md_set_compat(int mode);
+
+    void ApplyCompat()
+    {
+        try { md_set_compat(prefs.MilkDropCompat); }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { Smoke.Trace("Compatibility · "+ex.Message); }
+    }
+
+    void ChangeCompat(int mode)
+    {
+        prefs.MilkDropCompat = mode;
+        ApplyCompat();
+        foreach (var visual in PlaybackVisuals()) visual.LoadAgain();
+        standalone?.LoadAgain();
         SavePreferences();
     }
 
@@ -469,6 +487,7 @@ sealed partial class MainWindow
                 if (on) announced = null; else visual.Announce("",0);
             });
             FlashOptions(options);
+            Check(options,"Include broken presets",host.prefs.ShowBrokenPresets,host.IncludeBroken);
             DisplayOptions(options);
             if (visual.Skipped.Count > 0) options.Add(new MenuFlyoutItem {
                 Text = visual.Skipped.Count == 1 ? "1 preset could not load" : $"{visual.Skipped.Count} presets could not load",
@@ -564,6 +583,7 @@ sealed partial class MainWindow
                     else
                     {
                         announcementEnd = Environment.TickCount64+4000;
+                        ApplyFont(visualCaption,host.prefs.AnnouncementFont,32,FontWeights.SemiBold);
                         visualCaption.Text = text;
                     }
                 }
@@ -576,8 +596,9 @@ sealed partial class MainWindow
                 lastCaption = row;
                 string text = row < 0 ? "" : lines!.Line[row].Value;
                 visualCaption.Text = "";
+                lyricOverlay.Use(host.prefs.LyricFont);
                 lyricOverlay.Update(mode == 2 ? null : lines,row);
-                if (mode == 2) visual.Announce(text,row < 0 ? 0 : CaptionDuration(lines!,row));
+                if (mode == 2) visual.Announce(text,row < 0 ? 0 : CaptionDuration(lines!,row),true);
             }
             if (mode == 2 || row < 0 && Environment.TickCount64 > announcementEnd) visualCaption.Text = "";
         }

@@ -187,7 +187,7 @@ EXPORT int ms_title(Visualizer* v, const uint8_t* rgba, int w, int h, double sec
     } catch (const std::exception& e) { v->message = e.what(); return 0; }
 }
 EXPORT int ms_render(Visualizer* v,int w,int h,float sx,float sy,const float* stereo,
-                     const wchar_t* preset,double blend,const MDClassic* config,uint8_t* capture,int backdrop) noexcept {
+                     const wchar_t* preset,double blend,const MDClassic* config,uint8_t* capture,int backdrop,double effect,double now) noexcept {
     try {
         // Report a newly activated preset only after its first successful
         // presentation. An occluded window can time out between those steps.
@@ -206,8 +206,10 @@ EXPORT int ms_render(Visualizer* v,int w,int h,float sx,float sy,const float* st
             v->background->create(v->d,w,h,true);
         }
         v->gpu->output(backdrop ? v->background->draw.Get() : v->view.Get(),config->mode == 2 && config->limit != 0);
-        bool drawn = config->mode == 2 ? v->scene->render(v->chain ? stereo+2048 : stereo,w,h,44100,seconds(),!v->chain)
-                                       : v->scene->classic(stereo,w,h,44100,seconds(),*config);
+        // A picture that is shown later has its own time. A window draws for the present, after its wait above.
+        if (now <= 0) now = seconds();
+        bool drawn = config->mode == 2 ? v->scene->render(stereo,w,h,44100,now,Pace{effect})
+                                       : v->scene->classic(stereo,w,h,44100,now,*config);
         if (!drawn) {
             v->overBudget = true;
             v->activation = 0;

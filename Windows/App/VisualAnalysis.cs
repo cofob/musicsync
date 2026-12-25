@@ -10,7 +10,6 @@ sealed partial class MainWindow
     int lastPart = -1;
     bool matchedPart, following;
     string analysisStatus = "";
-    double[]? projectorMood;
 
     IEnumerable<MilkDrop> PlaybackVisuals()
     {
@@ -47,7 +46,7 @@ sealed partial class MainWindow
         analysisStatus = "";
         lastPart = -1;
         following = matchedPart = false;
-        projectorMood = null;
+        EachRotation(r => r.Mood = null);
         foreach (var visual in PlaybackVisuals()) visual.FollowsParts = false;
     }
 
@@ -122,6 +121,17 @@ sealed partial class MainWindow
     void FilterPresets(bool enabled)
     {
         prefs.FilterFlashing = enabled;
+        FiltersChanged();
+    }
+
+    void IncludeBroken(bool enabled)
+    {
+        prefs.ShowBrokenPresets = enabled;
+        FiltersChanged();
+    }
+
+    void FiltersChanged()
+    {
         CheckPresets();
         MeasurementsChanged();
         foreach (var visual in PlaybackVisuals()) visual.Changed?.Invoke();
@@ -142,6 +152,7 @@ sealed partial class MainWindow
         double wall = (tick-lastFollow)/1000d;
         lastFollow = tick;
         var song = queue.ElementAtOrDefault(position);
+        FollowSongPreset();
         if (!prefs.VisualParts || (display == null && !PlaybackVisuals().Any()) ||
             song == null || library == null || server == null)
         {
@@ -190,8 +201,7 @@ sealed partial class MainWindow
             if (PlaybackVisuals().Any(v => v.Held)) return;
             if (modeIndex == 2)
             {
-                projectorMood = mood;
-                nextPreset = 0;
+                EachRotation(r => (r.Mood,r.Next) = (mood,0));
                 UpdateDisplay();
             }
             else projectorPalette++;

@@ -124,19 +124,27 @@ public sealed class Mixer(Deck first) : ISampleProvider
         get { lock (gate) return speed; }
         set { lock (gate) speed = double.IsFinite(value) ? Math.Clamp(value,.5,2) : 1; }
     }
-    public volatile Projector? Display;
+    /// The projectors that get the sound, all for the same moment.
+    public Projector[] Displays { get => displays; set => displays = value; }
+    volatile Projector[] displays = [];
     public volatile bool ProjectorOnly;
-    readonly float[] packet = new float[1764];
-    int filled;
-    long stamp, packetStart, submitted;
+    long submitted;
+    // Each projector has its own packets, because one can reconnect while the others go on.
+    sealed class Feed(Projector projector)
+    {
+        public readonly Projector Projector = projector;
+        public readonly float[] Packet = new float[1764];
+        public int Filled, Generation = -1;
+        public long Stamp, Start;
+        public void Restart() { Stamp += 48000; Filled = 0; }
+    }
+    Feed[] feeds = [];
     // The device clock advances independently of song time, seeks and tempo.
     public Func<double>? OutputMilliseconds { get; set; }
     readonly float[] ahead = new float[2*Deck.Hz];
     long pendingAt;
     int pending;
     int prefetch;
-    Projector? lastProjector;
-    int generation;
     public event Action? Advanced;
     readonly object gate = new();
     readonly float[] waveform = new float[4096];
@@ -158,8 +166,7 @@ public sealed class Mixer(Deck first) : ISampleProvider
             {
                 current.Frame = Math.Clamp(value*Deck.Hz,0,current.Length);
                 pending = prefetch = 0;
-                stamp += 48000;
-                filled = 0;
+                foreach (var feed in feeds) feed.Restart();
                 if (next != null) next.Frame = offset * Deck.Hz;
             }
         }
@@ -210,9 +217,14 @@ public sealed class Mixer(Deck first) : ISampleProvider
         int written;
         lock (gate)
         {
-            var projector = Display;
+            var projectors = displays;
+            if (!projectors.SequenceEqual(feeds.Select(f => f.Projector)))
+                feeds = projectors.Select(p => feeds.FirstOrDefault(f => f.Projector == p) ?? new Feed(p)).ToArray();
+            // Read ahead for the slowest one. Every packet has its own time, so that all play together.
+            int lead = -1;
+            foreach (var p in projectors) if (p.Synchronized) lead = Math.Max(lead,p.LeadMs);
             double queued = 0;
-            if (projector?.Synchronized == true)
+            if (lead >= 0)
             {
                 if (OutputMilliseconds != null)
                 {
@@ -225,20 +237,18 @@ public sealed class Mixer(Deck first) : ISampleProvider
                 }
                 // Read ahead once, then retain that margin. Never discard local
                 // samples when the network gets faster or the receiver leaves.
-                int target = Math.Clamp((int)(projector.LeadMs + 20 - queued),0,660);
+                int target = Math.Clamp((int)(lead + 20 - queued),0,660);
                 prefetch = Math.Max(prefetch,2*(target*Deck.Hz/1000));
             }
             else prefetch = 0;
             long first = Projector.Clock + (long)Math.Round(queued);
-            int revision = projector?.Generation ?? 0;
-            if (projector != lastProjector || revision != generation)
+            foreach (var feed in feeds)
             {
-                filled = 0;
-                generation = revision;
-                lastProjector = projector;
-                stamp += 48000;
-                if (projector?.Synchronized == true && pending > 0)
-                    Forward(ahead.AsSpan(0,pending),first);
+                int revision = feed.Projector.Generation;
+                if (feed.Generation == revision) continue;
+                feed.Generation = revision;
+                feed.Restart();
+                if (feed.Projector.Synchronized && pending > 0) Forward(feed,ahead.AsSpan(0,pending),first);
             }
             if (pending == 0 && prefetch == 0)
                 written = Mix(buffer,start,count,first,ref advanced);
@@ -258,7 +268,7 @@ public sealed class Mixer(Deck first) : ISampleProvider
             for (int i=0;i<written;i++) waveform[head++ & 4095] = buffer[start+i];
             pendingAt = first + written*500L/Deck.Hz;
             submitted += written/2;
-            if (ProjectorOnly && projector?.Audible == true) buffer.AsSpan(start,written).Clear();
+            if (ProjectorOnly && projectors.Any(p => p.Audible)) buffer.AsSpan(start,written).Clear();
         }
         if (advanced) Advanced?.Invoke();
         return written;
@@ -288,25 +298,25 @@ public sealed class Mixer(Deck first) : ISampleProvider
             current.Frame += current.Rate*speed;
             if (mixing) next!.Frame += next.Rate*speed;
         }
-        Forward(buffer.AsSpan(start,written),first);
+        foreach (var feed in feeds) Forward(feed,buffer.AsSpan(start,written),first);
         return written;
     }
 
-    void Forward(ReadOnlySpan<float> data,long first)
+    static void Forward(Feed feed,ReadOnlySpan<float> data,long first)
     {
-        if (Display is not { Connected: true } projector || !projector.State.Playing) return;
+        if (!feed.Projector.Connected || !feed.Projector.State.Playing) return;
         int offset = 0;
         while (offset < data.Length)
         {
-            if (filled == 0) packetStart = first+offset*500L/Deck.Hz;
-            int n = Math.Min(packet.Length-filled,data.Length-offset);
-            data.Slice(offset,n).CopyTo(packet.AsSpan(filled));
+            if (feed.Filled == 0) feed.Start = first+offset*500L/Deck.Hz;
+            int n = Math.Min(feed.Packet.Length-feed.Filled,data.Length-offset);
+            data.Slice(offset,n).CopyTo(feed.Packet.AsSpan(feed.Filled));
             offset += n;
-            filled += n;
-            if (filled < packet.Length) break;
-            projector.Push(packet,stamp,packetStart);
-            stamp += 960;
-            filled = 0;
+            feed.Filled += n;
+            if (feed.Filled < feed.Packet.Length) break;
+            feed.Projector.Push(feed.Packet,feed.Stamp,feed.Start);
+            feed.Stamp += 960;
+            feed.Filled = 0;
         }
     }
 

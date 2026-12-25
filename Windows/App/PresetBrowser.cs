@@ -26,8 +26,7 @@ sealed partial class MainWindow
                 {
                     Embedded.Held = false;
                     Embedded.RestartRotation();
-                    if (Embedded != host.standalone && host.display?.State.Asset != null)
-                        host.nextPreset = host.prefs.VisualSeconds > 0 ? Environment.TickCount64 + host.prefs.VisualSeconds*1000L : long.MaxValue;
+                    if (Embedded != host.standalone) host.RestartProjectorTimer();
                 }
                 browsing = false;
                 if (Browser != null) Root.Children.Remove(Browser.Panel);
@@ -300,14 +299,15 @@ sealed partial class MainWindow
                 var surface = new Grid { Background = Paint(8,8,10), Children = {image,wait} };
                 bool current = entry.Path == renderer.Current;
                 bool flashes = PresetCatalog.Flashes(entry.Path) == true;
-                if (flashes)
+                string? defect = PresetCatalog.Defect(entry.Path);
+                if (flashes || defect != null)
                 {
                     var icon = Glyph("\uE7BA",13);
                     icon.Foreground = Paint(255,208,99);
                     var badge = new Border { Background = Paint(36,31,24), CornerRadius = new(12),
                         HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
                         Padding = new(6), Margin = new(6), Child = icon };
-                    Hint(badge,"This preset flashes in the preview test.");
+                    Hint(badge,defect ?? "This preset flashes in the preview test.");
                     surface.Children.Add(badge);
                 }
                 var edge = new Border { Height = rowHeight-59, CornerRadius = new(9),
@@ -326,7 +326,7 @@ sealed partial class MainWindow
                 b.Height = rowHeight-3;
                 b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 b.VerticalContentAlignment = VerticalAlignment.Top;
-                Hint(b,flashes ? entry.Name+" · Flashes in the test clip" : entry.Name);
+                Hint(b,entry.Name+(defect != null ? " · "+defect : "")+(flashes ? " · Flashes in the test clip" : ""));
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetPositionInSet(b,index+1);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetSizeOfSet(b,shown.Length);
                 if (current) Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(b,"Current");
