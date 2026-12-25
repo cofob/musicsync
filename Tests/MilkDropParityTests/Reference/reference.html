@@ -6,6 +6,16 @@
 <script>
 // Repeatable butterchurn: every random value is 0.5, as the native renderer gets in the parity tests.
 Math.random = () => 0.5;
+let fixedReferenceClock = false;
+// For corpus captures use the same uint64 LCG as compare-renderers.py for butterchurn (MilkDrop's own streams differ).
+window.setReferenceSeed = seed => {
+  fixedReferenceClock = true;
+  let state = BigInt(seed);
+  Math.random = () => {
+    state = BigInt.asUintN(64, state * 6364136223846793005n + 1442695040888963407n);
+    return Number(state >> 11n) / 9007199254740992;
+  };
+};
 // Why butterchurn cannot be the reference for the current preset: programs it fails to link (it never checks).
 let failures = [];
 const link = WebGL2RenderingContext.prototype.linkProgram;
@@ -24,10 +34,21 @@ window.randint = (t) => Math.random() * Math.max(Math.floor(t), 1);
 <script>
 const lib = window.butterchurn.default || window.butterchurn;
 let viz;
+let pcmClip = null;
+// Optional mono u8 clip, with 735 new samples per 60 Hz frame. The first
+// analysis window is left-padded with silence, as in the portable capture.
+window.setPCM = encoded => { pcmClip = encoded == null ? null : Uint8Array.from(atob(encoded), c => c.charCodeAt(0)); };
 
 // The test audio: frame `f` gets 1024 bytes of a sine, the same bytes the Swift side turns into floats.
 function audio(f) {
   const a = new Uint8Array(1024);
+  if (pcmClip) {
+    const end = (f + 1) * 735, start = end - a.length;
+    if (end > pcmClip.length) throw new Error('test PCM ended early');
+    a.fill(128);
+    a.set(pcmClip.subarray(Math.max(0, start), end), Math.max(0, -start));
+    return a;
+  }
   for (let i = 0; i < 1024; i++) a[i] = Math.max(0, Math.min(255, Math.floor(128 + 100 * Math.sin((f * 1024 + i) * 0.05))));
   return a;
 }
@@ -35,12 +56,13 @@ function audio(f) {
 // The texture pack the native renderer has, as { name: { data, width, height } }.
 let images = {};
 window.setImages = async (urls) => {
-  for (const [name, data] of Object.entries(urls)) {
+  const entries = await Promise.all(Object.entries(urls).map(async ([name, data]) => {
     const img = new Image();
     img.src = data;
     await img.decode();
-    images[name] = { data, width: img.width, height: img.height };
-  }
+    return [name, { data, width: img.width, height: img.height }];
+  }));
+  images = Object.fromEntries(entries);
   return Object.keys(images).length;
 };
 
@@ -68,19 +90,19 @@ async function prepared(milk) {
   // their math). MilkDrop starts them at 0.
   const names = (prefix, from, to, digits) => Array.from({ length: to - from + 1 }, (_, i) => prefix + String(from + i).padStart(digits, '0'));
   for (const n of [...names('q', 1, 32, 1), ...names('reg', 0, 99, 2)]) preset.baseVals[n] ??= 0;
-  // butterchurn works out rad, ang (and in the comp uv_orig) in main(), out of reach of the preset's shader function.
+  // butterchurn works out rad, ang (and in the comp uv_orig, hue_shader) in main(), out of reach of the preset's shader function.
   const head = 'vec4 main_shader_sentinel(vec2 uv) {';
   const declare = (glsl, defs) => glsl && glsl.replace(head, head + defs
-    .filter(([n]) => new RegExp(`\\b${n}\\b`).test(glsl) && !new RegExp(`\\b(float|vec2) ${n}\\b`).test(glsl)).map(([, d]) => d).join(''));
+    .filter(([n]) => new RegExp(`\\b${n}\\b`).test(glsl) && !new RegExp(`\\b(float|vec[23]) ${n}\\b`).test(glsl)).map(([, d]) => d).join(''));
   preset.warp = declare(preset.warp, [['rad', ' float rad = length(uv_orig - 0.5);'], ['ang', ' float ang = atan(uv_orig.x - 0.5, uv_orig.y - 0.5);']]);
   preset.comp = declare(preset.comp, [['uv_orig', ' vec2 uv_orig = uv;'], ['rad', ' float rad = length(uv - 0.5);'],
-    ['ang', ' float ang = atan(uv.x - 0.5, uv.y - 0.5);']]);
+    ['ang', ' float ang = atan(uv.x - 0.5, uv.y - 0.5);'], ['hue_shader', ' vec3 hue_shader = vColor.rgb;']]);
   return preset;
 }
 
 // Renders `frames` frames of the .milk text at width × height; returns the PNG data URL of each frame in `keep`,
 // and in `failure` why butterchurn got it wrong, if it did.
-window.renderPreset = async (milk, width, height, frames, keep) => {
+window.renderPreset = async (milk, width, height, frames, keep, raw = false) => {
   const canvas = document.getElementById('c');
   canvas.width = width; canvas.height = height;
   viz = lib.createVisualizer(new AudioContext({ sampleRate: 44100 }), canvas, { width, height, pixelRatio: 1, textureRatio: 1 });
@@ -97,17 +119,62 @@ window.renderPreset = async (milk, width, height, frames, keep) => {
   for (let i = 0; i < 200 && missing().length; i++) await new Promise((r) => setTimeout(r, 5));
   failures = missing().length ? ['images not loaded: ' + missing().join(' ')] : [];
   const preset = await prepared(milk);
+  if (fixedReferenceClock) {
+    r.fps = 60;
+    r.time = 0;
+    let frame = 0;
+    r.calcTimeAndFPS = function () { this.time = frame++ / 60; this.fps = 60; };
+  }
   viz.loadPreset(preset, 0);
+  if (raw && failures.some(message => message.startsWith('butterchurn cannot link'))) {
+    return { notes: failures.join('\n') };
+  }
+  if (fixedReferenceClock) {
+    r.frameNum = -1;
+    // The usual clock completes the zero-duration transition on its first
+    // tick. The fixed clock must do this explicitly to display the new preset.
+    r.blending = false;
+    r.blendProgress = 1;
+  }
   const out = {};
   for (let f = 0; f < frames; f++) {
     const a = audio(f);
     viz.render({ audioLevels: { timeByteArray: a, timeByteArrayL: a, timeByteArrayR: a }, elapsedTime: 1 / 60 });
-    if (keep.includes(f + 1)) out[f + 1] = viz.toDataURL();
+    if (keep.includes(f + 1)) {
+      if (!raw) out[f + 1] = viz.toDataURL();
+      else {
+        const gl = r.gl, pixels = new Uint8Array(width * height * 4);
+        // Record pending errors from Butterchurn before issuing our readback.
+        for (let renderError = gl.getError(); renderError !== gl.NO_ERROR; renderError = gl.getError()) {
+          const warning = `WebGL render error 0x${renderError.toString(16)}`;
+          if (!failures.includes(warning)) failures.push(warning);
+          if (gl.isContextLost()) throw new Error(`WebGL context lost at frame ${f+1}`);
+        }
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const readError = gl.getError();
+        if (readError !== gl.NO_ERROR || gl.isContextLost()) throw new Error(`WebGL readback failed at frame ${f+1}: 0x${readError.toString(16)}, context lost: ${gl.isContextLost()}`);
+        const row = width * 4, topFirst = new Uint8Array(pixels.length);
+        for (let y = 0; y < height; y++) {
+          topFirst.set(pixels.subarray(y * row, (y + 1) * row), (height - 1 - y) * row);
+        }
+        if (raw === 'binary') out[f + 1] = topFirst;
+        else out[f + 1] = encodeBytes(topFirst);
+      }
+    }
   }
   if (failures.length) out.failure = failures[0];
   Object.assign(out, { notes: failures.join('\n'), warp: preset.warp || '', comp: preset.comp || '' });
   return out;
 };
+
+function encodeBytes(data) {
+  if (data.toBase64) return data.toBase64();
+  let bytes = '';
+  for (let i = 0; i < data.length; i += 8192) {
+    bytes += String.fromCharCode(...data.subarray(i, i + 8192));
+  }
+  return btoa(bytes);
+}
 
 // Timings in ms for the benchmark: making the visualizer, converting the .milk (what an import costs; built-in
 // presets came converted), loading the preset with its shaders new to the GPU (a unique constant defeats the shader
@@ -141,6 +208,40 @@ window.benchPreset = async (milk, width, height, frames) => {
   sync();
   const mean = (performance.now() - t) / frames;
   return { create, convert, cold, warm, mean, failure: failures[0] || '' };
+};
+/// The numbers of `bench` in Renderer/Tests/CorpusCapture.hpp. WebGL has no other way to wait for the GPU than to read a pixel; `sync`
+/// is what that costs by itself.
+window.measurePreset = async (milk, width, height, frames) => {
+  const canvas = document.getElementById('c'), warmup = 60, times = [], parts = [];
+  canvas.width = width; canvas.height = height;
+  viz = lib.createVisualizer(new AudioContext({ sampleRate: 44100 }), canvas, { width, height, meshWidth: 48, meshHeight: 36, pixelRatio: 1, textureRatio: 1 });
+  viz.loadExtraImages(images);
+  const gl = viz.renderer.gl, pixel = new Uint8Array(4), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  const middle = (list, share = 0.5) => list.sort((a, b) => a - b)[Math.floor(list.length * share)];
+  sync();
+  let t = performance.now();
+  for (let i = 0; i < 200; i++) { gl.clear(gl.COLOR_BUFFER_BIT); sync(); }
+  const alone = (performance.now() - t) / 200;
+  failures = [];
+  t = performance.now();
+  const preset = await prepared(milk);
+  const convert = performance.now() - t;
+  t = performance.now();
+  viz.loadPreset(preset, 0);
+  sync();
+  const load = performance.now() - t;
+  let first = 0, sum = 0;
+  for (let f = 0; f < warmup + frames; f++) {
+    const a = audio(f % 170);
+    t = performance.now();
+    viz.render({ audioLevels: { timeByteArray: a, timeByteArrayL: a, timeByteArrayR: a }, elapsedTime: 1 / 60 });
+    const submitted = performance.now() - t;
+    sync();
+    const total = performance.now() - t;
+    if (!f) first = total;
+    if (f >= warmup) { times.push(total); parts.push(submitted); sum += total; }
+  }
+  return { load, convert, first, median: middle(times), p95: middle(times, 0.95), mean: sum / frames, submit: middle(parts), sync: alone, failure: failures[0] || '', renderer: gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) };
 };
 </script>
 </body>
