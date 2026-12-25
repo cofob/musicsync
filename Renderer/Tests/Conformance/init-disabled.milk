@@ -1,0 +1,31 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+PSVERSION_WARP=0
+PSVERSION_COMP=2
+[preset00]
+fGammaAdj=1
+fDecay=0.9
+fVideoEchoAlpha=0
+fWaveAlpha=0
+bTexWrap=0
+fShader=0
+zoom=1
+warp=0
+ob_a=1
+ib_a=0
+mv_a=0
+ob_size=1
+shapecode_1_enabled=0
+wavecode_1_enabled=0
+per_frame_init_1=q1 = 0.3;
+shape_1_init1=reg01 = q1;
+shape_1_init2=reg03 = reg03 * 2 + 1;
+wave_1_init1=reg02 = q1 * 2;
+wave_1_init2=reg03 = reg03 * 2 + 2;
+per_frame_1=ob_r = reg01;
+per_frame_2=ob_g = reg02;
+per_frame_3=ob_b = reg03 * 0.1;
+comp_1=`shader_body
+comp_2=`{
+comp_3=`ret = tex2D(sampler_main, uv).xyz;
+comp_4=`}

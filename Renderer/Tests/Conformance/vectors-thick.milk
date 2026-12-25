@@ -1,0 +1,27 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+PSVERSION_WARP=0
+PSVERSION_COMP=2
+[preset00]
+fGammaAdj=1
+fDecay=0.9
+fVideoEchoAlpha=0
+fWaveAlpha=0
+bTexWrap=0
+fShader=0
+zoom=1
+warp=1
+ob_a=0
+ib_a=0
+mv_a=0.7
+mv_r=1
+mv_g=0.3
+mv_b=0.9
+nMotionVectorsX=9.5
+nMotionVectorsY=6.25
+mv_l=3
+sx=1.05
+comp_1=`shader_body
+comp_2=`{
+comp_3=`ret = tex2D(sampler_main, uv).xyz;
+comp_4=`}
