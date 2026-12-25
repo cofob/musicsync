@@ -45,7 +45,7 @@ import Testing
         let geometry = FrameGeometry()
         geometry.buildVectors(mixed: eq.values, frame: frame, mesh: mesh)
         geometry.build(current: (try PresetGeometry(preset, globals: globals, frame: frame), eq), previous: nil,
-                       blendProgress: 1, mixed: eq.values, frame: frame, audio: AudioLevels())
+                       blendProgress: 1, mixed: eq.values, wraps: true, frame: frame, audio: AudioLevels())
         #expect(geometry.vectors.draws.count == 1 && geometry.vectors.vertices.count > 100)
         #expect(geometry.batch.draws.allSatisfy { $0.primitive != .line })
     }

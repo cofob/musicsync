@@ -128,6 +128,13 @@ int main(int argc, char** argv) try {
     };
     float audio[2048]{};
     int frame = 0;
+    // The projector shows the spectrum while its first preset prepares. No picture of MilkDrop exists at that time.
+    for (int mode : {0, 1}) {
+        float stereo[4096]{};
+        const MDClassic config{mode,1,1,1,0,1.6f,1};
+        require(engine.classic(stereo, 426, 240, 48000, ++frame / 60., config) && glGetError() == GL_NO_ERROR, "Classic render before a preset failed");
+    }
+    std::cout << "Spectrum and scope before the first preset passed" << std::endl;
     auto draw = [&](int width, int height) {
         for (int i = 0; i < 2048; ++i) audio[i] = .42f * std::sin(i * .05f + frame * .6f + (i % 2));
         require(engine.render(audio, width, height, 48000, ++frame / 60.), "Render failed");

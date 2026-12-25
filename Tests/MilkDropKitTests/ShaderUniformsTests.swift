@@ -1,4 +1,3 @@
-import Metal
 @testable import MilkDropKit
 import simd
 import Testing
@@ -31,25 +30,5 @@ import Testing
         func xyz(_ v: SIMD4<Float>) -> SIMD3<Float> { SIMD3(v.x, v.y, v.z) }
         let r = simd_float3x3(columns: (xyz(m.columns.0), xyz(m.columns.1), xyz(m.columns.2)))
         #expect(abs(r.determinant - 1) < 1e-4)
-    }
-
-    /// The Swift struct must match the MSL `ShaderUniforms` byte for byte.
-    @Test func layoutMatchesMSL() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { return }
-        let shader = try HLSLTranslator.translate("shader_body { ret = texsize.xyz + rot_rand4[0].xyz + texsize_x.x; }", stage: .warp)
-        let library = try device.makeLibrary(source: shader.source, options: nil)
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: "md_vertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "md_fragment")
-        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        var reflection: MTLAutoreleasedRenderPipelineReflection?
-        _ = try device.makeRenderPipelineState(descriptor: descriptor, options: [.bindingInfo, .bufferTypeInfo], reflection: &reflection)
-        let binding = try #require(reflection?.fragmentBindings.first { $0.type == .buffer && $0.index == 1 } as? MTLBufferBinding)
-        #expect(binding.bufferDataSize == MemoryLayout<ShaderUniforms>.size)
-        let members = try #require(binding.bufferStructType?.members)
-        let offsets = Dictionary(uniqueKeysWithValues: members.map { ($0.name, $0.offset) })
-        #expect(offsets["comp_flags"] == MemoryLayout<ShaderUniforms>.offset(of: \.compFlags))
-        #expect(offsets["rot"] == MemoryLayout<ShaderUniforms>.offset(of: \.rot))
-        #expect(offsets["texsize_user"] == MemoryLayout<ShaderUniforms>.offset(of: \.texsizeUser))
     }
 }

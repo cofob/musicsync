@@ -10,6 +10,7 @@
 #   - rand_preset, rand_frame and the rot_* random values are 0.5; hue offsets are 0.5 (MilkDropKit's rand_start);
 #   - EEL rand(n) uses 0.5 in place of the Mersenne Twister value;
 #   - random textures and generated noise use seed 1 (the algorithms still differ from MilkDropKit's).
+#   - a change of presets counts frames as well, and their number selects its effect and its random numbers.
 #   - the incremental corpus suite sets MILKDROP_REFERENCE_SEED=1 to use
 #     seeded random streams for equations, shaders and hue as well.
 set -euo pipefail
@@ -67,6 +68,19 @@ if [ ! -f "$src/.reference-r4" ]; then
     perl -0pi -e 's/    const std::string& message\(\) const/    const char* what() const noexcept override { return m_message.c_str(); }\n\n    const std::string\& message() const/g' "$lib/MilkdropPreset/MilkdropPresetExceptions.hpp"
     touch "$src/.reference-r4"
 fi
+if [ ! -f "$src/.reference-r5" ]; then
+    # A change of presets counts frames too. The number of the frames before it selects its effect and its random numbers.
+    # Its shaders calculate with 32 bits, as on a computer: with the 16 bits of `mediump` the random numbers overflow.
+    # These have only 20 bits, because the rest of a division of larger ones depends on the driver.
+    perl -0pi -e 's/(projectm_reference_fbo = 0;)/$1 unsigned int projectm_reference_frames = 0;/; s/(void ProjectM::RenderFrame\(\)\n\{)/$1\n    ++projectm_reference_frames;/' "$lib/ProjectM.cpp"
+    perl -0pi -e 's/(namespace libprojectM \{)/extern "C" unsigned int projectm_reference_frames;\n\n$1/; s/m_mersenneTwister\(\) % /projectm_reference_frames % /; s/precision mediump float;/precision highp float;\\nprecision highp int;\\nprecision highp sampler2D;/; s/precision mediump sampler3D/precision highp sampler3D/' "$lib/Renderer/TransitionShaderManager.cpp"
+    perl -0pi -e 's/(namespace libprojectM \{)/extern "C" unsigned int projectm_reference_frames;\n\n$1/; s/(PresetTransition::PresetTransition.*?)rand32\(m_randomDevice\(\)\);/$1rand32(projectm_reference_frames);\n    m_firstFrame = projectm_reference_frames;/s; s/m_staticRandomValues = .*;/for (int i = 0; i < 4; ++i) m_staticRandomValues[i] = rand32() >> 12;/; s/std::chrono::duration<double>\(std::chrono::system_clock::now\(\) - m_transitionStartTime\).count\(\)/projectm_reference_frames \/ 60.0 - m_firstFrame \/ 60.0/g' "$lib/Renderer/PresetTransition.cpp"
+    perl -pi -e 's/^(    double m_durationSeconds\{)/    unsigned int m_firstFrame{};\n$1/' "$lib/Renderer/PresetTransition.hpp"
+    grep -q "++projectm_reference_frames" "$lib/ProjectM.cpp" && grep -q "projectm_reference_frames %" "$lib/Renderer/TransitionShaderManager.cpp" \
+        && [ "$(grep -c "projectm_reference_frames / 60.0 - m_firstFrame" "$lib/Renderer/PresetTransition.cpp")" = 2 ] \
+        && grep -q "m_firstFrame = " "$lib/Renderer/PresetTransition.cpp" || { echo "patching the changes of projectM failed" >&2; exit 1; }
+    touch "$src/.reference-r5"
+fi
 if [ "$platform" = Linux ] && [ ! -f "$src/.gles-patched" ]; then
     # SOIL's GLES3 mode also needs its GLES2 declarations on Linux.
     perl -0pi -e 's/#define SOIL_X11_PLATFORM/#if !defined(SOIL_GLES3)\n\t#define SOIL_X11_PLATFORM\n\t#endif/' "$src/vendor/SOIL2/SOIL2.c"
@@ -74,7 +88,7 @@ if [ "$platform" = Linux ] && [ ! -f "$src/.gles-patched" ]; then
     touch "$src/.gles-patched"
 fi
 
-if [ ! -f "$cache/install/lib/libprojectM-4.a" ] || [ "$src/.reference-r4" -nt "$cache/install/lib/libprojectM-4.a" ]; then
+if [ ! -f "$cache/install/lib/libprojectM-4.a" ] || [ "$src/.reference-r5" -nt "$cache/install/lib/libprojectM-4.a" ]; then
     if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
         [ -x "$cache/venv/bin/ninja" ] || { python3 -m venv "$cache/venv" && "$cache/venv/bin/pip" install -q cmake ninja; } >&2
         export PATH="$cache/venv/bin:$PATH"

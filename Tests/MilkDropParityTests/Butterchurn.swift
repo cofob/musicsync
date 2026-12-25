@@ -1,6 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 import WebKit
 
 /// butterchurn (the JS/WebGL MilkDrop the app used before) in an offscreen web view, as the reference picture.
@@ -46,19 +44,18 @@ import WebKit
     /// Of the last `render`: every such reason (`notes`) and the GLSL the converter made (`warp`, `comp`).
     private(set) var notes: [String: String] = [:]
 
-    /// RGBA bytes, rows top first, of the frames in `keep` (1-based).
+    /// RGBA bytes, rows top first, of the frames in `keep` (1-based), of butterchurn as published.
     func render(_ milk: String, width: Int, height: Int, frames: Int, keep: [Int]) async throws -> [Int: [UInt8]] {
         let result = try await view.callAsyncJavaScript(
-            "return await renderPreset(milk, width, height, frames, keep)",
+            "return await renderPreset(milk, width, height, frames, keep, true, true)",
             arguments: ["milk": milk, "width": width, "height": height, "frames": frames, "keep": keep], contentWorld: .page)
         guard let urls = result as? [String: String] else { throw ParityError("no frames from butterchurn") }
-        failure = urls["failure"]
+        failure = urls["failure"] ?? (urls["warp"] == nil ? urls["notes"] : nil)
         notes = urls.filter { Int($0.key) == nil }
         var out: [Int: [UInt8]] = [:]
-        for (key, url) in urls {
-            guard let frame = Int(key), let comma = url.firstIndex(of: ","), let data = Data(base64Encoded: String(url[url.index(after: comma)...])),
-                  let pixels = Self.rgba(data, width: width, height: height) else { continue }
-            out[frame] = pixels
+        for (key, text) in urls {
+            guard let frame = Int(key), let data = Data(base64Encoded: text), data.count == width * height * 4 else { continue }
+            out[frame] = [UInt8](data)
         }
         return out
     }
@@ -69,19 +66,6 @@ import WebKit
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         MainActor.assumeIsolated { loaded?.resume(throwing: error); loaded = nil }
-    }
-
-    /// Decodes a PNG into RGBA bytes of the given size.
-    static func rgba(_ png: Data, width: Int, height: Int) -> [UInt8]? {
-        guard let source = CGImageSourceCreateWithData(png as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
-            guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        return ok ? bytes : nil
     }
 }
 

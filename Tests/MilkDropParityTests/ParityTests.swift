@@ -5,8 +5,8 @@ import Metal
 import Testing
 import UniformTypeIdentifiers
 
-/// Renders bundled presets with butterchurn and with MilkDropKit from the same input (audio bytes, 1/60 s steps,
-/// every random value 0.5) and compares the pictures. Images of both and a summary go to `report`.
+/// Renders bundled presets with butterchurn and with the Butterchurn mode of MilkDropKit from the same input (audio bytes,
+/// 1/60 s steps, random numbers) and compares the pictures. Images of both and a summary go to `report`.
 @MainActor @Suite(.serialized) struct ParityTests {
     nonisolated static let size = (w: 256, h: 192)
     nonisolated static let frames = [1, 10, 30]
@@ -42,22 +42,28 @@ import UniformTypeIdentifiers
 
     /// RGBA bytes, rows top first, of the frames in `keep` rendered natively.
     static func native(_ preset: Preset, device: MTLDevice, keep: [Int]) async throws -> [Int: [UInt8]] {
-        try renderFrames(try await CompiledPreset.compile(preset, device: device, screenFormat: .rgba8Unorm), device: device, keep: keep).frames
+        try renderFrames(try await CompiledPreset.compile(preset, device: device), device: device, keep: keep).frames
     }
 
     /// RGBA bytes, rows top first, of the frames in `keep` of a preset compiled for `format` (.rgba8Unorm or
     /// .bgra8Unorm), and the mean ms of a frame after the first (rendering and waiting for the GPU).
     nonisolated static func renderFrames(_ compiled: CompiledPreset, device: MTLDevice, keep: [Int], format: MTLPixelFormat = .rgba8Unorm,
-                                   textures: [URL] = [], pcm: Data? = nil, seed: UInt32? = nil) throws -> (frames: [Int: [UInt8]], ms: Double) {
-        let renderer = try #require(Renderer(device: device, textureFolders: textures, random: seed.map { RandomStreams(seed: $0) } ?? RandomStreams { 0.5 }))
-        if seed != nil { renderer.prepareReference(size: SIMD2(size.w, size.h), fps: 60) }
+                                   pcm: Data? = nil) throws -> (frames: [Int: [UInt8]], ms: Double) {
+        try renderFrames([(0, compiled, 0)], device: device, keep: keep, format: format, pcm: pcm)
+    }
+
+    /// `shows`: the presets with the first frame of each and the seconds of its blend.
+    nonisolated static func renderFrames(_ shows: [(frame: Int, preset: CompiledPreset, blend: Double)], device: MTLDevice, keep: [Int],
+                                   format: MTLPixelFormat = .rgba8Unorm, pcm: Data? = nil, seed: UInt32 = 1) throws -> (frames: [Int: [UInt8]], ms: Double) {
+        let renderer = try #require(Renderer(device: device, profile: shows[0].preset.profile, seed: seed))
+        renderer.prepareReference(size: SIMD2(size.w, size.h), fps: 60)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size.w, height: size.h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         let screen = try #require(device.makeTexture(descriptor: d))
-        try renderer.show(compiled, blend: 0)
         var out: [Int: [UInt8]] = [:], time = 0.0
         for f in 0..<(keep.max() ?? 0) {
+            for show in shows where show.frame == f { try renderer.show(show.preset, blend: show.blend) }
             let start = Date()
             let buffer = try #require(renderer.queue.makeCommandBuffer())
             let a: [Float]
@@ -141,7 +147,7 @@ import UniformTypeIdentifiers
             let theirs: [Int: [UInt8]], ours: [Int: [UInt8]]
             do { theirs = try await reference.render(milk, width: Self.size.w, height: Self.size.h, frames: Self.frames.max()!, keep: Self.frames) }
             catch { skipped.append("\(preset.name)  (butterchurn: \(Self.reason(error)))"); continue }
-            do { ours = try await Self.native(preset, device: device, keep: Self.frames) }
+            do { ours = try await Self.native(PresetFile.load(file, compatibility: .butterchurn), device: device, keep: Self.frames) }
             catch { skipped.append("\(preset.name)  (native: \(Self.reason(error)))"); continue }
             var diffs: [Double] = []
             for f in Self.frames {

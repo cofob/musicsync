@@ -22,8 +22,8 @@ enum PresetMeasurer {
 
     #if canImport(Metal)
     /// Blocks the calling thread.
-    static func measure(_ compiled: CompiledPreset, device: MTLDevice, noise: Noise.Textures?) throws -> PresetMeasure {
-        guard let renderer = Renderer(device: device, noise: noise) else { throw CocoaError(.featureUnsupported) }
+    static func measure(_ compiled: CompiledPreset, device: MTLDevice) throws -> PresetMeasure {
+        guard let renderer = Renderer(device: device) else { throw CocoaError(.featureUnsupported) }
         let (w, h) = (size.x, size.y)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: MilkDropController.screenFormat, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
@@ -43,7 +43,6 @@ enum PresetMeasurer {
         }
         return measure(pictures)
     }
-
     #endif
 
     /// From the frames of the clip.

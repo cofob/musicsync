@@ -1,4 +1,3 @@
-#if !canImport(Metal)
 #if os(Android)
 import Android
 #elseif os(WASI)
@@ -8,8 +7,8 @@ import Foundation
 #endif
 import MilkDropABI
 
-private typealias Engine = Unmanaged<Renderer>
-private typealias Prepared = Unmanaged<CompiledPreset>
+private typealias Engine = Unmanaged<SceneSimulation>
+private typealias Prepared = Unmanaged<TranslatedPreset>
 
 /// GPU resources live in the platform backend. Only immutable mesh indices
 /// and noise pixels cross this boundary at startup.
@@ -21,7 +20,7 @@ public func createRenderer(_ seed: UInt32, _ memoryKiB: UInt32, _ callbacks: Uns
           MemoryLayout<ShaderUniforms>.offset(of: \.compA) == Int(MD_FIXED_OFFSET),
           MemoryLayout<GeometryVertex>.stride == MD_GEOMETRY_STRIDE else { return nil }
     let random = seed == 0 ? RandomStreams { .random(in: 0..<1) } : RandomStreams(seed: seed)
-    let grid: Renderer.Grid = output.coarse != 0 ? .projector : .native
+    let grid: SceneSimulation.Grid = output.coarse != 0 ? .projector : .native
     #if os(Android)
     let grids = output.coarse != 0 ? [grid] : [grid, .projector]  // frames from a computer have the projector's mesh
     #else
@@ -40,7 +39,7 @@ public func createRenderer(_ seed: UInt32, _ memoryKiB: UInt32, _ callbacks: Uns
         let image = volume ? Noise.volume(size: 32, zoom: zoom, random: stream) : Noise.plane(size: 256, zoom: zoom, random: stream)
         image.withUnsafeBufferPointer { noise(output.user, Int32(i + 4), $0.baseAddress, volume ? 32 : 256, volume ? 32 : 1) }
     }
-    let engine = Renderer(random: random, grid: grid)
+    let engine = SceneSimulation(random: random, grid: grid)
     engine.geometry.joins = output.coarse != 0
     engine.globals.budget.limit = Int(min(memoryKiB, 524_288)) * 1024
     return Engine.passRetained(engine).toOpaque()
@@ -99,7 +98,7 @@ func needsRootTranslation(_ glsl: String) -> Bool {
 
 @_cdecl("md_set_compat")
 public func setCompatibility(_ mode: Int32) {
-    Compatibility.selected = Compatibility(rawValue: mode) ?? .original
+    Compatibility.selected = Compatibility(rawValue: Int(mode)) ?? .original
 }
 
 /// `OriginalShaders.bin`, for a program that is not in Swift. The bytes must stay valid for the life of the program.
@@ -129,16 +128,26 @@ public func compilePreset(_ data: UnsafePointer<UInt8>?, _ count: Int32, _ backe
         text = String(decoding: input, as: UTF8.self)
     }
     let preset = PresetFile.parse(text, name: "", compatibility: .selected)
-    if preset.compatibility == .projectM, let layer = output.layer, let prepared = PMPrepared(text, compile: { shader, stage in
-        shader.text.withCString { text in
-            shader.samplers.map { $0 + "\n" }.joined().withCString { samplers in
-                var source = MDLayerShader(text: text, samplers: samplers)
-                return layer(output.user, stage == .warp ? 0 : 1, &source) != 0
+    /// The preset as another engine shows it. nil: the backend or that engine cannot, so it gets the picture of the original.
+    func layered() -> (any LayerPreset)? {
+        guard let layer = output.layer else { return nil }
+        func compile(_ mode: Int, _ text: String, _ samplers: String, _ stage: ShaderStage) -> Bool {
+            text.withCString { text in
+                samplers.withCString { samplers in
+                    var source = MDLayerShader(mode: Int32(mode), text: text, samplers: samplers)
+                    return layer(output.user, stage == .warp ? 0 : 1, &source) != 0
+                }
             }
         }
-    }) {
+        switch preset.compatibility {
+        case .original: return nil
+        case .projectM: return PMPrepared(text) { shader, stage in compile(MD_MODE_PROJECTM, shader.text, shader.samplers.map { $0 + "\n" }.joined(), stage) }
+        case .butterchurn: return BCPrepared(text) { shader, stage in compile(MD_MODE_BUTTERCHURN, shader, "", stage) }
+        }
+    }
+    if let prepared = layered() {
         let none = TranslatedShader(source: "", userTextures: [], blurLevel: 0)
-        return Prepared.passRetained(CompiledPreset(preset, none, none, sizes: [[], []], hasFallback: false, layers: prepared)).toOpaque()
+        return Prepared.passRetained(TranslatedPreset(preset, none, none, sizes: [[], []], hasFallback: false, layers: prepared)).toOpaque()
     }
     var sizes: [[SIMD2<Float>]] = []
     var fallback = false
@@ -194,7 +203,7 @@ public func compilePreset(_ data: UnsafePointer<UInt8>?, _ count: Int32, _ backe
         return nil
     }
     guard let warp = build(preset.warp, .warp), let comp = build(preset.comp, .comp) else { return nil }
-    return Prepared.passRetained(CompiledPreset(preset, warp, comp, sizes: sizes, hasFallback: fallback)).toOpaque()
+    return Prepared.passRetained(TranslatedPreset(preset, warp, comp, sizes: sizes, hasFallback: fallback)).toOpaque()
 }
 
 @_cdecl("md_release_preset")
@@ -218,10 +227,17 @@ public func showPreset(_ pointer: UnsafeMutableRawPointer?, _ token: UnsafeMutab
     return prepared.hasFallback ? 2 : 1
 }
 
-/// The noise images of projectM's mode (`MD_LAYER_NOISES`).
+/// The noise images of projectM's mode, then those of butterchurn's and its image for a missing one (`MD_LAYER_NOISES`).
 @_cdecl("md_layer_noise")
 public func layerNoise(_ index: Int32, _ reference: Int32, _ out: UnsafeMutablePointer<UInt32>?) {
     let kinds = [(32, 1, 1), (256, 1, 1), (256, 4, 1), (256, 8, 1), (32, 1, 32), (32, 4, 32)]
+    let churn = Int(index) - kinds.count
+    if let out, (0...BCNoise.kinds.count).contains(churn) {
+        var numbers = BCReference(noise: churn)
+        let bytes = churn == BCNoise.kinds.count ? BCClouds.image : BCNoise.image(churn) { reference != 0 ? numbers.next() : .random(in: 0..<1) }
+        bytes.withUnsafeBytes { UnsafeMutableRawPointer(out).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        return
+    }
     guard let out, kinds.indices.contains(Int(index)) else { return }
     let (size, zoom, depth) = kinds[Int(index)]
     let pixels = PMNoise.image(size: size, zoom: zoom, depth: depth, random: PMNoise.library(reference != 0 ? 1 : .random(in: 1..<2_147_483_647)))
@@ -243,9 +259,9 @@ public func renderSteps(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointe
           sampleRate >= 8000, now.isFinite, pace.pointee.rate.isFinite, output.mesh != nil, output.geometry != nil else { return 0 }
     let engine = Engine.fromOpaque(pointer).takeUnretainedValue()
     if engine.layers != nil {
-        // projectM draws a frame for each picture of the display, and its samples end 1024 frames after those of a step.
+        // Other engines draw a frame for each picture of the display, and the samples end 1024 frames after those of a step.
         (pace.pointee.mixes, pace.pointee.phase) = (0, 1)
-        return drawLayers(engine, pcm + 2048, width, height, now, output)
+        return drawLayers(engine, pcm + 2048, width, height, sampleRate, now, output)
     }
     guard engine.current != nil else { return 0 }
     engine.frameSize = SIMD2(Int(width), Int(height))
@@ -261,11 +277,12 @@ public func renderSteps(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointe
     return last.blends ? 2 : 1
 }
 
-private func drawLayers(_ engine: Renderer, _ pcm: UnsafePointer<Float>, _ width: Int32, _ height: Int32, _ now: Double, _ output: MDFrame) -> Int32 {
+private func drawLayers(_ engine: SceneSimulation, _ pcm: UnsafePointer<Float>, _ width: Int32, _ height: Int32, _ sampleRate: Double, _ now: Double,
+                        _ output: MDFrame) -> Int32 {
     engine.frameSize = SIMD2(Int(width), Int(height))
-    let left = (0..<1024).map { pcm[2 * $0] }, right = (0..<1024).map { pcm[2 * $0 + 1] }
-    guard let scene = engine.layers, let blends = scene.draw(output, left: left, right: right, size: engine.frameSize, now: now,
-                                                             fps: engine.fps, length: engine.presetSeconds) else { return 0 }
+    let input = LayerInput(left: (0..<1024).map { pcm[2 * $0] }, right: (0..<1024).map { pcm[2 * $0 + 1] }, size: engine.frameSize, now: now,
+                           fps: engine.fps, sampleRate: sampleRate, length: engine.presetSeconds)
+    guard let scene = engine.layers, let blends = scene.draw(output, input) else { return 0 }
     return blends ? 2 : 1
 }
 
@@ -277,11 +294,10 @@ public func renderFrame(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePointe
           width >= 16, height >= 16, sampleRate.isFinite, sampleRate >= 8000, now.isFinite else { return 0 }
     let engine = Engine.fromOpaque(pointer).takeUnretainedValue()
     guard output.mesh != nil, output.geometry != nil else { return 0 }
-    if engine.layers != nil { return drawLayers(engine, pcm, width, height, now, output) }
+    if engine.layers != nil { return drawLayers(engine, pcm, width, height, sampleRate, now, output) }
     engine.frameSize = SIMD2(Int(width), Int(height))
     guard let frame = SceneFrame(engine, left: (0..<1024).map { pcm[2 * $0] }, right: (0..<1024).map { pcm[2 * $0 + 1] },
                                  sampleRate: sampleRate, now: now, desktop: true) else { return 0 }
     frame.draw(output, pixels: engine.frameSize)
     return frame.blends ? 2 : 1
 }
-#endif

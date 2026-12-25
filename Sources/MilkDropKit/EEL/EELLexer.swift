@@ -20,7 +20,8 @@ enum EELLexer {
     private static let symbols2: Set<String> = ["&&", "||", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "^="]
     private static let symbols1 = Set("+-*/%^&|!<>=?:(),;".utf8)
 
-    static func tokens(_ source: String) throws -> [EELToken] {
+    /// `isLimited`: a number without a point stops at the largest 32-bit integer, as in the original.
+    static func tokens(_ source: String, isLimited: Bool = true) throws -> [EELToken] {
         let s = Array(source.utf8)
         var tokens: [EELToken] = []
         var i = 0, line = 1
@@ -74,7 +75,7 @@ enum EELLexer {
                 }
                 guard var value = Double(number) else { throw EELError("line \(line): bad number '\(text(start))'") }
                 // It reads a number without a point with atoi, which stops at the largest 32-bit integer.
-                if whole { value = min(value, 2_147_483_647) }
+                if whole, isLimited { value = min(value, 2_147_483_647) }
                 tokens.append(EELToken(kind: .number(value), line: line))
             } else if isNameStart(c) {
                 while isNameStart(at(i)) || isDigit(at(i)) { i += 1 }

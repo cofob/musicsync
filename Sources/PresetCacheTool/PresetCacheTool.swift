@@ -2,14 +2,18 @@ import Foundation
 import MilkDropKit
 
 /// Makes the preset cache (`PresetCDN`): compiles, renders and measures every bundled and Cream of the Crop preset,
-/// compiles its shaders for macOS and iOS, packs it all into chunks and uploads what R2 does not have yet.
+/// compiles its shaders for macOS and iOS in every mode and profile (`PresetVariant`), packs it all into chunks and uploads what R2 does not have yet.
+/// `--shaders` adds what `PresetShaders.exe` made on Windows, and the lists for Windows, the projector and the web (`PresetCatalog`).
 /// Results are kept by `.milk` hash in a work folder, so a second run only packs. See `scripts/preset-cache.sh`.
 @main struct PresetCacheTool {
     struct Options: Sendable {
         var sample: Int?
         var dryRun = false, refresh = false
         var platforms = ["macos", "ios"]
+        var variants = PresetVariant.allCases
         var prefix = "milkdrop"
+        /// What `Windows/Visualizer/PresetShaders.cpp` made.
+        var shaders: URL?
     }
 
     struct Source: Sendable {
@@ -18,9 +22,7 @@ import MilkDropKit
     }
 
     /// What a pack item is.
-    enum Ref { case preset(Int, String), defaults(String), texture(String) }
-
-    static let stages: [ShaderStage] = [.warp, .comp]
+    enum Ref { case preset(Int, String), metal(String), texture(String), gles(Int), windows(String) }
 
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)  // progress shows in a log file as it happens
@@ -39,8 +41,10 @@ import MilkDropKit
             case "--dry-run": options.dryRun = true
             case "--refresh": options.refresh = true
             case "--platforms": options.platforms = (arguments.next() ?? "").split(separator: ",").map(String.init).filter { $0 != "none" }
+            case "--variants": options.variants = (arguments.next() ?? "").split(separator: ",").compactMap { PresetVariant(rawValue: String($0)) }
             case "--prefix": options.prefix = arguments.next() ?? options.prefix
-            default: throw ToolError("unknown option \(argument); use --sample N, --dry-run, --refresh, --platforms macos,ios, --prefix P")
+            case "--shaders": options.shaders = arguments.next().map { URL(fileURLWithPath: $0) }
+            default: throw ToolError("unknown option \(argument); use --sample N, --dry-run, --refresh, --platforms macos,ios, --variants \(PresetVariant.allCases.map(\.rawValue).joined(separator: ",")), --prefix P, --shaders FOLDER")
             }
         }
         return options
@@ -69,7 +73,9 @@ import MilkDropKit
         report("\(list.count) presets, \(unique.count) different files; platforms \(options.platforms.joined(separator: ","))")
 
         // Compute what the work folder does not have.
-        guard let baker = PresetBaker() else { throw ToolError("no Metal device") }
+        let texts = work.appendingPathComponent("shaders")
+        try fm.createDirectory(at: texts, withIntermediateDirectories: true)
+        guard let baker = PresetBaker(texts: texts) else { throw ToolError("no Metal device") }
         let started = Date()
         var baked = 0, compiled = 0, finished = 0
         let width = max(ProcessInfo.processInfo.activeProcessorCount / 2, 2)
@@ -77,7 +83,7 @@ import MilkDropKit
             var next = unique.sorted { $0.key < $1.key }.makeIterator()
             func add() -> Bool {
                 guard let (hash, url) = next.next() else { return false }
-                group.addTask { try await prepare(url, in: work.appendingPathComponent(hash), baker: baker, options: options) }
+                group.addTask { try await prepare(url, in: work.appendingPathComponent(hash), shaders: texts, baker: baker, options: options) }
                 return true
             }
             for _ in 0..<width where add() {}
@@ -91,17 +97,6 @@ import MilkDropKit
                 _ = add()
             }
         }
-        let defaults = work.appendingPathComponent("default")
-        try fm.createDirectory(at: defaults, withIntermediateDirectories: true)
-        for platform in options.platforms {
-            for stage in stages {
-                let lib = defaults.appendingPathComponent("\(stage).\(platform).metallib")
-                if options.refresh || !fm.fileExists(atPath: lib.path) {
-                    guard Shell.metallib(HLSLTranslator.defaultShader(stage).source, platform: platform, to: lib) else { throw ToolError("default \(stage) shader does not compile") }
-                    compiled += 1
-                }
-            }
-        }
         let seconds = Date().timeIntervalSince(started)
         report(String(format: "Computed %d presets and %d shader libraries in %.0f s (%.2f s a preset); %d from the work folder",
                      baked, compiled, seconds, baked > 0 ? seconds / Double(baked) : 0, unique.count - baked))
@@ -113,67 +108,103 @@ import MilkDropKit
             items.append(.init(group: group, category: category, key: key) { try Data(contentsOf: url) })
         }
         let results = try hashes.map { try JSONDecoder().decode(PresetBaker.Result.self, from: Data(contentsOf: work.appendingPathComponent("\($0)/status.json"))) }
+        func library(_ name: String, _ platform: String) -> URL { texts.appendingPathComponent("\(name).\(platform).metallib") }
         for (i, source) in list.enumerated() {
             let dir = work.appendingPathComponent(hashes[i])
             add(.preset(i, "milk"), "milk", source.category, source.name, source.url)
             guard results[i].status.ok else { continue }
             add(.preset(i, "thumb"), "thumbs", source.category, source.name, dir.appendingPathComponent("thumb.jpg"))
-            for platform in options.platforms {
-                for stage in stages where fm.fileExists(atPath: dir.appendingPathComponent("\(stage).\(platform).metallib").path) {
-                    add(.preset(i, "\(stage).\(platform)"), "shaders.\(platform)", source.category, "\(source.name)/\(stage)",
-                        dir.appendingPathComponent("\(stage).\(platform).metallib"))
-                }
-            }
+        }
+        // Each Metal shader once, with those of its category when no other one has it.
+        var variants: [PresetVariant: [[String]]] = [:], owners: [String: Set<String>] = [:], groups: [String: PresetVariant] = [:]
+        for variant in options.platforms.isEmpty ? [] : options.variants {
+            let names = try hashes.map { try Self.names(work.appendingPathComponent($0), variant) }
+            variants[variant] = names
+            for (source, own) in zip(list, names) { for name in own { owners[name, default: []].insert(source.category); groups[name] = groups[name] ?? variant } }
         }
         for platform in options.platforms {
-            for stage in stages {
-                add(.defaults("\(stage).\(platform)"), "shaders.\(platform)", "Default", "\(stage)", defaults.appendingPathComponent("\(stage).\(platform).metallib"))
+            for (name, categories) in owners where fm.fileExists(atPath: library(name, platform).path) {
+                refs.append(.metal("\(name).\(platform)"))
+                let file = library(name, platform)
+                items.append(.init(group: "shaders.\(platform).\(groups[name]!.rawValue)", category: categories.count == 1 ? categories.first! : "Shared", key: name) {
+                    try deflate(Data(contentsOf: file))
+                })
             }
         }
         for url in try fm.contentsOfDirectory(at: MilkDropResources.textures!, includingPropertiesForKeys: nil) {
             add(.texture(url.lastPathComponent), "textures", "", url.lastPathComponent, url)
+        }
+        // The other platforms.
+        let portable = try options.shaders.map(Portable.init)
+        if let portable {
+            let lost = Set(hashes).subtracting(portable.names.keys)
+            guard lost.isEmpty else { throw ToolError("\(portable.folder.path) lacks \(lost.count) of the presets; run PresetShaders.exe for all") }
+            var owners: [String: Set<String>] = [:]
+            for (i, source) in list.enumerated() where results[i].status.ok {
+                refs.append(.gles(i))
+                let hash = hashes[i]
+                items.append(.init(group: "gles", category: source.category, key: source.name) { try deflate(portable.gles(hash, source.url)) })
+                for name in portable.names[hashes[i]] ?? [] { owners[name, default: []].insert(source.category) }
+            }
+            for (name, categories) in owners {
+                refs.append(.windows(name))
+                items.append(.init(group: "shaders.windows", category: categories.count == 1 ? categories.first! : "Shared", key: name) { try deflate(Data(contentsOf: portable.shader(name))) })
+            }
         }
         let packed = try PresetCachePacker.pack(items) { id, data in
             let file = chunks.appendingPathComponent("\(id).bin")
             if !fm.fileExists(atPath: file.path) { try data.write(to: file) }
         }
         var parts = [[String: PresetCacheManifest.Part]](repeating: [:], count: list.count)
-        var defaultParts: [String: PresetCacheManifest.Part] = [:], textures: [PresetCacheManifest.Texture] = []
+        var metal: [String: PresetCacheManifest.Part] = [:], textures: [PresetCacheManifest.Texture] = []
+        var gles: [Int: PresetCacheManifest.Part] = [:], windows: [String: PresetCacheManifest.Part] = [:]
         var sizes: [String: (count: Int, bytes: Int)] = [:]
         for (ref, part) in zip(refs, packed.parts) {
             switch ref {
             case let .preset(i, kind): parts[i][kind] = part; sizes[kind, default: (0, 0)].count += 1; sizes[kind]!.bytes += part.length
-            case let .defaults(kind): defaultParts[kind] = part; sizes["default." + kind] = (1, part.length)
+            case let .metal(name): metal[name] = part; sizes["metal", default: (0, 0)].count += 1; sizes["metal"]!.bytes += part.length
             case let .texture(name): textures.append(.init(name: name, part: part)); sizes["texture", default: (0, 0)].count += 1; sizes["texture"]!.bytes += part.length
+            case let .gles(i): gles[i] = part; sizes["gles", default: (0, 0)].count += 1; sizes["gles"]!.bytes += part.length
+            case let .windows(name): windows[name] = part; sizes["windows", default: (0, 0)].count += 1; sizes["windows"]!.bytes += part.length
             }
         }
         let entries = list.enumerated().map { i, source in
-            var own = parts[i]
-            let dir = work.appendingPathComponent(hashes[i])
-            for platform in options.platforms where results[i].status.ok {
-                for stage in stages where fm.fileExists(atPath: dir.appendingPathComponent("\(stage).default").path) {
-                    own["\(stage).\(platform)"] = defaultParts["\(stage).\(platform)"]
-                }
-            }
-            let preset = try? PresetFile.load(source.url)
-            let shaders = Dictionary(uniqueKeysWithValues: zip(stages, [preset?.warp, preset?.comp]).compactMap { stage, hlsl -> (String, ShaderInfo)? in
-                guard own.contains(where: { $0.key.hasPrefix("\(stage).") && $0.value != defaultParts[$0.key] }), let hlsl, let shader = try? HLSLTranslator.translate(hlsl, stage: stage) else { return nil }
-                return ("\(stage)", shader.info)
-            })
             let mtime = ((try? fm.attributesOfItem(atPath: source.url.path))?[.modificationDate] as? Date)?.timeIntervalSince1970.rounded(.down) ?? 0
             return PresetCacheManifest.Entry(name: source.name, pack: source.pack, category: source.category, sha256: hashes[i], size: files[i].count,
-                                             mtime: mtime, status: results[i].status, look: results[i].look, flash: results[i].flash, parts: own,
-                                             shaders: shaders.isEmpty ? nil : shaders)
+                                             mtime: mtime, status: results[i].status, look: results[i].look, flash: results[i].flash, parts: parts[i])
         }
-        let manifest = PresetCacheManifest(presets: entries, defaults: defaultParts, textures: textures, chunks: packed.chunks)
+        let manifest = PresetCacheManifest(presets: entries, textures: textures, chunks: packed.chunks.filter { !$0.group.hasPrefix("gles/") && !$0.group.hasPrefix("shaders.") })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = try encoder.encode(manifest)
-        let manifestFile = out.appendingPathComponent("manifest.json")
-        try json.write(to: manifestFile)
-        guard Shell.run("/usr/bin/gzip", ["-9", "-n", "-k", "-f", manifestFile.path]).code == 0 else { throw ToolError("gzip failed") }
-        let gzipped = manifestFile.appendingPathExtension("gz")
-        let hash = PresetCacheManifest.sha256(json).prefix(8)
+        func gzip(_ json: Data, _ name: String) throws -> URL {
+            let file = out.appendingPathComponent(name)
+            try json.write(to: file)
+            guard Shell.run("/usr/bin/gzip", ["-9", "-n", "-k", "-f", file.path]).code == 0 else { throw ToolError("gzip failed") }
+            return file.appendingPathExtension("gz")
+        }
+        let gzipped = try gzip(json, "manifest.json")
+        var catalogs: [String: URL] = [:], all = json
+        for platform in options.platforms {
+            let own = Dictionary(uniqueKeysWithValues: metal.filter { $0.key.hasSuffix("." + platform) }.map { (String($0.key.dropLast(platform.count + 1)), $0.value) })
+            let json = try encoder.encode(PresetShaderList(variants, parts: own))
+            catalogs[platform] = try gzip(json, "\(platform).json")
+            all.append(json)
+        }
+        if let portable {
+            let defects = Dictionary(zip(hashes, list.map { BrokenPresets.bundled.defects($0.url) })) { a, _ in a }
+            let own = Dictionary(uniqueKeysWithValues: hashes.enumerated().map { i, hash in
+                (i, results[i].status.ok ? (portable.names[hash] ?? []).compactMap { name in windows[name].map { (name: name, part: $0) } } : [])
+            })
+            for platform in PresetCatalog.Platform.allCases {
+                let catalog = PresetCatalog(platform, manifest, shaders: own, gles: gles) { defects[$0.sha256] ?? [] }
+                let json = try encoder.encode(catalog)
+                catalogs[platform.rawValue] = try gzip(json, "\(platform.rawValue).json")
+                all.append(json)
+                if platform == .windows { try measures(catalog).write(to: out.appendingPathComponent("PresetMeasures.json")) }
+            }
+        }
+        let hash = PresetCacheManifest.sha256(all).prefix(8)
         for file in try fm.contentsOfDirectory(atPath: chunks.path) where !packed.chunks.contains(where: { "\($0.id).bin" == file }) {
             try fm.removeItem(at: chunks.appendingPathComponent(file))
         }
@@ -200,6 +231,9 @@ import MilkDropKit
         let day = Date.now.formatted(.iso8601.year().month().day().dateSeparator(.omitted))
         let id = existing.map { String($0.dropFirst("datasets/".count).dropLast("/manifest.json.gz".count)) } ?? "r\(PresetCacheFormat.renderer)-\(day)-\(hash)"
         if existing == nil {
+            for (name, file) in catalogs {
+                try storage.upload(file, to: "datasets/\(id)/\(name).json.gz", type: "application/gzip", cache: "public, max-age=31536000, immutable")
+            }
             try storage.upload(gzipped, to: "datasets/\(id)/manifest.json.gz", type: "application/gzip", cache: "public, max-age=31536000, immutable")
         }
         var index = keys.contains("index.json") ? try JSONDecoder().decode(PresetCacheIndex.self, from: storage.read("index.json")) : PresetCacheIndex()
@@ -208,7 +242,8 @@ import MilkDropKit
         if index.latest[renderer] != id || !index.datasets.contains(where: { $0.id == id }) {
             if !index.datasets.contains(where: { $0.id == id }) {
                 index.datasets.append(.init(id: id, renderer: PresetCacheFormat.renderer, created: Date.now.formatted(.iso8601),
-                                            manifest: "datasets/\(id)/manifest.json.gz", presets: entries.count, bytes: total))
+                                            manifest: "datasets/\(id)/manifest.json.gz", presets: entries.count, bytes: total,
+                                            catalogs: catalogs.isEmpty ? nil : catalogs.mapValues { "datasets/\(id)/\($0.lastPathComponent)" }))
             }
             index.latest[renderer] = id
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
@@ -219,6 +254,43 @@ import MilkDropKit
         }
         report("Uploaded \(missing.count) of \(packed.chunks.count) chunks (\(missing.map(\.bytes).reduce(0, +)) bytes), manifest \(existing == nil ? "yes" : "no"), index \(indexUploaded ? "yes" : "no"); \(storage.requests) requests")
         report("Dataset \(id)")
+    }
+
+    /// The output folder of `PresetShaders.exe`.
+    struct Portable: Sendable {
+        let folder: URL
+        /// The files of the compiled shaders of all modes, by the hash of the preset.
+        let names: [String: [String]]
+
+        init(_ folder: URL) throws {
+            self.folder = folder
+            let lines = try String(contentsOf: folder.appendingPathComponent("index.tsv"), encoding: .utf8).split(whereSeparator: \.isNewline)
+            names = Dictionary(lines.map { line in
+                let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                return (fields[0], fields.count > 3 ? fields[3].split(separator: " ").map(String.init) : [])
+            }) { old, new in old + new.filter { !old.contains($0) } }
+        }
+
+        func shader(_ name: String) -> URL { folder.appendingPathComponent("shaders/\(name)") }
+        /// The preset at `url` for OpenGL ES, with the results of the translator for the other modes before it ("MSG2" in Scene.hpp). Its
+        /// `.milk` file when the device has to translate it itself.
+        func gles(_ hash: String, _ url: URL) throws -> Data {
+            func read(_ kind: String) -> Data { (try? Data(contentsOf: folder.appendingPathComponent("gles/\(hash).\(kind)"))) ?? Data() }
+            let own = read("msg"), preset = try own.isEmpty ? Data(contentsOf: url) : own, others = read("1") + read("2")
+            return others.isEmpty ? preset : Data("MSG2\0".utf8) + others + Data(count: 12) + preset
+        }
+    }
+
+    static func deflate(_ data: Data) throws -> Data { try (data as NSData).compressed(using: .zlib) as Data }
+
+    /// `Windows/Visualizer/PresetMeasures.json`: the bundled presets, for a PC that never reached the cache.
+    static func measures(_ catalog: PresetCatalog) -> Data {
+        let rows = catalog.presets.filter { catalog.categories[$0.category] == PresetLibrary.builtInCategory }.compactMap { preset -> String? in
+            guard let hash = preset.sha256, let measure = preset.measure else { return nil }
+            let numbers = measure.map { $0 == $0.rounded() ? String(Int($0)) : String($0) }
+            return "  \"\(hash)\": [\(numbers.joined(separator: ","))]"
+        }
+        return Data(("{\n" + rows.sorted().joined(separator: ",\n") + "\n}\n").utf8)
     }
 
     /// Bundled presets, then the pack's (downloaded once into `root`), by category and name.
@@ -245,10 +317,17 @@ import MilkDropKit
         return all
     }
 
+    /// The shaders of a preset in its work folder.
+    static func names(_ dir: URL, _ variant: PresetVariant) throws -> [String] {
+        let file = dir.appendingPathComponent("shaders.\(variant.rawValue)")
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
+    }
+
     /// Makes what `dir` lacks for the preset file `url`: status, measures and picture (`status.json`, `thumb.jpg`),
-    /// then each platform's shader libraries (`warp.macos.metallib`; `warp.default` for a stage on the default
-    /// shader, `warp.macos.failed` for one the offline compiler rejects). Returns how many of each it made.
-    static func prepare(_ url: URL, in dir: URL, baker: PresetBaker, options: Options) async throws -> (Int, Int) {
+    /// the names of its shaders in each variant (`shaders.<variant>`), then in `shaders` their libraries (`<name>.macos.metallib`, or
+    /// `<name>.macos.failed` for one that the offline compiler rejects). Returns how many presets and libraries it made.
+    static func prepare(_ url: URL, in dir: URL, shaders: URL, baker: PresetBaker, options: Options) async throws -> (Int, Int) {
         let fm = FileManager.default
         let status = dir.appendingPathComponent("status.json")
         var baked = 0, compiled = 0
@@ -260,19 +339,22 @@ import MilkDropKit
             baked = 1
         }
         let result = try JSONDecoder().decode(PresetBaker.Result.self, from: Data(contentsOf: status))
-        guard result.status.ok else { return (baked, 0) }
-        var preset: Preset?
-        for stage in stages {
-            let none = dir.appendingPathComponent("\(stage).default")
+        guard result.status.ok, !options.platforms.isEmpty else { return (baked, 0) }
+        var names: [String] = []
+        for variant in options.variants {
+            let file = dir.appendingPathComponent("shaders.\(variant.rawValue)")
+            var own = try Self.names(dir, variant)
+            if !fm.fileExists(atPath: file.path) {
+                own = await baker.shaders(url, variant)
+                try own.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+            }
+            names += own.filter { !names.contains($0) }
+        }
+        for name in names {
             for platform in options.platforms {
-                let lib = dir.appendingPathComponent("\(stage).\(platform).metallib"), failed = dir.appendingPathComponent("\(stage).\(platform).failed")
-                guard ![none, lib, failed].contains(where: { fm.fileExists(atPath: $0.path) }) else { continue }
-                if preset == nil { preset = try PresetFile.load(url) }
-                guard let source = PresetBaker.shader(preset!, stage, fallbacks: result.status.fallbacks) else {
-                    fm.createFile(atPath: none.path, contents: nil)
-                    break
-                }
-                if Shell.metallib(source, platform: platform, to: lib) { compiled += 1 } else { fm.createFile(atPath: failed.path, contents: nil) }
+                let lib = shaders.appendingPathComponent("\(name).\(platform).metallib"), failed = shaders.appendingPathComponent("\(name).\(platform).failed")
+                guard ![lib, failed].contains(where: { fm.fileExists(atPath: $0.path) }) else { continue }
+                if Shell.metallib(shaders.appendingPathComponent(name + ".metal"), platform: platform, to: lib) { compiled += 1 } else { fm.createFile(atPath: failed.path, contents: nil) }
             }
         }
         return (baked, compiled)

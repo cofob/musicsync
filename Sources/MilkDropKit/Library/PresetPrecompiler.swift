@@ -14,22 +14,25 @@ import Observation
     @ObservationIgnored private let index: CompileIndex
     @ObservationIgnored private let thumbnails: PresetThumbnails?
     @ObservationIgnored private let measures: PresetMeasures?
+    /// Image folders besides the bundled one, as the visualizer has them.
+    @ObservationIgnored private let textureFolders: [URL]
 
     /// `thumbnails`: where to keep a picture of each preset on the demo track, made as it compiles.
     /// `measures`: where to keep what the demo track shows of its look, mood and flashes (`PresetMeasures`).
     public init(folders: [URL], index: URL, thumbnails: URL? = nil, textureFolders: [URL] = [], measures: URL? = nil) {
         self.folders = folders
         self.index = CompileIndex.at(index)
-        self.thumbnails = thumbnails.map { PresetThumbnails(folder: $0, textureFolders: textureFolders) }
+        self.thumbnails = thumbnails.map { PresetThumbnails(folder: $0) }
         self.measures = measures.map(PresetMeasures.at)
+        self.textureFolders = textureFolders
     }
 
     /// Compiles every preset of the folders and the bundle not compiled yet, or only those named in `only`.
     /// `finished` runs on the main actor when it ends (also when cancelled), `progress` after every 50 presets.
     public func compileAll(only: Set<String>? = nil, finished: @escaping @MainActor () -> Void = {},
                            progress: @escaping @MainActor () -> Void = {}) {
-        guard task == nil, let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return }
-        let noise = Noise.makeTextures(device: device, queue: queue), thumbnails = self.thumbnails, measures = self.measures
+        guard task == nil, let device = MTLCreateSystemDefaultDevice() else { return }
+        let thumbnails = self.thumbnails, measures = self.measures, textureFolders = self.textureFolders
         let folders = folders, index = self.index
         (done, total, failed, isRunning) = (0, 0, 0, true)
         task = Task {
@@ -47,7 +50,7 @@ import Observation
                 var next = entries.makeIterator()
                 func add() -> Bool {
                     guard let entry = next.next() else { return false }
-                    group.addTask(priority: .utility) { await Self.compile(entry, device: device, index: index, thumbnails: thumbnails, measures: measures, noise: noise) }
+                    group.addTask(priority: .utility) { await Self.compile(entry, device: device, index: index, thumbnails: thumbnails, measures: measures, textureFolders: textureFolders) }
                     return true
                 }
                 for _ in 0..<width where add() {}
@@ -76,17 +79,17 @@ import Observation
 
     private nonisolated static func compile(_ entry: PresetLibrary.Entry, device: MTLDevice, index: CompileIndex,
                                             thumbnails: PresetThumbnails?, measures: PresetMeasures?,
-                                            noise: Noise.Textures?) async -> Bool {
+                                            textureFolders: [URL]) async -> Bool {
         do {
             let preset = try PresetFile.load(entry.url)
             // Equations too: a preset whose code does not compile cannot show either.
             _ = try PresetEquations(preset, globals: EELGlobals(), frame: FrameGlobals())
             _ = try PresetGeometry(preset, globals: EELGlobals(), frame: FrameGlobals())
-            let compiled = try await CompiledPreset.compile(preset, device: device, screenFormat: MilkDropController.screenFormat)
+            let compiled = try await CompiledPreset.compile(preset, device: device, textureFolders: textureFolders)
             index.record(entry, ok: true)
-            if let thumbnails, !thumbnails.isCached(entry) { try thumbnails.make(compiled, entry: entry, device: device, noise: noise) }
+            if let thumbnails, !thumbnails.isCached(entry) { try thumbnails.make(compiled, entry: entry, device: device) }
             if let measures, measures.measure(entry) == nil {
-                measures.record(entry, try PresetMeasurer.measure(compiled, device: device, noise: noise))
+                measures.record(entry, try PresetMeasurer.measure(compiled, device: device))
             }
             return true
         } catch {

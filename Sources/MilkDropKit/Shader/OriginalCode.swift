@@ -154,13 +154,15 @@ private struct EndlessValues {
     private static let root = 1 << 21
     /// The same for a number that a constant limits from below or from above, as in `max(x, -16)`. Both limits, and it is finite.
     private static let above = 1 << 22, below = 1 << 23
+    /// The same for a number that can be the true infinity: the product of two of the numbers that stand for it. Its inverse is 0.
+    private static let vast = 1 << 24
     /// Bits of the largest number that a component can hold, if every input is up to 4. Only the long iterations of fractals
     /// get past the last float: infinity then, and a missing number from their differences.
     private typealias Sizes = [Int: Double]
     private static let small = 2.0, last = 127.0
 
-    /// - Parameter products: Test what a product of two infinities is multiplied by. The tests change how the driver of Direct3D 11
-    ///   joins operations, and no preset needs them there.
+    /// - Parameter products: Count the product of two infinities as missing, also after a function of it. In Direct3D 11 the tests
+    ///   change how the driver joins operations, so there only what has the infinity itself gets one.
     init(_ words: [UInt32], _ stage: ShaderStage, products isTested: Bool) {
         self.stage = stage
         var made: [Int: Set<[Int]>] = [:] // The factors of the products in the registers.
@@ -331,7 +333,7 @@ private struct EndlessValues {
                     }
                     known.set(4 * to.number + c, isPositive)
                     // Two of the numbers that stand for infinity give the true one, so 0 times that needs the test as well.
-                    func overflows(_ at: [Int]) -> Bool { isTested && at.contains { has(1, [$0]) && has(2, [$0]) } }
+                    func overflows(_ at: [Int]) -> Bool { at.contains { has(1, [$0]) && has(2, [$0]) } }
                     let isTrue = switch op {
                     case 4, 5: overflows([c])
                     case 8: overflows([0, 1, 2])
@@ -342,16 +344,16 @@ private struct EndlessValues {
                     let meets = infinite.filter { $0 }.count > 1 || opposes
                     if meets { cancels = true }
                     func isMissing(_ kind: Int) -> Bool {
-                        if meets || isTrue, kind == Self.missing { return true }
+                        if meets || isTrue && isTested, kind == Self.missing { return true }
                         func lost(_ n: Int, _ at: [Int]) -> Bool { has(n, at, kind) }
                         return switch op {
                         case 1, 35: lost(1, [c])
-                        case 19: lost(1, [c]) || kind == Self.missing && has(1, [c]) && !floors.contains(start)
+                        case 19: lost(1, [c]) || kind == Self.missing && (has(1, [c]) || has(1, [c], Self.vast)) && !floors.contains(start)
                         case 2, 5: lost(1, [c]) || lost(2, [c])
                         case 4, 18: lost(1, [c]) || lost(2, [c]) || lost(3, [c])
                         case 6, 7, 14, 15: lost(1, [0])
                         case 32: lost(1, [0]) || lost(2, [0])
-                        case 37: lost(1, [0]) || kind == Self.missing && has(1, [0])
+                        case 37: lost(1, [0]) || kind == Self.missing && (has(1, [0]) || has(1, [0], Self.vast))
                         case 8: lost(1, [0, 1, 2]) || lost(2, [0, 1, 2])
                         case 9: lost(1, [0, 1, 2, 3]) || lost(2, [0, 1, 2, 3])
                         case 36: lost(1, [0, 1, 2])
@@ -381,6 +383,8 @@ private struct EndlessValues {
                     next.set(at + Self.above, isAbove && !limited)
                     next.set(at + Self.below, isBelow && !limited)
                     next.set(at + Self.common, isCommon && !limited)
+                    let isVast = isMissing(Self.vast), hasInverse = [6, 7, 19, 37].contains(op)
+                    next.set(at + Self.vast, !limited && !isTested && !hasInverse && (isTrue || isVast))
                     for kind in [Self.missing, Self.nowhere] {
                         let isLost = isMissing(kind)
                         next.set(at + kind, !limited && (isLost || kind == Self.missing && bits > Self.last))
@@ -431,7 +435,7 @@ private struct EndlessValues {
     }
     /// The function that makes such a factor 0, or nothing.
     func test(_ tokens: [UInt32], _ at: [Int], _ start: Int) -> String {
-        misses(tokens, at, start, Self.missing) || cancels && misses(tokens, at, start, 0) ? "md_unless" : misses(tokens, at, start, Self.nowhere) ? "MD_PART" : ""
+        [Self.missing, Self.vast].contains { misses(tokens, at, start, $0) } || cancels && misses(tokens, at, start, 0) ? "md_unless" : misses(tokens, at, start, Self.nowhere) ? "MD_PART" : ""
     }
     static func guarded(_ code: String, _ test: String, _ other: String) -> String { test.isEmpty ? code : "\(test)(\(code), \(other))" }
     /// The code of a function with a limit. The limit takes the place of a missing number, but the original's result is missing as well:
@@ -482,11 +486,8 @@ struct OriginalCodeWriter {
     /// What keeps the order of the operations. `loosen` in Direct3D.hpp then lets the driver join a product and a sum again,
     /// as it does for Direct3D 9. GLES drivers join nothing then, or anything, so the code for them writes each joined operation.
     /// The header of the shader defines the names (`MSLGenerator.nativeProgram`, `exact` in GLES.hpp).
-    private var exact: String { language == .d3d ? "precise " : language == .gles ? "MD_EXACT " : "" }
+    private var exact: String { language == .d3d ? "precise " : "MD_EXACT " }
     private var isExplicit: Bool { language == .gles }
-    /// Whether the text has the sums as the driver of Direct3D 9 shortens them. That of Direct3D 11 does not do it by itself: `1 - (1 - x)`
-    /// is x in the original, and loses the last bits of a small x here.
-    private var shortensSums: Bool { language != .metal }
 
     func body(_ code: [UInt32]) throws -> String {
         let words = isExplicit ? Self.takenApart(Self.unrolled(code)) : code
@@ -550,6 +551,8 @@ struct OriginalCodeWriter {
         var moved: [String: Float] = [:]
         /// The components that hold `fract(a * b)`, with what a and b are.
         var fractions: [String: ([Int], [Int])] = [:]
+        /// The components that hold `fract(x)`, with what x is. Only for Direct3D 11 (`cancels`).
+        var parted: [String: [Int]] = [:]
         /// The components that hold `1 / sqrt(x)`. The inverse of one is the root of x, which is 0 for 0, not the inverse of the largest value.
         var roots = Set<String>()
         /// The components that hold `1 / x`, `exp2(x)` or a power, with the line that makes them and x. The driver makes x of the inverse
@@ -573,7 +576,7 @@ struct OriginalCodeWriter {
         var hidden: [Int: String] = [:]
         func forget() {
             (products, inverses, exponents, increments, inverted) = ([:], [:], [:], [:], [:])
-            (addends, fractions, moved) = ([:], [:], [:])
+            (addends, fractions, moved, parted) = ([:], [:], [:], [:])
             (minuses, choices, copies) = ([:], [:], [:])
             roots = []
         }
@@ -686,7 +689,7 @@ struct OriginalCodeWriter {
                     }
                     return add((signs[n] + factors.0, factors.1), try read(tokens[1 - n], [c]))
                 }
-                if shortensSums, let short = try shortenedSum(first, second, c) {
+                if let short = try shortenedSum(first, second, c) {
                     isPlain = false
                     return short
                 }
@@ -729,7 +732,6 @@ struct OriginalCodeWriter {
             switch language {
             case .d3d: "mad(\(product.0), \(product.1), \(sum))"
             case .gles: "MD_JOIN(\(product.0), \(product.1), \(sum))"
-            case .metal: "\(product.0) * \(product.1) + \(sum)"
             }
         }
 
@@ -814,14 +816,21 @@ struct OriginalCodeWriter {
         /// other product before this one. For a language with explicit joins, the readers of a copy count, and not the `mov`.
         func readers(_ number: Int, _ c: Int, from start: Int) -> (count: Int, join: Bool) {
             var products = Set<Int>(), join = true, copies = 0
+            func magnitude(_ token: UInt32, _ c: Int) -> Float? {
+                let o = Operand(token)
+                return o.type == 2 ? constant[o.number].map { abs($0[o.swizzle[c]]) } : nil
+            }
             let count = Self.reads(words, from: start, number, c) { op, p, n, at, next in
-                let to = Operand(p[0]), other = p.count > 2 ? Operand(p[3 - n]) : nil
+                let to = Operand(p[0])
                 if isExplicit, op == 1, to.type == 0, p[0] >> 20 & 1 == 0, !Operand(p[1]).absolute {
                     let own = readers(to.number, at, from: next)
                     copies += own.count - 1
                     if own.count > 0, !own.join { join = false }
-                } else if op != 2 || Operand(p[n]).absolute || n == 2 && other?.type == 0 && products.contains(4 * other!.number + other!.swizzle[at]) {
-                    join = false
+                } else {
+                    // `a * 1 + b` is a sum too.
+                    let terms = op == 2 ? [1, 2] : op == 4 ? [(1, 2), (2, 1)].first { magnitude(p[$0.0], at) == 1 }.map { [$0.1, 3] } ?? [] : []
+                    let other = n == terms.last ? Operand(p[terms[0]]) : nil
+                    if !terms.contains(n) || Operand(p[n]).absolute || other?.type == 0 && products.contains(4 * other!.number + other!.swizzle[at]) { join = false }
                 }
             } writes: { op, number, mask in
                 for c in 0..<4 where mask >> c & 1 != 0 { if op == 5 { products.insert(4 * number + c) } else { products.remove(4 * number + c) } }
@@ -1012,7 +1021,7 @@ struct OriginalCodeWriter {
                 if to.type == 0 {
                     for c in parts(to, at) {
                         (products[c], inverses[c], exponents[c], increments[c]) = (nil, nil, nil, nil)
-                        (addends[c], fractions[c], moved[c]) = (nil, nil, nil)
+                        (addends[c], fractions[c], moved[c], parted[c]) = (nil, nil, nil, nil)
                         (minuses[c], choices[c]) = (nil, nil)
                         roots.remove(c)
                     }
@@ -1056,6 +1065,18 @@ struct OriginalCodeWriter {
                 default: nil
                 }
             }
+            /// Whether x goes away in a sum of `a`, a fraction of x, and `b`, a sum with x: `(x + 1) - fract(x)`. The driver of Direct3D 11
+            /// makes that `floor(x) + 1` and also skips the rounding of `x + 1`. That of Direct3D 9 does not.
+            func cancels(_ a: UInt32, _ b: UInt32, _ c: Int) -> Bool {
+                let fraction = Operand(a), sum = Operand(b)
+                guard language == .d3d, fraction.type == 0, sum.type == 0, !fraction.absolute, !sum.absolute,
+                      let x = parted[parts(fraction, [fraction.swizzle[c]])[0]], let both = addends[parts(sum, [sum.swizzle[c]])[0]]?.parts else { return false }
+                return [both.0, both.1].contains { part in
+                    [part[0], part[1], part[3], part[4]] == [x[0], x[1], x[3], x[4]] && (part[2] == x[2]) == (fraction.negative != sum.negative)
+                }
+            }
+            /// The same number, but the driver does not know.
+            func unseen(_ code: String) -> String { "asfloat(asuint(\(code)) ^ (md_u.timing.z < 0.0 ? 1u : 0u))" }
             /// One number for all components.
             func spread(_ code: String) {
                 if width == 1 { return store(code) }
@@ -1088,16 +1109,17 @@ struct OriginalCodeWriter {
                 (plain, groups) = ([:], [:])
                 let held = at.map { c in copied(c).map { hold($0, c) } }
                 let special = try joined(p[1], p[2], at, copied: copied)
-                store(special ?? "\(first) + \(sum)")
+                let shown = at.contains { cancels(p[1], p[2], $0) } ? "\(unseen(first)) + \(sum)" : at.contains { cancels(p[2], p[1], $0) } ? "\(first) + \(unseen(sum))" : "\(first) + \(sum)"
+                store(special ?? shown)
                 if to.type == 0, !saturates { for (c, x) in zip(parts(to, at), ones) { increments[c] = x } }
-                if shortensSums, special == nil, to.type == 0, !saturates {
+                if special == nil, to.type == 0, !saturates {
                     let line = lines.count - 1
                     (lineWidths[line], terms[line]) = (width, (first, sum))
                     for (n, c) in at.enumerated() {
                         addends[parts(to, [c])[0]] = Sum(line: line, at: n, parts: kinds[n], numbers: numbers[n], once: isReadOnce(to.number, c))
                     }
                 }
-                if shortensSums, special != nil, to.type == 0, !saturates {
+                if special != nil, to.type == 0, !saturates {
                     keepSums(to.number, at)
                     for (c, var product) in groups {
                         product.once = joins(to.number, c)
@@ -1136,7 +1158,8 @@ struct OriginalCodeWriter {
                         let (a, b) = (identity(p[1], c), identity(p[2], c))
                         if (x, y) == (a, b) || (y, x) == (a, b) {
                             let own = try factors(p[1], p[2], [c])
-                            return "\(own.0) * \(own.1) + \(try read(p[3], [c]))"
+                            // The browser's compiler joins this product with the sum if nothing hides it (542).
+                            return "MD_KEEP(\(own.0) * \(own.1)) + \(try read(p[3], [c]))"
                         }
                     }
                     guard !isTested else { return try group(c) }
@@ -1269,9 +1292,11 @@ struct OriginalCodeWriter {
                 let a = endless.factor(share, [p[1]], difference, at, start), b = endless.factor(difference, [p[2], p[3]], share, at, start)
                 store(add((a, b), try source(3)))
             case 19:
-                let from = at.map { c in Operand(p[1]).negative ? nil : product(p[1], c) }
+                let from = at.map { c in Operand(p[1]).negative ? nil : product(p[1], c) }, numbers = at.map { identity(p[1], $0) }
                 store("fract(\(endless.contains(p[1], at, start) && !endless.cancels && !endless.floors.contains(start) ? "md_bounded(\(try source(1)))" : try source(1)))")
-                if isExplicit, to.type == 0, !saturates { for (c, x) in zip(parts(to, at), from) { fractions[c] = x?.parts } }
+                guard to.type == 0, !saturates else { break }
+                if isExplicit { for (c, x) in zip(parts(to, at), from) { fractions[c] = x?.parts } }
+                if language == .d3d { for (c, x) in zip(parts(to, at), numbers) { parted[c] = x } }
             case 32:
                 let x = try part(1, [0]), y = try part(2, [0])
                 spread(endless.cancels ? "md_power(\(x), \(y))" : endless.kept("md_pow0(\(x), \(y))", [p[1], p[2]], "(md_unless(\(x), \(y)) * \(y))", [0], start))
@@ -1349,7 +1374,7 @@ struct OriginalCodeWriter {
                 var code = try sample(s.number, op == 95 ? "lod" : op == 93 ? "grad" : ["", "proj", "bias"][min(control, 2)], places)
                 // `md_near` and `md_far` stand for the infinities that our limits replace. The mesh gives true ones, and huge
                 // finite places, which the texture unit reads as in the original.
-                if language != .metal, !endless.contains(p[1], [0, 1], start) {
+                if !endless.contains(p[1], [0, 1], start) {
                     code = code.replacingOccurrences(of: "md_near(", with: "md_own_near(").replacingOccurrences(of: "md_far(", with: "md_own_far(")
                 }
                 store("\(code).\(String(at.map { Array("xyzw")[s.swizzle[$0]] }))")
@@ -1360,17 +1385,16 @@ struct OriginalCodeWriter {
         // In OpenGL ES the value of a `const` must be known when the shader compiles.
         let fixed = language == .gles ? "" : "const "
         var start = [ // What the vertices give, as the inputs of the original.
-            "\(fixed)float4 t0 = float4(\(language != .metal ? "md_in.uv" : "md_place"), md_in.uv_orig);",
+            "\(fixed)float4 t0 = float4(md_in.uv, md_in.uv_orig);",
             "\(fixed)float4 t1 = float4(rad, ang, 0.0, 1.0);", "\(fixed)float4 v0 = md_in.color;",
         ]
         if lines.contains(where: { $0.contains("MD_PART(") || $0.contains("MD_KEPT(") }) {
             // Direct3D.hpp and GLES.hpp make the variant.
-            start.append(language != .metal ? "\n#ifdef MD_MISSING\n#define MD_PART(a, b) md_unless(a, b)\n#define MD_KEPT(a, b) md_kept(a, b)\n#else\n#define MD_PART(a, b) (a)\n#define MD_KEPT(a, b) (a)\n#endif"
-                : "\n#define MD_PART(a, b) (a)\n#define MD_KEPT(a, b) (a)")
+            start.append("\n#ifdef MD_MISSING\n#define MD_PART(a, b) md_unless(a, b)\n#define MD_KEPT(a, b) md_kept(a, b)\n#else\n#define MD_PART(a, b) (a)\n#define MD_KEPT(a, b) (a)\n#endif")
         }
         if lines.contains(where: { $0.contains("md_own_") }) { start.append("\n#define md_own_near(uv) (uv)\n#define md_own_far(uv, pixel) (uv)") }
         // Texture units know infinite and missing coordinates.
-        if endless.cancels, language != .metal { start.append("\n#undef md_near\n#undef md_far\n#define md_near(uv) (uv)\n#define md_far(uv, pixel) (uv)") }
+        if endless.cancels { start.append("\n#undef md_near\n#undef md_far\n#define md_near(uv) (uv)\n#define md_far(uv, pixel) (uv)") }
         for n in used.sorted() {
             guard let code = constants[n] else { throw HLSLError("unknown constant \(n)") }
             start.append("\(fixed)float4 c\(n) = \(code);")
@@ -1499,7 +1523,7 @@ struct OriginalCodeWriter {
 extension MSLGenerator {
     /// The body of the shader from the code of the original.
     func body(_ code: OriginalCode, _ layout: ConstantLayout) throws -> String {
-        let u = (language == .metal ? "_c." : "") + "md_u."
+        let u = "md_u."
         var constants: [Int: String] = [:], slot = 0
         for constant in layout.unset {
             for i in 0..<constant.count {

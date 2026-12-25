@@ -5,9 +5,12 @@
 #include <string>
 #include "WindowsGLES.hpp"
 #endif
+#ifdef __APPLE__
+#include "Metal/Context.hpp"
+#endif
 #include "GLES.hpp"
 #include "CorpusCapture.hpp"
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include <EGL/egl.h>
 #endif
 #define STB_IMAGE_IMPLEMENTATION
@@ -16,6 +19,21 @@
 
 #ifdef _WIN32
 using milk::windows::Context;
+#elif defined(__APPLE__)
+namespace {
+/// Draws into a texture in place of a window.
+struct Context : milk::metal::Context {
+    Context(int width, int height) : milk::metal::Context([MTLCreateSystemDefaultDevice() newCommandQueue]) {
+        use();
+        setExact(milk::gles::fixed::enabled() || !std::getenv("MILKDROP_FAST"));
+        milk::gles::fixed::farCorners = setFar;
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:NSUInteger(width) height:NSUInteger(height) mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        setScreen([MTLCreateSystemDefaultDevice() newTextureWithDescriptor:d]);
+    }
+};
+}
 #else
 namespace {
 using namespace milk;
@@ -57,11 +75,13 @@ int main(int argc, char** argv) try {
     const corpus::Bench size;
     Context context(size.width,size.height);
     std::cout << glGetString(GL_RENDERER) << ' ' << glGetString(GL_VERSION) << '\n';
+#ifndef __APPLE__
     if (const char* folder = std::getenv("MILKDROP_PROGRAMS")) gles::programs::use(folder);
+#endif
     gles::GPU gpu;
     gpu.initialize();
     gles::Engine engine(gpu);
-    engine.initialize(1,32768);
+    engine.initialize(input.seed,32768);
     engine.referenceSetup(size.width,size.height,60);
     std::ofstream telemetry(input.out / "telemetry.tsv");
     corpus::telemetryHeader(telemetry);
@@ -78,6 +98,7 @@ int main(int argc, char** argv) try {
         auto preset = std::make_unique<gles::Compiled>(load);
         for (auto& dir : input.textures) preset->shaders.directories.add(dir);
         preset->shaders.directories.referenceMode = true;
+        preset->shaders.directories.referenceSeed = input.seed;
         bool loaded = preset->load(path,MD_GLES);
         if (!preset->shaders.log.empty()) std::cerr << preset->shaders.log << '\n';
         if (!loaded) throw std::runtime_error("Cannot compile preset");
@@ -95,7 +116,9 @@ int main(int argc, char** argv) try {
     show(input.previous.empty() ? input.preset : input.previous,0);
     int frame = 0;
     corpus::capture(input,[&](const float* pcm,double now) {
-        if (frame++ == input.lead && !input.previous.empty()) show(input.preset,2.7);
+        if (frame == input.lead && !input.previous.empty()) show(input.preset,input.blend);
+        if (frame == input.lead + input.gap && !input.next.empty()) show(input.next,input.blend);
+        ++frame;
         if (!engine.render(pcm,size.width,size.height,44100,now)) throw std::runtime_error("Render failed");
         glFinish();
         if (glGetError() != GL_NO_ERROR) throw std::runtime_error("GLES error");

@@ -154,7 +154,7 @@ public func classicFrame(_ pointer: UnsafeMutableRawPointer?, _ pcm: UnsafePoint
                          _ rate: Double, _ now: Double, _ config: UnsafePointer<MDClassic>?, _ callback: UnsafePointer<MDFrame>?) -> Int32 {
     guard let pointer, let pcm, let config, let callback, (16...16384).contains(width), (16...16384).contains(height),
           config.pointee.scale.isFinite, rate >= 8000, rate.isFinite, now.isFinite else { return 0 }
-    let engine = Unmanaged<Renderer>.fromOpaque(pointer).takeUnretainedValue()
+    let engine = Unmanaged<SceneSimulation>.fromOpaque(pointer).takeUnretainedValue()
     engine.classic.render(pcm, rate: rate, now: now, width: Int(width), height: Int(height), settings: config.pointee, output: callback.pointee)
     return 1
 }

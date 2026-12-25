@@ -1,31 +1,35 @@
 #pragma once
-#include "D3DCache.hpp"
-#include "D3DDevice.hpp"
+#include "D3DLayers.hpp"
 #include "ProjectM.hpp"
-#include <d3d11shader.h>
+#include <future>
 
 /// The passes of projectM on Direct3D 11, in the order of GLESProjectM.hpp. The first row of each picture is the bottom one, as in OpenGL,
 /// so the vertex shaders turn y and all texture coordinates stay the same.
 namespace milk::d3d::projectm {
 using namespace milk::projectm;
 
-inline constexpr char passes[] = R"(
-cbuffer Numbers : register(b0) { float4 n[5]; };
-Texture2D image : register(t0);
-SamplerState how : register(s0);
-struct Flat { float2 uv : TEXCOORD0; float4 p : SV_Position; };
-struct Tinted { float4 c : COLOR; float2 uv : TEXCOORD0; float4 p : SV_Position; };
+/// `effectSource` goes where `@effects` is.
+inline constexpr std::string_view passes = R"(
 struct Warped { float4 c : COLOR; float4 uv : TEXCOORD0; float2 polar : TEXCOORD1; float4 p : SV_Position; };
 struct Grid { float4 c : COLOR; float2 uv : TEXCOORD0; float2 polar : TEXCOORD1; float4 p : SV_Position; };
 
-Flat quadVS(uint i : SV_VertexID) {
-    float2 at = float2(i & 1, i >> 1);
-    Flat o = {at, float4(at.x * 2 - 1, 1 - at.y * 2, 0, 1)};
-    // Turns the picture.
-    if (n[0].x > 0) o.uv.y = 1.0 - o.uv.y;
-    return o;
-}
 float4 copyPS(Flat v) : SV_Target { return image.Sample(how, v.uv); }
+
+// Two pictures for a target whose first row is the top one.
+Texture2D second : register(t1);
+#define vec2 float2
+#define vec3 float3
+#define mix lerp
+#define fract frac
+float3 older(float2 at) { return image.SampleLevel(how, at, 0).rgb; }
+float3 newer(float2 at) { return second.SampleLevel(how, at, 0).rgb; }
+@effects
+// n: the progress, the numbers of the effect and which one it is. n[0].x turns the picture.
+float4 changePS(Flat v) : SV_Target {
+    float width, height;
+    image.GetDimensions(width, height);
+    return float4(change(float2(v.p.x, height - v.p.y), float2(width, height), int(n[1].w), n[0].y, n[1].xyz), 1);
+}
 
 // n: aspect, warp factors, then time, scale and decay.
 Warped warpVS(float2 place : TEXCOORD0, float2 polar : TEXCOORD1, float4 motion : TEXCOORD2, float2 center : TEXCOORD3, float2 shift : TEXCOORD4,
@@ -73,22 +77,12 @@ Tinted vectorVS(float2 at : TEXCOORD0, uint i : SV_VertexID) {
     return o;
 }
 
-// n: half the size of a point.
-Tinted layerVS(float2 place : TEXCOORD0, float4 tint : TEXCOORD1, float2 at : TEXCOORD2, uint i : SV_VertexID) {
-    float2 corner = float2(i & 1, (i >> 1) & 1) * 2 - 1;
-    Tinted o = {tint, at, float4(place.x + corner.x * n[0].x, corner.y * n[0].y - place.y, 0, 1)};
-    return o;
-}
-float4 plainPS(Tinted v) : SV_Target { return v.c; }
-float4 picturePS(Tinted v) : SV_Target { return v.c * image.Sample(how, v.uv); }
-
 Grid gridVS(float2 place : TEXCOORD0, float4 tint : TEXCOORD1, float2 at : TEXCOORD2, float2 polar : TEXCOORD3) {
     Grid o = {tint, at, polar, float4(place.x, -place.y, 0, 1)};
     return o;
 }
 
 // n: turn, size of the source and its inverse, weights, distances, scale and bias.
-float3 tap(float2 at) { return image.Sample(how, at).xyz; }
 float4 acrossPS(Flat v) : SV_Target {
     float4 texel = n[1], weights = n[2], taps = n[3], range = n[4];
     float2 at = v.uv + texel.zw;
@@ -116,250 +110,53 @@ float4 multiplyPS(Flat v) : SV_Target {
     int4 c = int4(image.Load(int3(v.p.xy, 0)) * 255.0 + .5);
     return float4((c.rgb * c.a + 128) >> 8, c.a) / 255.0;
 }
-// The finished picture for a target whose first row is the top one.
-float4 showPS(Flat v) : SV_Target {
-    int width, height;
-    image.GetDimensions(width, height);
-    return float4(image.Load(int3(v.p.x, height - 1 - int(v.p.y), 0)).rgb, n[0].y);
-}
 )";
 
-/// Turns the GLSL that projectM's translator makes into HLSL, so a shader calculates the same as in OpenGL: the translator changes some
-/// functions, conversions and products. A matrix keeps its order in memory, so the columns of GLSL are rows here and products change sides.
-class Adapter {
-    std::string text;
-    struct Word { size_t at, size; };
-    std::vector<Word> list;
-    /// For each opening bracket its closing one, and the reverse.
-    std::vector<size_t> pairs;
-    /// Text to put before the word with this number, and new words.
-    std::map<size_t, std::string> before, words;
-    static bool isName(char c) { return std::isalnum((unsigned char)c) || c == '_'; }
-    /// Names, and other signs one by one, without comments.
-    void read() {
-        std::vector<size_t> open;
-        for (size_t i = 0; i < text.size();) {
-            if (std::isspace((unsigned char)text[i])) { ++i; continue; }
-            if (text[i] == '#' || !text.compare(i, 2, "//")) { i = std::min(text.find('\n', i), text.size()); continue; }
-            const size_t start = i++;
-            if (isName(text[start])) while (i < text.size() && isName(text[i])) ++i;
-            list.push_back({start, i - start});
-            pairs.push_back(0);
-            const char c = text[start];
-            if (c == '(' || c == '[' || c == '{') open.push_back(list.size() - 1);
-            else if ((c == ')' || c == ']' || c == '}') && !open.empty()) {
-                pairs[open.back()] = list.size() - 1;
-                pairs.back() = open.back();
-                open.pop_back();
-            }
-        }
-    }
-    bool is(size_t i, const char* name) const { return i < list.size() && !text.compare(list[i].at, list[i].size, name); }
-    std::string word(size_t i) const { return i < list.size() ? text.substr(list[i].at, list[i].size) : std::string(); }
-    static std::string type(const std::string& name) {
-        static const std::map<std::string, std::string> types = [] {
-            std::map<std::string, std::string> all{{"float", "float"}, {"int", "int"}, {"uint", "uint"}, {"bool", "bool"}};
-            for (const char size : {'2', '3', '4'}) {
-                for (const auto& [from, to] : {std::pair{"vec", "float"}, {"ivec", "int"}, {"uvec", "uint"}, {"bvec", "bool"}}) all[from + std::string(1, size)] = to + std::string(1, size);
-                all[std::string("mat") + size] = std::string("float") + size + 'x' + size;
-                for (const char rows : {'2', '3', '4'}) all[std::string("mat") + size + 'x' + rows] = std::string("float") + size + 'x' + rows;
-            }
-            return all;
-        }();
-        const auto found = types.find(name);
-        return found == types.end() ? std::string() : found->second;
-    }
-    /// The number of values between a bracket and its end.
-    int count(size_t open) const {
-        int result = open + 1 < pairs[open] ? 1 : 0;
-        for (size_t i = open + 1; i < pairs[open]; ++i) {
-            if (is(i, "(") || is(i, "[") || is(i, "{")) i = pairs[i];
-            else if (is(i, ",")) ++result;
-        }
-        return result;
-    }
-    void change(size_t i, const std::string& to) { words[i] = to; }
-    /// `vec3(x)` with one value is a conversion.
-    void construct(size_t i, const std::string& to) {
-        if (is(i + 1, "[")) {
-            const size_t open = pairs[i + 1] + 1;
-            for (size_t k = i; k < open; ++k) change(k, "");
-            change(open, "{");
-            change(pairs[open], "}");
-        } else if (count(i + 1) != 1) change(i, to);
-        else if (to.find('x') != std::string::npos) change(i, "md_" + to);
-        else {
-            change(i, "((" + to + ")");
-            before[pairs[i + 1] + 1] += ")";
-        }
-    }
-    void call(size_t i) {
-        static const std::map<std::string, std::string> names{{"fract", "frac"}, {"mix", "md_mix"}, {"mod", "md_mod"}, {"inversesqrt", "rsqrt"}, {"dFdx", "ddx"},
-            {"dFdy", "ddy"}, {"texture", "md_texture"}, {"textureLod", "md_texture"}, {"textureGrad", "md_texture"}, {"not", "!"}, {"sign", "md_sign"}, {"main", "md_main"}};
-        const auto name = word(i);
-        if (name == "atan" && count(i + 1) == 2) return change(i, "atan2");
-        const auto found = names.find(name);
-        if (found != names.end()) change(i, found->second);
-    }
-    /// The variables of a declaration. In `float x = f(x);` the second name is the older one, and a variable without a value is zero.
-    void declare(size_t i, const std::string& type, bool local) {
-        for (size_t k = i + 1; k + 1 < list.size() && isName(text[list[k].at]);) {
-            const size_t start = k;
-            const auto name = word(k);
-            bool own = false;
-            const bool given = is(++k, "=");
-            const bool plain = is(k, ",") || is(k, ";");
-            for (; k < list.size() && !is(k, ",") && !is(k, ";"); ++k) {
-                if (is(k, "(") || is(k, "[") || is(k, "{")) {
-                    for (size_t n = k; n < pairs[k]; ++n) own = own || (given && is(n, name.c_str()) && !is(n - 1, "."));
-                    k = pairs[k];
-                } else own = own || (given && is(k, name.c_str()));
-            }
-            if (own) {
-                change(start, "md_" + name);
-                before[k] += ", " + name + " = md_" + name;
-            } else if (local && plain) before[k] += " = (" + type + ")0";
-            if (!is(k, ",")) break;
-            ++k;
-        }
-    }
-    void convert() {
-        std::set<std::string> own;
-        for (size_t i = 0; i + 2 < list.size(); ++i)
-            if ((!type(word(i)).empty() || is(i, "void")) && is(i + 2, "(") && !is(i + 1, "main")) own.insert(word(i + 1));
-        size_t end = 0;
-        bool start = true;
-        for (size_t i = 0; i < list.size(); ++i) {
-            const auto name = word(i);
-            const auto to = type(name);
-            const bool global = i >= end;
-            if (global && start) {
-                if (name == "precision") {
-                    while (!is(i, ";")) change(i++, "");
-                    change(i, "");
-                    continue;
-                }
-                if (name == "in" || name == "out") change(i, "static");
-                else if ((!to.empty() && !is(i + 2, "(")) || name == "const") before[i] += "static ";
-            }
-            if (global && name == "{") end = pairs[i];
-            start = name == ";" || name == "}";
-            if (!to.empty()) {
-                if (is(i + 1, "(") || is(i + 1, "[")) construct(i, to);
-                else {
-                    change(i, to);
-                    if (!global || !is(i + 2, "(")) declare(i, to, !global);
-                }
-            } else if (is(i + 1, "(") && isName(name[0]) && !own.count(name)) call(i);
-            // Only the products of matrices are `((a)*(b))`.
-            if (name == ")" && is(i + 1, "*") && is(i + 2, "(") && list[i + 1].at == list[i].at + 1 && list[i + 2].at == list[i].at + 2) {
-                before[pairs[i] - 1] += "md_mul";
-                change(i + 1, ",");
-            }
-        }
-    }
-public:
-    static constexpr char start[] = R"(
-#pragma pack_matrix(row_major)
-#define md_mul(a, b) mul(b, a)
-#define greaterThan(a, b) ((a) > (b))
-#define greaterThanEqual(a, b) ((a) >= (b))
-#define lessThan(a, b) ((a) < (b))
-#define lessThanEqual(a, b) ((a) <= (b))
-#define equal(a, b) ((a) == (b))
-#define notEqual(a, b) ((a) != (b))
+/// How its shaders read textures.
+inline constexpr char functions[] = R"(
 // The pictures have one level. Without derivatives a shader can also read them in loops.
 float4 md_texture(sampler2D s, float2 at) { return tex2Dlod(s, float4(at, 0, 0)); }
 float4 md_texture(sampler3D s, float3 at) { return tex3Dlod(s, float4(at, 0)); }
-float4 md_texture(sampler2D s, float2 at, float level) { return tex2Dlod(s, float4(at, 0, 0)); }
-float4 md_texture(sampler3D s, float3 at, float level) { return tex3Dlod(s, float4(at, 0)); }
-float4 md_texture(sampler2D s, float2 at, float2 dx, float2 dy) { return tex2Dlod(s, float4(at, 0, 0)); }
+float4 md_textureLod(sampler2D s, float2 at, float level) { return tex2Dlod(s, float4(at, 0, 0)); }
+float4 md_textureLod(sampler3D s, float3 at, float level) { return tex3Dlod(s, float4(at, 0)); }
+float4 md_textureGrad(sampler2D s, float2 at, float2 dx, float2 dy) { return tex2Dlod(s, float4(at, 0, 0)); }
+float4 md_texture(sampler2D s, float2 at, float bias) { return tex2Dlod(s, float4(at, 0, 0)); }
+float4 md_texture(sampler3D s, float3 at, float bias) { return tex3Dlod(s, float4(at, 0)); }
 #define EACH(T) \
-    T md_mod(T x, T y) { return x - y * floor(x / y); } \
-    T md_mix(T x, T y, T a) { return x * (1 - a) + y * a; } \
-    T md_sign(T x) { return (T)sign(x); }
+    T md_mix(T x, T y, T a) { return x * (1 - a) + y * a; }
 EACH(float) EACH(float2) EACH(float3) EACH(float4)
 #undef EACH
 #define EACH(T) \
-    T md_mod(T x, float y) { return x - y * floor(x / y); } \
     T md_mix(T x, T y, float a) { return x * (1 - a) + y * a; }
 EACH(float2) EACH(float3) EACH(float4)
 #undef EACH
-#define EACH(T, N) \
-    T md_##T(float x) { T m = (T)0; [unroll] for (int i = 0; i < N; ++i) m[i][i] = x; return m; } \
-    T md_##T(int x) { return md_##T((float)x); } \
-    T md_##T(T x) { return x; }
-EACH(float2x2, 2) EACH(float3x3, 3) EACH(float4x4, 4)
-#undef EACH
-float3x3 md_float3x3(float4x4 x) { return (float3x3)x; }
-float2x2 md_float2x2(float3x3 x) { return (float2x2)x; }
+#define md_mulVM md_mul
+#define md_mulMV md_mul
+#define md_mulMM md_mul
 )";
-    std::string result;
-    Adapter(std::string glsl, bool warp) : text(std::move(glsl)) {
-        // The products of two matrices in the functions that the translator adds.
-        for (size_t at = 0; (at = text.find("{ return x * y; }", at)) != std::string::npos; ++at) text.replace(at, 17, "{ return mul(y, x); }");
-        read();
-        convert();
-        result = start;
-        size_t last = 0;
-        for (size_t i = 0; i < list.size(); ++i) {
-            result += text.substr(last, list[i].at - last);
-            if (const auto found = before.find(i); found != before.end()) result += found->second;
-            const auto found = words.find(i);
-            result += found == words.end() ? word(i) : found->second;
-            last = list[i].at + list[i].size;
-        }
-        if (const auto line = result.find("#version"); line != std::string::npos) result.erase(line, result.find('\n', line) - line);
-        const std::string second = warp ? ", out float2 origin : SV_Target1" : "";
-        result += "\nvoid PS(float4 c : COLOR, " + std::string(warp ? "float4" : "float2") + " uv : TEXCOORD0, float2 polar : TEXCOORD1, out float4 color : SV_Target0" + second +
-            ") {\n    frag_COLOR = c;\n    frag_TEXCOORD0 = uv;\n    frag_TEXCOORD1 = polar;\n    md_main();\n    color = rast_FragData[0];\n" +
-            (warp ? "    origin = rast_FragData[1].xy;\n" : "") + "}\n";
-    }
-};
-
-/// The code of a preset's shader and the places of its names.
-struct Code {
-    PixelShader shader;
-    std::map<std::string, std::pair<UINT, UINT>> numbers;
-    std::map<std::string, UINT> textures, samplers;
-    UINT size = 0;
-    Code() = default;
-    Code(ID3D11Device* device, const std::string& glsl, bool warp) {
-        const auto source = Adapter(glsl, warp).result;
-        const cache::Entry entry(("// PS\n" + source).c_str());
-        ComPtr<ID3DBlob> code;
-        if (!entry.read(device, shader.ReleaseAndGetAddressOf(), code.ReleaseAndGetAddressOf())) {
-            // Without the strict rules x / x becomes 1 also for zero.
-            code = compileShader(source.c_str(), "PS", "ps_5_0", D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY | D3DCOMPILE_IEEE_STRICTNESS);
-            check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
-            entry.store(code.Get());
-        }
-        reflect(code.Get());
-    }
-private:
-    void reflect(ID3DBlob* code) {
-        ComPtr<ID3D11ShaderReflection> all;
-        check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&all)));
-        D3D11_SHADER_DESC shape;
-        check(all->GetDesc(&shape));
-        for (UINT i = 0; i < shape.BoundResources; ++i) {
-            D3D11_SHADER_INPUT_BIND_DESC bound;
-            check(all->GetResourceBindingDesc(i, &bound));
-            if (bound.Type == D3D_SIT_TEXTURE) textures[bound.Name] = bound.BindPoint;
-            if (bound.Type == D3D_SIT_SAMPLER) samplers[bound.Name] = bound.BindPoint;
-        }
-        if (!shape.ConstantBuffers) return;
-        auto* buffer = all->GetConstantBufferByIndex(0);
-        D3D11_SHADER_BUFFER_DESC desc;
-        check(buffer->GetDesc(&desc));
-        size = (desc.Size + 15) / 16 * 16;
-        for (UINT i = 0; i < desc.Variables; ++i) {
-            D3D11_SHADER_VARIABLE_DESC variable;
-            check(buffer->GetVariableByIndex(i)->GetDesc(&variable));
-            if (variable.uFlags & D3D_SVF_USED) numbers[variable.Name] = {variable.StartOffset, variable.Size};
-        }
-    }
-};
+inline constexpr char warpEnd[] = R"(
+void md_PS(float4 c : COLOR, float4 uv : TEXCOORD0, float2 polar : TEXCOORD1, out float4 color : SV_Target0, out float2 origin : SV_Target1) {
+    frag_COLOR = c;
+    frag_TEXCOORD0 = uv;
+    frag_TEXCOORD1 = polar;
+    md_main();
+    color = rast_FragData[0];
+    origin = rast_FragData[1].xy;
+}
+)";
+inline constexpr char compositeEnd[] = R"(
+void md_PS(float4 c : COLOR, float2 uv : TEXCOORD0, float2 polar : TEXCOORD1, out float4 color : SV_Target0) {
+    frag_COLOR = c;
+    frag_TEXCOORD0 = uv;
+    frag_TEXCOORD1 = polar;
+    md_main();
+    color = rast_FragData[0];
+}
+)";
+/// Without the strict rules x / x becomes 1 also for zero.
+inline Code compile(ID3D11Device* device, const std::string& glsl, int stage) {
+    return Code(device, glsl, functions, stage == MD_WARP ? warpEnd : compositeEnd, D3DCOMPILE_IEEE_STRICTNESS);
+}
 
 struct Shader : Source { Code code; };
 
@@ -377,6 +174,8 @@ struct Canvas {
     /// The picture of the last frame before its composite.
     int last = 0;
     bool started = false;
+    /// The picture of the last frame.
+    const Image& shown() const { return pictures[1 - last]; }
     void resize(Device& d, int w, int h) {
         if (turned.width == w && turned.height == h) return;
         const auto make = [&](Image& image, int w, int h, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM) {
@@ -394,75 +193,24 @@ struct Canvas {
     }
 };
 
-class Painter {
-    Device& d;
-    ID3D11DeviceContext* ctx;
+class Painter : public LayerPainter {
     bool reference;
     Image noises[MD_LAYER_NOISES], blank;
-    VertexShader quadVertex, warpVertex, vectorVertex, layerVertex, gridVertex;
-    PixelShader copyPixel, warpPixel, plainPixel, picturePixel, acrossPixel, downPixel, multiplyPixel, showPixel;
-    ComPtr<ID3D11InputLayout> warpLayout, vectorLayout, layerLayout, pointLayout, gridLayout;
-    ComPtr<ID3D11RasterizerState> raster;
-    ComPtr<ID3D11BlendState> blends[8];
+    VertexShader warpVertex, vectorVertex, gridVertex;
+    PixelShader copyPixel, warpPixel, acrossPixel, downPixel, multiplyPixel, changePixel;
+    /// `changePixel`, until a change of presets needs it. Its compiler takes 20 ms.
+    std::future<PixelShader> changes;
+    ComPtr<ID3D11InputLayout> warpLayout, vectorLayout, gridLayout;
     /// Smooth and repeating or not, and exact.
     ComPtr<ID3D11SamplerState> smooth[2], sharp[2];
-    Buffer numbers, own, vertices, order, fans;
+    Buffer own, order;
     ComPtr<ID3D11Buffer> gridOrder;
     int columns = 0, rows = 0;
-    static constexpr UINT most = D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, samplerCount = D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
 
-    struct Attribute { int count, offset; };
-    void vertex(const char* entry, VertexShader& shader, std::initializer_list<Attribute> attributes = {}, ComPtr<ID3D11InputLayout>* layout = nullptr,
-                ComPtr<ID3D11InputLayout>* instanced = nullptr) {
-        const auto code = compileShader(passes, entry, "vs_5_0");
-        check(d.device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader));
-        for (auto* made : {layout, instanced}) {
-            if (!made) continue;
-            std::vector<D3D11_INPUT_ELEMENT_DESC> list;
-            for (const auto& a : attributes)
-                list.push_back({"TEXCOORD", UINT(list.size()), a.count == 4 ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R32G32_FLOAT, 0, UINT(a.offset),
-                                made == instanced ? D3D11_INPUT_PER_INSTANCE_DATA : D3D11_INPUT_PER_VERTEX_DATA, made == instanced ? 1u : 0u});
-            check(d.device->CreateInputLayout(list.data(), UINT(list.size()), code->GetBufferPointer(), code->GetBufferSize(), made->GetAddressOf()));
-        }
-    }
-    void unbind() {
-        static constexpr View none[most]{};
-        ctx->PSSetShaderResources(0, most, none);
-        ctx->VSSetShaderResources(0, 1, none);
-    }
-    void drawTo(const Image& image, const Image* second = nullptr) {
-        unbind();
-        ID3D11RenderTargetView* views[]{image.draw.Get(), second ? second->draw.Get() : nullptr};
-        ctx->OMSetRenderTargets(second ? 2 : 1, views, nullptr);
-        const D3D11_VIEWPORT viewport{0, 0, float(image.width), float(image.height), 0, 1};
-        ctx->RSSetViewports(1, &viewport);
-    }
-    void set(std::initializer_list<float> values) {
-        float all[20]{};
-        std::copy(values.begin(), values.end(), all);
-        numbers.write(d, all, sizeof(all), D3D11_BIND_CONSTANT_BUFFER);
-        ctx->VSSetConstantBuffers(0, 1, numbers.data.GetAddressOf());
-        ctx->PSSetConstantBuffers(0, 1, numbers.data.GetAddressOf());
-    }
-    /// -1: no blending.
-    void blending(int kind) { ctx->OMSetBlendState(kind < 0 ? nullptr : blends[kind].Get(), nullptr, UINT_MAX); }
-    void bind(const Image& image, const ComPtr<ID3D11SamplerState>& sampler, UINT place = 0) {
-        ctx->PSSetShaderResources(place, 1, image.read.GetAddressOf());
-        ctx->PSSetSamplers(place, 1, sampler.GetAddressOf());
-    }
-    void quad(const PixelShader& pixels) {
-        ctx->IASetInputLayout(nullptr);
-        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        ctx->VSSetShader(quadVertex.Get(), nullptr, 0);
-        ctx->PSSetShader(pixels.Get(), nullptr, 0);
-        ctx->Draw(4, 0);
-    }
-    void corners(const void* data, size_t count, UINT stride, const ComPtr<ID3D11InputLayout>& layout, D3D11_PRIMITIVE_TOPOLOGY topology) {
-        vertices.write(d, data, UINT(count) * stride, D3D11_BIND_VERTEX_BUFFER);
-        const UINT offset = 0;
-        ctx->IASetVertexBuffers(0, 1, vertices.data.GetAddressOf(), &stride, &offset);
-        ctx->IASetInputLayout(layout.Get());
-        ctx->IASetPrimitiveTopology(topology);
+    static std::string withEffects() {
+        constexpr std::string_view mark = "@effects";
+        const auto at = passes.find(mark);
+        return std::string(passes.substr(0, at)) + effectSource + std::string(passes.substr(at + mark.size()));
     }
     const Image& noise(int index) {
         auto& image = noises[index];
@@ -606,74 +354,27 @@ class Painter {
             quad(pass % 2 ? downPixel : acrossPixel);
         }
     }
-    /// Direct3D 11 has no fans and no loops, so they get indices.
-    std::vector<std::pair<int, int>> runs;
-    void setLayers(const MDLayers& frame) {
-        std::vector<uint32_t> list;
-        runs.clear();
-        for (int i = 0; i < frame.drawCount + frame.compositeCount; ++i) {
-            const auto& draw = frame.draws[i];
-            const int start = int(list.size());
-            if (draw.primitive == MD_TRIANGLES_FAN)
-                for (uint32_t k = 1; k + 1 < uint32_t(draw.count); ++k) list.insert(list.end(), {uint32_t(draw.first), draw.first + k, draw.first + k + 1});
-            if (draw.primitive == MD_LINE_LOOP && draw.count > 1)
-                for (int k = 0; k <= draw.count; ++k) list.push_back(uint32_t(draw.first + k % draw.count));
-            runs.emplace_back(start, int(list.size()) - start);
-        }
-        if (!list.empty()) fans.write(d, list.data(), UINT(list.size() * 4), D3D11_BIND_INDEX_BUFFER);
-        corners(frame.vertices, std::max(1, frame.vertexCount), 32, layerLayout, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    }
     /// `sampler`: for the first draw with the picture. The others get `then`.
     void drawLayers(const MDLayers& frame, int first, int count, const Image& main, ComPtr<ID3D11SamplerState> sampler,
                     const ComPtr<ID3D11SamplerState>& then) {
-        static constexpr D3D11_PRIMITIVE_TOPOLOGY topologies[]{D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, D3D11_PRIMITIVE_TOPOLOGY_LINELIST,
-            D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
-            D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP};
-        const UINT stride = 32, offset = 0;
-        ctx->IASetVertexBuffers(0, 1, vertices.data.GetAddressOf(), &stride, &offset);
-        ctx->VSSetShader(layerVertex.Get(), nullptr, 0);
+        startLayers();
         for (int i = first; i < first + count; ++i) {
             const auto& draw = frame.draws[i];
-            const bool points = draw.primitive == MD_POINT;
             if (draw.texture) bind(main, std::exchange(sampler, then));
             ctx->PSSetShader((draw.texture ? picturePixel : plainPixel).Get(), nullptr, 0);
-            set({points ? draw.pointSize / main.width : 0, points ? draw.pointSize / main.height : 0});
-            blending(draw.blend);
-            ctx->IASetInputLayout((points ? pointLayout : layerLayout).Get());
-            ctx->IASetPrimitiveTopology(topologies[draw.primitive]);
-            if (points) ctx->DrawInstanced(4, draw.count, 0, draw.first);
-            else if (draw.primitive == MD_TRIANGLES_FAN || draw.primitive == MD_LINE_LOOP) {
-                ctx->IASetIndexBuffer(fans.data.Get(), DXGI_FORMAT_R32_UINT, 0);
-                ctx->DrawIndexed(runs[i].second, runs[i].first, 0);
-            } else ctx->Draw(draw.count, draw.first);
+            drawLayer(frame, i, main);
         }
     }
 public:
     /// `same`: the noise is that of a comparison with projectM.
-    Painter(Device& device, bool same) : d(device), ctx(device.context.Get()), reference(same) {
-        vertex("quadVS", quadVertex);
+    Painter(Device& device, bool same) : LayerPainter(device, withEffects()), reference(same) {
         vertex("warpVS", warpVertex, {{2, 0}, {2, 8}, {4, 16}, {2, 32}, {2, 40}, {2, 48}}, &warpLayout);
         vertex("vectorVS", vectorVertex, {{2, 0}}, &vectorLayout);
-        vertex("layerVS", layerVertex, {{2, 0}, {4, 16}, {2, 8}}, &layerLayout, &pointLayout);
         vertex("gridVS", gridVertex, {{2, 0}, {4, 8}, {2, 24}, {2, 32}}, &gridLayout);
-        const std::pair<PixelShader*, const char*> pixels[]{{&copyPixel, "copyPS"}, {&warpPixel, "warpPS"}, {&plainPixel, "plainPS"}, {&picturePixel, "picturePS"},
-            {&acrossPixel, "acrossPS"}, {&downPixel, "downPS"}, {&multiplyPixel, "multiplyPS"}, {&showPixel, "showPS"}};
-        for (const auto& [shader, name] : pixels) *shader = pixel(d.device.Get(), passes, name);
-        D3D11_RASTERIZER_DESC lines{};
-        lines.FillMode = D3D11_FILL_SOLID;
-        lines.CullMode = D3D11_CULL_NONE;
-        lines.DepthClipEnable = TRUE;
-        check(d.device->CreateRasterizerState(&lines, &raster));
-        static constexpr D3D11_BLEND factors[][2]{{D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA}, {D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE},
-            {D3D11_BLEND_ONE, D3D11_BLEND_ZERO}, {D3D11_BLEND_ONE, D3D11_BLEND_ONE}, {D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ZERO},
-            {D3D11_BLEND_ZERO, D3D11_BLEND_DEST_COLOR}, {D3D11_BLEND_ZERO, D3D11_BLEND_INV_DEST_COLOR}, {D3D11_BLEND_DEST_COLOR, D3D11_BLEND_ONE}};
-        const auto ofAlpha = [](D3D11_BLEND b) { return b == D3D11_BLEND_DEST_COLOR ? D3D11_BLEND_DEST_ALPHA : b == D3D11_BLEND_INV_DEST_COLOR ? D3D11_BLEND_INV_DEST_ALPHA : b; };
-        for (int i = 0; i < 8; ++i) {
-            D3D11_BLEND_DESC desc{};
-            desc.RenderTarget[0] = {TRUE, factors[i][0], factors[i][1], D3D11_BLEND_OP_ADD, ofAlpha(factors[i][0]), ofAlpha(factors[i][1]), D3D11_BLEND_OP_ADD,
-                                    D3D11_COLOR_WRITE_ENABLE_ALL};
-            check(d.device->CreateBlendState(&desc, &blends[i]));
-        }
+        const std::pair<PixelShader*, const char*> pixels[]{{&copyPixel, "copyPS"}, {&warpPixel, "warpPS"}, {&acrossPixel, "acrossPS"}, {&downPixel, "downPS"},
+            {&multiplyPixel, "multiplyPS"}};
+        for (const auto& [shader, name] : pixels) fragment(name, *shader);
+        changes = std::async(std::launch::async, [device = d.device, text = source] { return pixel(device.Get(), text.c_str(), "changePS"); });
         for (int i = 0; i < 4; ++i) {
             D3D11_SAMPLER_DESC desc{};
             desc.AddressU = desc.AddressV = desc.AddressW = i & 1 ? D3D11_TEXTURE_ADDRESS_WRAP : D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -689,12 +390,30 @@ public:
     Painter(const Painter&) = delete;
     Painter& operator=(const Painter&) = delete;
 
-    /// Draws a frame and returns its picture, whose first row is the bottom one.
-    const Image& draw(Canvas& canvas, Shaders& shaders, const MDLayers& frame, int w, int h) {
+    /// Puts both pictures into the target that is set while one preset changes to another.
+    void present(const Image& older, const Image& newer, const MDLayers& frame) {
+        const auto& numbers = frame.effectNumbers;
+        if (changes.valid()) changePixel = changes.get();
+        set({0, frame.progress, 0, 0, numbers[0], numbers[1], numbers[2], float(frame.effect)});
+        bind(older, smooth[0]);
+        bind(newer, smooth[0], 1);
+        blending(-1);
+        quad(changePixel);
+        unbind();
+    }
+    using LayerPainter::present;
+
+    /// Draws a frame and returns its picture, whose first row is the bottom one. `before`: of the preset on screen, whose last picture
+    /// this one continues.
+    const Image& draw(Canvas& canvas, Shaders& shaders, const MDLayers& frame, int w, int h, const Canvas* before) {
         const int count = blurs(shaders.stages, frame);
         ctx->RSSetState(raster.Get());
         canvas.resize(d, w, h);
         prepare(shaders);
+        if (before && before->turned.width == w && before->turned.height == h) {
+            turn(before->shown(), canvas.turned);
+            turn(canvas.turned, canvas.pictures[canvas.last]);
+        }
         const auto& next = canvas.pictures[1 - canvas.last];
         if (canvas.started && frame.vectorCount) drawVectors(canvas, frame);
         turn(canvas.pictures[canvas.last], canvas.turned);
@@ -718,15 +437,7 @@ public:
         }
         canvas.last = 1 - canvas.last;
         canvas.started = true;
-        return canvas.pictures[1 - canvas.last];
-    }
-    /// Puts a picture into the target that is set, whose first row is the top one.
-    void present(const Image& result, float share) {
-        set({0, share});
-        bind(result, sharp[1]);
-        blending(share < 1 ? int(MD_LAYER_MIX) : -1);
-        quad(showPixel);
-        unbind();
+        return canvas.shown();
     }
 };
 }

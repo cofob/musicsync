@@ -64,6 +64,31 @@ func isSpaced(_ ids: [String]) -> Bool {
     }
 }
 
+@Suite struct IndexTests {
+    @Test func indexServesManyCatalogs() {
+        let tracks = library(starred: ["a2-b1-5", "a4-b0-1"], plays: ["a2-b1-3": 4, "a0-b2-2": 9])
+        let index = TrackIndex(tracks.reversed())
+        for history in [[], [play("a0-b0-0", day), play("a3-b1-2", 3 * day), play("gone", day)]] {
+            let kept = Catalog(index: index, history: history, now: now), new = Catalog(tracks: tracks, history: history, now: now)
+            #expect(kept.madeForYou(day: "d", size: 15) == new.madeForYou(day: "d", size: 15))
+            #expect(kept.discover(day: "d") == new.discover(day: "d"))
+            #expect(kept.radio(seeds: ["a0-b0-0"], count: 30, seed: 1) == new.radio(seeds: ["a0-b0-0"], count: 30, seed: 1))
+            #expect(!kept.madeForYou(day: "d").contains { $0.trackIds.contains("gone") })
+        }
+    }
+
+    @Test func cappedStopsAtItsLimit() {
+        let catalog = Catalog(tracks: library(), now: now)
+        for strict in [false, true] {
+            let all = catalog.capped(catalog.ids, size: 15, limit: .max, strict: strict)
+            #expect(all.count == (strict ? 18 : 144))  // 3 of each artist
+            for limit in [0, 1, 17, 18, 19, 60, 144, 200] {
+                #expect(catalog.capped(catalog.ids, size: 15, limit: limit, strict: strict) == Array(all.prefix(limit)))
+            }
+        }
+    }
+}
+
 @Suite struct SimilarityTests {
     @Test func signalsAddUp() {
         let tracks = library()

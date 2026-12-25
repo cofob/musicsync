@@ -17,7 +17,8 @@ public final class SceneSender {
             func shader(_ source: String, _ stage: ShaderStage, _ version: Int) -> TranslatedShader? {
                 (try? HLSLTranslator.native(source, stage: stage, language: .gles, version: version)) ?? (try? HLSLTranslator.native("", stage: stage, language: .gles))
             }
-            preset = PresetFile.parse(text, name: "", compatibility: .selected)
+            // The packets have no place for the pictures of the other modes. The projector computes those presets itself.
+            preset = PresetFile.parse(text, name: "")
             guard let warp = shader(preset.warp, .warp, preset.warpVersion), let comp = shader(preset.comp, .comp, preset.compVersion) else { return nil }
             (self.warp, self.comp) = (warp, comp)
         }

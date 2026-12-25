@@ -1,6 +1,6 @@
 /// Calls: constructors, user functions, HLSL intrinsics and texture sampling.
 extension MSLGenerator {
-    /// One-argument float functions, HLSL name → MSL name.
+    /// One-argument float functions, HLSL name → name in the code.
     private static let unaryFloat: [String: String] = [
         "sin": "md_sin", "cos": "md_cos", "tan": "md_tan", "asin": "md_asin", "acos": "md_acos", "atan": "md_atan", "sinh": "sinh", "cosh": "cosh",
         "tanh": "tanh", "exp": "md_exp", "exp2": "md_exp2", "log": "md_log", "log2": "md_log2", "log10": "md_log10", "sqrt": "md_sqrt",
@@ -12,18 +12,11 @@ extension MSLGenerator {
     /// show, so it is only there when the argument itself can be infinite.
     private static let withoutInfinity = ["sin": "md_sinOrNone", "cos": "md_cosOrNone", "tan": "md_tanOrNone"]
 
-    /// Per-component functions of several arguments of one common type, HLSL name → MSL name.
+    /// Per-component functions of several arguments of one common type, HLSL name → name in the code.
     private static let componentwise: [String: (args: Int, msl: String)] = [
         "pow": (2, "md_pow"), "atan2": (2, "md_atan2"), "fmod": (2, "md_fmod"), "step": (2, "step"), "min": (2, "min"), "max": (2, "max"),
         "lerp": (3, "mix"), "clamp": (3, "clamp"), "smoothstep": (3, "smoothstep"),
     ]
-
-    /// MSL functions the generated code calls. HLSL lets a variable share a function's name (`float3 max = max(a, b)`);
-    /// MSL does not, so such variables get renamed.
-    static let mslFunctions = Set(unaryFloat.values).union(componentwise.values.map(\.msl)).union([
-        "dot", "cross", "length", "normalize", "distance", "reflect", "refract", "all", "any", "isnan", "isinf", "isfinite",
-        "sin", "cos", "tan", "acos", "asin", "atan2", "exp", "exp2", "log", "log2", "log10", "rsqrt", "round", "fmod", "md_frac", "md_fraction", "md_sinOrNone", "md_cosOrNone", "md_tanOrNone", "md_sqrt", "md_length", "md_inverseLength", "md_pow0", "md_pow2", "md_pow3", "md_pow5", "md_powSigned", "md_div", "md_normalize", "transpose", "determinant", "modf", "frexp", "ldexp", "pow",
-    ])
 
     func call(_ name: String, _ args: [Expr], _ line: Int) throws -> Value {
         var values = try args.map { try expr($0) }
@@ -265,27 +258,6 @@ extension MSLGenerator {
     func sample(_ name: String, _ v: [Value]) throws -> Value {
         guard v.count >= 2, let (texture, sampler) = v[0].texture else { throw HLSLError("first argument must be a sampler") }
         let dims = is3D(texture) ? 3 : 2
-        let coords = "xyz".prefix(dims)
-        let f4 = HType.vector(.float, 4)
-        let suffix = name.dropFirst(5)
-        if language != .metal {
-            return try nativeSample(texture, sampler, dims, String(suffix), v)
-        }
-        var args: String
-        switch suffix {
-        case "lod", "bias":
-            let t = try convert(v[1], to: f4).code
-            args = "\(t).\(coords), \(suffix == "lod" ? "level" : "bias")(\(t).w)"
-        case "proj":
-            let t = try convert(v[1], to: f4).code
-            args = "\(t).\(coords) / \(t).w"
-        case "grad":
-            guard v.count == 4 else { throw HLSLError("expects 4 arguments") }
-            let t = HType.vector(.float, dims)
-            args = "\(try convert(v[1], to: t).code), gradient\(dims)d(\(try convert(v[2], to: t).code), \(try convert(v[3], to: t).code))"
-        default:
-            args = far(try convert(v[1], to: .vector(.float, dims)).code, texture)
-        }
-        return Value(code: "\(texture).sample(\(sampler), \(args))", type: f4)
+        return try nativeSample(texture, sampler, dims, String(name.dropFirst(5)), v)
     }
 }

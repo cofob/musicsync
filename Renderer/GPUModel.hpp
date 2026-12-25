@@ -319,10 +319,10 @@ inline Plane plane(const Line& l, const float (&v)[2]) {
 /// A plane for the shader (`md_value` in GLESFixed.hpp). The sum counts from the corner of the picture, with 20 bits after the point.
 struct PackedPlane {
     /// Slopes; the sum at the first quad; then the bits of one slope after the point (20), whether they belong to y, whether the plane is
-    /// `split`, a value that is the same everywhere, and the exponent of the last place plus 256.
+    /// `wide`, a value that is the same everywhere, and the exponent of the last place plus 256.
     ///
-    /// A split plane has bits after the point in both slopes: slopes without their point; the start value in 2^18 last places; the block, y in
-    /// the upper half; then the bits after the point of the two slopes (4 and 4).
+    /// A wide plane has more of these bits, or both slopes have some. Its slopes are a mantissa (24), the power of two plus 36 (6), and
+    /// the sign. Then the lower bits of the start value; the block, y in the upper half; and the 12 upper bits of the start value.
     uint32_t words[5];
 };
 template<class Shape> PackedPlane pack(const Shape& t, const Plane& p) {
@@ -335,34 +335,36 @@ template<class Shape> PackedPlane pack(const Shape& t, const Plane& p) {
     };
     const int top = std::max(p.a.m ? p.a.e : Number::none, p.b.m ? p.b.e : Number::none);
     if (top == Number::none) return constant(p.start);
-    // The last place of the sum. The slopes have 13 bits more, and lose the others toward zero.
+    // The last place of the sum. A slope counts with all its bits, or not at all if it is below 2^-13 of that place.
     const int unit = std::max(top - 29, p.start.m ? p.start.e - 41 : Number::none);
-    const auto fixed = [unit](const Number& n) {
-        const int left = n.e - 23 + 13 - unit;
-        return !n.m || left < -31 ? 0 : n.signedBy(left >= 0 ? int64_t(n.m) << left : int64_t(n.m) >> -left);
-    };
-    const int64_t a = fixed(p.a), b = fixed(p.b), start = p.start.m ? p.start.signedBy(shifted(p.start.m, p.start.e - 23 - unit)) : 0;
-    if (!a && !b) return constant(p.start);
+    const auto counts = [unit](const Number& n) { return n.m && n.e >= unit - 13 ? n : Number{}; };
+    const Number x = counts(p.a), y = counts(p.b);
+    if (!x.m && !y.m) return constant(p.start);
     if (unit < -256) return constant({});
     result.words[4] = uint32_t(unit + 256) << 23;
-    if (a & 8191 && b & 8191) {
-        const int restA = 13 - std::min(std::countr_zero(uint64_t(a)), 13), restB = 13 - std::min(std::countr_zero(uint64_t(b)), 13);
-        result.words[0] = uint32_t(a >> (13 - restA));
-        result.words[1] = uint32_t(b >> (13 - restB));
-        result.words[2] = uint32_t(p.start.signedBy(p.start.m));
+    const int64_t start = p.start.m ? p.start.signedBy(shifted(p.start.m, p.start.e - 23 - unit)) : 0;
+    const auto rest = [unit](const Number& n) { return n.m ? std::max(0, 23 + unit - n.e - std::countr_zero(uint32_t(n.m))) : 0; };
+    if (const int restX = rest(x), restY = rest(y); (restX && restY) || std::max(restX, restY) > 20) {
+        const auto packed = [unit](const Number& n) { return n.m ? uint32_t(n.negative) << 31 | uint32_t(n.e - 23 - unit + 36) << 24 | uint32_t(n.m) : 0; };
+        result.words[0] = packed(x);
+        result.words[1] = packed(y);
+        result.words[2] = uint32_t(start);
         result.words[3] = uint32_t(t.blockY) << 16 | uint32_t(t.blockX);
-        result.words[4] |= 1u << 21 | uint32_t(restB) << 4 | uint32_t(restA);
+        result.words[4] |= 1u << 21 | (uint32_t(uint64_t(start) >> 32) & 4095);
         return result;
     }
+    const auto fixed = [unit](const Number& n) { return n.m ? n.signedBy(shifted(n.m, n.e - 23 - unit + 20)) : 0; };
     const auto half = [](int64_t n) {
-        const int64_t size = (n < 0 ? -n : n) >> 17 << 16;
+        const int64_t size = (n < 0 ? -n : n) >> 24 << 23;
         return n < 0 ? -size : size;
     };
-    const int64_t sum = a * (1 - t.blockX) + b * (1 - t.blockY) - half(a) - half(b);
-    const uint32_t restA = uint32_t(a & 8191) << 7, restB = uint32_t(b & 8191) << 7;
-    result.words[0] = uint32_t(a >> 13);
-    result.words[1] = uint32_t(b >> 13);
-    const uint64_t whole = (uint64_t(sum) << 7) + (uint64_t(start) << 20);
+    const int64_t a = fixed(x), b = fixed(y);
+    const uint32_t restA = uint32_t(a & 0xfffff), restB = uint32_t(b & 0xfffff);
+    result.words[0] = uint32_t(a >> 20);
+    result.words[1] = uint32_t(b >> 20);
+    // Parts of the sum can need more than 64 bits, but the sum does not.
+    const uint64_t whole = uint64_t(a) * uint64_t(1 - int64_t(t.blockX)) + uint64_t(b) * uint64_t(1 - int64_t(t.blockY)) - uint64_t(half(a)) - uint64_t(half(b))
+        + (uint64_t(start) << 20);
     result.words[2] = uint32_t(whole);
     result.words[3] = uint32_t(whole >> 32);
     result.words[4] |= (restB ? restB : restA) | uint32_t(restB != 0) << 20;
@@ -372,17 +374,20 @@ template<class Shape> PackedPlane pack(const Shape& t, const Plane& p) {
 inline float value(const PackedPlane& p, int x, int y) {
     float result;
     if (p.words[4] >> 22 & 1) { std::memcpy(&result, &p.words[2], 4); return result; }
-    const int64_t a = int32_t(p.words[0]), b = int32_t(p.words[1]), rest = p.words[4] & 0xfffff;
     int64_t n;
     if (p.words[4] >> 21 & 1) {
-        const int restA = int(rest & 15), restB = int(rest >> 4);
-        const auto half = [](int64_t slope, int rest) {
-            const int64_t size = (slope < 0 ? -slope : slope) >> rest >> 4 << 3;
-            return slope < 0 ? -size : size;
+        // Each product is rounded down.
+        const auto part = [](uint32_t slope, int at, int block) {
+            const int64_t m = slope & 0xffffff, distance = (at | 1) - block;
+            const int move = int(slope >> 24 & 63) - 36;
+            const bool negative = slope >> 31;
+            const int64_t half = shifted(m, move) >> 4 << 3;
+            return shifted(negative ? -m * distance : m * distance, move) + (negative == bool(at & 1) ? -half : half);
         };
-        n = int64_t(int32_t(p.words[2])) * (1 << 18) + (a * ((x & ~1) + 1 - int(p.words[3] & 0xffff)) >> restA) + (b * ((y & ~1) + 1 - int(p.words[3] >> 16)) >> restB)
-            + (x & 1 ? half(a, restA) : -half(a, restA)) + (y & 1 ? half(b, restB) : -half(b, restB));
+        const uint64_t start = uint64_t(p.words[4] & 4095) << 32 | p.words[2];
+        n = (int64_t(start << 20) >> 20) + part(p.words[0], x, int(p.words[3] & 0xffff)) + part(p.words[1], y, int(p.words[3] >> 16));
     } else {
+        const int64_t a = int32_t(p.words[0]), b = int32_t(p.words[1]), rest = p.words[4] & 0xfffff;
         const bool ofY = p.words[4] >> 20 & 1;
         const auto cut = [](int64_t n, bool more) { return (n + (n < 0 ? 15 + more : 0)) & ~int64_t(15); };
         int64_t sum = int64_t(uint64_t(p.words[3]) << 32 | p.words[2]);

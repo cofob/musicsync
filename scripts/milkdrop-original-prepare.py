@@ -22,7 +22,9 @@ def replace(file, old, new):
 
 
 replace("ns-eel2/nseel-compiler.c", b"__floor", b"md_compat_floor")
-replace("ns-eel2/nseel-cfunc.c", b"0x4141f00d", b"1")
+replace("ns-eel2/nseel-cfunc.c", b"0x4141f00d", b"ReferenceSeed(0)")
+replace("ns-eel2/nseel-cfunc.c", b'#include "ns-eel-int.h"', b'#include "ns-eel-int.h"\nextern unsigned int ReferenceSeed(int purpose); // MilkDropOriginal.cpp')
+replace("vis_milk2/plugin.h", b'extern "C" int (*warand)(void);', b'extern "C" int (*warand)(void);\nextern "C" unsigned ReferenceSeed(int purpose); // MilkDropOriginal.cpp')
 replace("vis_milk2/plugin.rc", b'#include "afxres.h"', b'#include <windows.h>\n#define IDC_STATIC -1')
 replace("vis_milk2/plugin.vcxproj", b"<ConfigurationType>DynamicLibrary</ConfigurationType>", b"<ConfigurationType>Application</ConfigurationType>")
 replace("vis_milk2/plugin.vcxproj", b"$(ProgramFiles)\\Winamp\\plugins\\vis_milk2.dll", b"$(OutDir)milkdrop-render.exe")
@@ -45,11 +47,12 @@ replace("vis_milk2/plugin.cpp", b"        LoadRandomPreset(0.0f);\n        m_bIn
 # compared. Only the start of the C generator is set; the original code still draws every number.
 for n, call in enumerate((b'AddNoiseTex(L"noise_lq",', b'AddNoiseTex(L"noise_lq_lite",', b'AddNoiseTex(L"noise_mq",',
                           b'AddNoiseTex(L"noise_hq",', b'AddNoiseVol(L"noisevol_lq",', b'AddNoiseVol(L"noisevol_hq",')):
-    replace("vis_milk2/plugin.cpp", b"if (!" + call, b"srand(%d); if (!" % (100 + n) + call)
-replace("vis_milk2/plugin.cpp", b"if (!PickRandomTexture(prefix, szRootName))", b"srand(500 + rand_slot);\n                        if (!PickRandomTexture(prefix, szRootName))")
-replace("vis_milk2/state.cpp", b"    m_rand_preset = D3DXVECTOR4(", b"    srand(300);\n    m_rand_preset = D3DXVECTOR4(")
-replace("vis_milk2/milkdropfs.cpp", b"m_rand_frame = D3DXVECTOR4(", b"srand(1000+GetFrame()); m_rand_frame = D3DXVECTOR4(")
-replace("vis_milk2/milkdropfs.cpp", b"pMatrixRotationX(&mx, FRAND * 6.28f);", b"srand(100000+GetFrame()*4+i-20); pMatrixRotationX(&mx, FRAND * 6.28f);")
+    replace("vis_milk2/plugin.cpp", b"if (!" + call, b"srand(ReferenceSeed(%d)); if (!" % (100 + n) + call)
+replace("vis_milk2/plugin.cpp", b"if (!PickRandomTexture(prefix, szRootName))", b"srand(ReferenceSeed(500 + rand_slot));\n                        if (!PickRandomTexture(prefix, szRootName))")
+replace("vis_milk2/plugin.cpp", b"    int mixtype = 1 + (warand()%3);", b"    srand(ReferenceSeed(400));\n    int mixtype = 1 + (warand()%3);")
+replace("vis_milk2/state.cpp", b"    m_rand_preset = D3DXVECTOR4(", b"    srand(ReferenceSeed(300));\n    m_rand_preset = D3DXVECTOR4(")
+replace("vis_milk2/milkdropfs.cpp", b"m_rand_frame = D3DXVECTOR4(", b"srand(ReferenceSeed(1000+GetFrame())); m_rand_frame = D3DXVECTOR4(")
+replace("vis_milk2/milkdropfs.cpp", b"pMatrixRotationX(&mx, FRAND * 6.28f);", b"srand(ReferenceSeed(100000+GetFrame()*4+i-20)); pMatrixRotationX(&mx, FRAND * 6.28f);")
 # The first preset loads before any frame is timed, and its init code reads `fps`. The host runs at 60.
 replace("vis_milk2/pluginshell.cpp", b"m_fps = 30;\n\tm_hWndWinamp", b"m_fps = 60;\n\tm_hWndWinamp")
 shutil.copyfile(Path(__file__).resolve().parents[1] / "Renderer/Tests/MilkDropOriginal.cpp", plugin / "MilkDropOriginal.cpp")

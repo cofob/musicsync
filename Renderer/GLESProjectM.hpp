@@ -53,6 +53,8 @@ struct Canvas {
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
     ~Canvas() { if (warped[0]) glDeleteFramebuffers(2, warped); }
+    /// The picture of the last frame.
+    const Surface& shown() const { return pictures[1 - last]; }
     void resize(int w, int h) {
         if (turned.width == w && turned.height == h) return;
         for (auto& p : pictures) p.initialize(w, h);
@@ -295,12 +297,28 @@ void main() {
 inline constexpr char showFS[] = R"(#version 300 es
 precision highp float;
 uniform highp sampler2D image;
-uniform float share;
 out vec4 color;
 void main() {
     ivec2 at = ivec2(gl_FragCoord.xy);
     at.y = textureSize(image, 0).y - 1 - at.y;
-    color = vec4(texelFetch(image, at, 0).rgb, share);
+    color = vec4(texelFetch(image, at, 0).rgb, 1.);
+})";
+/// Two of them. `effectSource` is between the parts.
+inline constexpr char changeFS[] = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D image, second;
+uniform int effect;
+// The progress, then those of the effect.
+uniform vec4 numbers;
+out vec4 color;
+vec3 older(vec2 at) { return textureLod(image, at, 0.).rgb; }
+vec3 newer(vec2 at) { return textureLod(second, at, 0.).rgb; }
+)";
+inline constexpr char changeEnd[] = R"(
+void main() {
+    vec2 size = vec2(textureSize(image, 0));
+    color = vec4(change(vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), size, effect, numbers.x, numbers.yzw), 1.);
 })";
 inline constexpr char showVS[] = R"(#version 300 es
 void main() { gl_Position = vec4(vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2. - 1., 0., 1.); })";
@@ -360,10 +378,90 @@ struct Shaders {
     int blurs(const MDLayers& frame) const { return milk::projectm::blurs(stages, frame); }
 };
 
+inline GLuint link(const std::string& vertex, const std::string& fragment) {
+    const GLuint program = glCreateProgram();
+    std::string message;
+    const auto add = [&](GLenum type, const char* source) {
+        const GLuint shader = glCreateShader(type);
+        glShaderSource(shader, 1, &source, nullptr);
+        glCompileShader(shader);
+        GLint ok = 0;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[1024]{};
+            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+            message += log;
+        }
+        glAttachShader(program, shader);
+        glDeleteShader(shader);
+    };
+    add(GL_VERTEX_SHADER, vertex.c_str());
+    add(GL_FRAGMENT_SHADER, fragment.c_str());
+    glLinkProgram(program);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        glDeleteProgram(program);
+        fail("Pass: " + message);
+    }
+    return program;
+}
+/// Puts a picture into the bound framebuffer, whose first row is the top one.
+class Presenter {
+    GLuint show = link(showVS, showFS), change, samplers[2]{}, array = 0;
+
+    void bind(GLuint picture, GLint filter, int place = 0) const {
+        glActiveTexture(GL_TEXTURE0 + place);
+        glBindTexture(GL_TEXTURE_2D, picture);
+        glBindSampler(place, samplers[filter == GL_LINEAR]);
+    }
+    void cover() const {
+        glDisable(GL_BLEND);
+        glBindVertexArray(array);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+    }
+public:
+    /// `changes`: two presets can be on screen.
+    explicit Presenter(bool changes) : change(changes ? link(showVS, std::string(changeFS) + effectSource + changeEnd) : 0) {
+        glGenSamplers(2, samplers);
+        for (int i = 0; i < 2; ++i) {
+            for (const GLenum filter : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glSamplerParameteri(samplers[i], filter, i ? GL_LINEAR : GL_NEAREST);
+            for (const GLenum side : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glSamplerParameteri(samplers[i], side, GL_CLAMP_TO_EDGE);
+        }
+        glGenVertexArrays(1, &array);
+    }
+    Presenter(const Presenter&) = delete;
+    Presenter& operator=(const Presenter&) = delete;
+    ~Presenter() {
+        glDeleteProgram(show);
+        glDeleteProgram(change);
+        glDeleteSamplers(2, samplers);
+        glDeleteVertexArrays(1, &array);
+    }
+    void draw(GLuint picture) const {
+        glUseProgram(show);
+        bind(picture, GL_NEAREST);
+        cover();
+    }
+    /// Both pictures while one preset changes to another.
+    void draw(GLuint older, GLuint newer, const MDLayers& frame) const {
+        const auto at = [this](const char* name) { return glGetUniformLocation(change, name); };
+        const auto& n = frame.effectNumbers;
+        glUseProgram(change);
+        glUniform1i(at("second"), 1);
+        glUniform1i(at("effect"), frame.effect);
+        glUniform4f(at("numbers"), frame.progress, n[0], n[1], n[2]);
+        bind(newer, GL_LINEAR, 1);
+        bind(older, GL_LINEAR);
+        cover();
+    }
+};
+
 class Painter {
     GLuint noises[MD_LAYER_NOISES]{}, blank = 0;
     bool reference;
-    GLuint copy, warp, vectors, plain, picture, across, down, multiply, show;
+    GLuint copy, warp, vectors, plain, picture, across, down, multiply;
     /// Smooth and repeating or not, and exact.
     GLuint smooth[2]{}, sharp[2]{};
     enum { quad, mesh, lines, layers, grid, arrays };
@@ -372,34 +470,6 @@ class Painter {
     // Of the interface: the first row is y = -1 in some draws of projectM and y = 1 in others.
     static constexpr GLfloat same[16]{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}, turned[16]{1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,0,0,1};
 
-    static GLuint link(const std::string& vertex, const std::string& fragment) {
-        const GLuint program = glCreateProgram();
-        std::string message;
-        const auto add = [&](GLenum type, const char* source) {
-            const GLuint shader = glCreateShader(type);
-            glShaderSource(shader, 1, &source, nullptr);
-            glCompileShader(shader);
-            GLint ok = 0;
-            glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-            if (!ok) {
-                char log[1024]{};
-                glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-                message += log;
-            }
-            glAttachShader(program, shader);
-            glDeleteShader(shader);
-        };
-        add(GL_VERTEX_SHADER, vertex.c_str());
-        add(GL_FRAGMENT_SHADER, fragment.c_str());
-        glLinkProgram(program);
-        GLint ok = 0;
-        glGetProgramiv(program, GL_LINK_STATUS, &ok);
-        if (!ok) {
-            glDeleteProgram(program);
-            fail("projectM pass: " + message);
-        }
-        return program;
-    }
     static GLint at(GLuint program, const char* name) { return glGetUniformLocation(program, name); }
     void layout(int array, int stride, std::initializer_list<std::pair<int, int>> attributes) {
         glBindVertexArray(vaos[array]);
@@ -613,7 +683,6 @@ public:
         across = link(start + blurVS, start + blurAcrossFS);
         down = link(start + blurVS, start + blurDownFS);
         multiply = link(showVS, imageFS);
-        show = link(showVS, showFS);
         const auto sampler = [](GLint filter, GLint wrap) {
             GLuint id = 0;
             glGenSamplers(1, &id);
@@ -653,7 +722,7 @@ public:
     Painter(const Painter&) = delete;
     Painter& operator=(const Painter&) = delete;
     ~Painter() {
-        for (const GLuint program : {copy, warp, vectors, plain, picture, across, down, multiply, show}) glDeleteProgram(program);
+        for (const GLuint program : {copy, warp, vectors, plain, picture, across, down, multiply}) glDeleteProgram(program);
         glDeleteSamplers(2, smooth);
         glDeleteSamplers(2, sharp);
         glDeleteVertexArrays(arrays, vaos);
@@ -664,8 +733,9 @@ public:
         glDeleteTextures(MD_LAYER_NOISES, noises);
     }
 
-    /// Draws a frame and returns its picture, whose first row is the bottom one.
-    const Surface& draw(Canvas& canvas, Shaders& own, const MDLayers& frame, int w, int h) {
+    /// Draws a frame and returns its picture, whose first row is the bottom one. `before`: of the preset on screen, whose last picture
+    /// this one continues.
+    const Surface& draw(Canvas& canvas, Shaders& own, const MDLayers& frame, int w, int h, const Canvas* before) {
         const int blurs = own.blurs(frame);
         glDisable(GL_CULL_FACE);
         glDisable(GL_DEPTH_TEST);
@@ -675,6 +745,10 @@ public:
         glBlendEquation(GL_FUNC_ADD);
         canvas.resize(w, h);
         prepare(own);
+        if (before && before->turned.width == w && before->turned.height == h) {
+            turn(before->shown(), canvas.turned);
+            turn(canvas.turned, canvas.pictures[canvas.last]);
+        }
         auto& next = canvas.pictures[1 - canvas.last];
         if (canvas.started && frame.vectorCount) drawVectors(canvas, frame);
         turn(canvas.pictures[canvas.last], canvas.turned);
@@ -702,19 +776,7 @@ public:
         }
         canvas.last = 1 - canvas.last;
         canvas.started = true;
-        return canvas.pictures[1 - canvas.last];
-    }
-    /// Puts a picture into the bound framebuffer, whose first row is the top one.
-    void present(const Surface& result, float share) {
-        glUseProgram(show);
-        bind(result.texture, sharp[1]);
-        glUniform1f(at(show, "share"), share);
-        if (share < 1) blending(MD_LAYER_MIX);
-        else glDisable(GL_BLEND);
-        glBindVertexArray(vaos[quad]);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-        glDisable(GL_BLEND);
-        glBindVertexArray(0);
+        return canvas.shown();
     }
 };
 }

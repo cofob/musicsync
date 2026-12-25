@@ -30,7 +30,7 @@ enum MotionVectors {
             for col in 0..<nx {
                 let x = (Float(col) + 0.25) / (Float(nx) + fx + 0.25 - 1) + dx
                 guard x > 0.0001, x < 0.9999 else { continue }
-                let to = source(mesh, x, y, half: 0.5 / size)
+                let to = source(mesh, x, y, pixels: frame.pixels)
                 var mx = (to.x - x) * length, my = (to.y - y) * length
                 let distance = (mx * mx + my * my).squareRoot()
                 // At least a pixel long, in the direction of the motion when there is any. Where the mesh has no
@@ -49,14 +49,14 @@ enum MotionVectors {
         batch.draw(.line, from: start, additive: false)
     }
 
-    /// MilkDrop's `ReversePropagatePoint`: the mesh's warped uv at (x, y), bilinear, v turned to y. `half`: a texel's
-    /// half, which the original's mesh includes.
-    private static func source(_ mesh: WarpMesh, _ x: Float, _ y: Float, half: SIMD2<Float>) -> SIMD2<Float> {
+    /// MilkDrop's `ReversePropagatePoint`: the mesh's warped uv at (x, y), bilinear, v turned to y. The
+    /// original's mesh includes half a pixel.
+    private static func source(_ mesh: WarpMesh, _ x: Float, _ y: Float, pixels: SIMD2<Int>) -> SIMD2<Float> {
         let (w, h) = (mesh.size.x, mesh.size.y)
         let row = Int(y * Float(h)), fy = y * Float(h) - Float(row)
         let col = Int(x * Float(w)), fx = x * Float(w) - Float(col)
         let stride = w + 1
-        func uv(_ r: Int, _ c: Int) -> SIMD2<Float> { mesh.uvs[min(r * stride + c, mesh.uvs.count - 1)] + half }
+        func uv(_ r: Int, _ c: Int) -> SIMD2<Float> { mesh.place(min(r * stride + c, mesh.uvs.count - 1), pixels) }
         var s = uv(row, col) * (1 - fx) * (1 - fy)
         s += uv(row, col + 1) * fx * (1 - fy)
         s += uv(row + 1, col) * (1 - fx) * fy

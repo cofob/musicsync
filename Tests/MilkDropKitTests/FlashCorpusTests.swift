@@ -9,8 +9,6 @@ import Testing
 struct FlashCorpusTests {
     @Test func reportsFlashingPresets() async throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        let queue = try #require(device.makeCommandQueue())
-        let noise = Noise.makeTextures(device: device, queue: queue)
         let limit = ProcessInfo.processInfo.environment["MILKDROP_FLASH_LIMIT"].flatMap(Int.init) ?? .max
         let stride = ProcessInfo.processInfo.environment["MILKDROP_FLASH_STRIDE"].flatMap(Int.init) ?? 1  // every nth preset
         let all = PresetLibrary(folders: []).entries.values.sorted { $0.name < $1.name }
@@ -21,8 +19,8 @@ struct FlashCorpusTests {
             func add() {
                 guard let entry = next.next() else { return }
                 group.addTask {
-                    guard let compiled = try? await CompiledPreset.compile(PresetFile.load(entry.url), device: device, screenFormat: MilkDropController.screenFormat),
-                          let measure = try? PresetMeasurer.measure(compiled, device: device, noise: noise) else { return nil }
+                    guard let compiled = try? await CompiledPreset.compile(PresetFile.load(entry.url), device: device),
+                          let measure = try? PresetMeasurer.measure(compiled, device: device) else { return nil }
                     return (entry.name, measure)
                 }
             }

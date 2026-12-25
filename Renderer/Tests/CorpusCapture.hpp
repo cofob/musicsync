@@ -21,9 +21,12 @@ inline void telemetryHeader(std::ostream& out) {
 }
 
 struct Input {
-    // previous: shown for the first `lead` frames, as another preset in the app.
-    fs::path preset, out, previous;
-    static constexpr int lead = 120;
+    // previous: shown for the first `lead` frames, as another preset in the app. Then `preset` blends in for `blend` seconds.
+    // next: replaces `preset` in the same way `gap` frames later, also before its blend ends.
+    fs::path preset, out, previous, next;
+    uint32_t seed = 1;
+    int lead = 120, gap = 60;
+    double blend = 2.7;
     std::set<int> keep;
     std::vector<fs::path> textures;
     std::ifstream audio;
@@ -47,6 +50,11 @@ struct Input {
             if (!audio) throw std::runtime_error("Cannot open test PCM");
         }
         if (const char* path = std::getenv("MILKDROP_PREVIOUS")) previous = path;
+        if (const char* text = std::getenv("MILKDROP_SEED")) seed = uint32_t(std::atoi(text));
+        if (const char* text = std::getenv("MILKDROP_LEAD")) lead = std::atoi(text);
+        if (const char* path = std::getenv("MILKDROP_NEXT")) next = path;
+        if (const char* text = std::getenv("MILKDROP_GAP")) gap = std::atoi(text);
+        if (const char* text = std::getenv("MILKDROP_BLEND")) blend = std::atof(text);
         // Where the library does not find OriginalShaders.bin itself.
         if (const char* path = std::getenv("MILKDROP_ORIGINAL_SHADERS")) {
             static std::vector<char> table;

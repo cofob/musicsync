@@ -125,7 +125,7 @@ struct VisualizerSuiteTests {
         var fallbacks: [String] = [], skipped: [String] = []
         var translateMs: Double?, compileMs: Double?, frameMs: Double?
         /// MSL (or the translator's error) of warp and comp, and the HLSL.
-        var msl: [String: String] = [:], hlsl: [String: String] = [:]
+        var glsl: [String: String] = [:], hlsl: [String: String] = [:]
         var measure: PresetMeasure?
     }
 
@@ -149,17 +149,17 @@ struct VisualizerSuiteTests {
             result.hlsl = ["warp": preset.warp, "comp": preset.comp]
             var start = Date()
             for (name, hlsl, stage) in [("warp", preset.warp, ShaderStage.warp), ("comp", preset.comp, .comp)] where !hlsl.isEmpty {
-                do { result.msl[name] = try HLSLTranslator.translate(hlsl, stage: stage).source } catch { result.msl[name] = "translation failed: \(error)" }
+                do { result.glsl[name] = try HLSLTranslator.native(hlsl, stage: stage, language: .gles).source } catch { result.glsl[name] = "translation failed: \(error)" }
             }
             result.translateMs = Date().timeIntervalSince(start) * 1000
             start = Date()
-            let compiled = try await CompiledPreset.compile(preset, device: device, screenFormat: MilkDropController.screenFormat)
+            let compiled = try await CompiledPreset.compile(preset, device: device, textureFolders: [textures])
             result.compileMs = Date().timeIntervalSince(start) * 1000
             result.fallbacks = compiled.fallbacks
-            let (frames, ms) = try ParityTests.renderFrames(compiled, device: device, keep: Self.frames, format: MilkDropController.screenFormat, textures: [textures])
+            let (frames, ms) = try ParityTests.renderFrames(compiled, device: device, keep: Self.frames, format: MilkDropController.screenFormat)
             result.frameMs = ms
             for (f, bytes) in frames { ParityTests.savePNG(bytes, to: folder(out, item).appendingPathComponent("native-\(f).png")) }
-            result.measure = try? PresetMeasurer.measure(compiled, device: device, noise: nil)
+            result.measure = try? PresetMeasurer.measure(compiled, device: device)
         } catch { result.error = "\(error)" }
         return result
     }
@@ -270,7 +270,7 @@ struct VisualizerSuiteTests {
         -> (frames: [Int: [UInt8]], result: ButterchurnRun) {
         do {
             let preset = try PresetFile.load(item.file)
-            let milk = ParityTests.referenceMilk(String(decoding: try Data(contentsOf: item.file), as: UTF8.self), preset)
+            let milk = HLSLPrinter.referenceMilk(String(decoding: try Data(contentsOf: item.file), as: UTF8.self), preset)
             let ref = reference
             let frames = try await withTimeout(timeout) { try await ref.render(milk, width: ParityTests.size.w, height: ParityTests.size.h, frames: keep.max()!, keep: keep) }
             return (frames, ButterchurnRun(failure: ref.failure, notes: ref.notes))
@@ -354,7 +354,7 @@ struct VisualizerSuiteTests {
             "milk": (try? String(contentsOf: item.file, encoding: .utf8)) ?? String(decoding: (try? Data(contentsOf: item.file)) ?? Data(), as: UTF8.self),
             "projectM log": projectM.log,
         ]
-        for (k, v) in native.msl { debug["MSL \(k)"] = v }
+        for (k, v) in native.glsl { debug["GLSL \(k)"] = v }
         for (k, v) in native.hlsl where !v.isEmpty { debug["HLSL \(k)"] = v }
         for (k, v) in butterchurn.notes where !v.isEmpty { debug["butterchurn \(k)"] = v }
         return Entry(id: item.id, name: item.name, pack: item.pack, category: item.category, relative: item.relative, known: item.known,
@@ -379,8 +379,8 @@ struct VisualizerSuiteTests {
         defer { try? FileManager.default.removeItem(at: tmp) }
         async let pm = runProjectM(tool, item.file, keep: keep, textures: textures, into: tmp)
         async let native: [Int: [UInt8]] = Task.detached {
-            let compiled = try await CompiledPreset.compile(try PresetFile.load(item.file), device: device, screenFormat: .rgba8Unorm)
-            return try ParityTests.renderFrames(compiled, device: device, keep: keep, textures: [textures]).frames
+            let compiled = try await CompiledPreset.compile(try PresetFile.load(item.file), device: device, textureFolders: [textures])
+            return try ParityTests.renderFrames(compiled, device: device, keep: keep).frames
         }.value
         let theirs = await butterchurn(item, reference: &reference, textures: textures, keep: keep).frames
         _ = await pm

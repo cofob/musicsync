@@ -1,25 +1,12 @@
-import Metal
 @testable import MilkDropKit
 import Testing
 
 @Suite struct FixedShadersTests {
-    @Test func compilesAndBlurs() throws {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return }
-        let library = try FixedShaders.library(device: device, extra: [])
-        let blur = try #require(Blur(device: device, library: library, size: SIMD2(320, 200)))
-        let source = try #require(Targets.texture(device, SIMD2(320, 200)))
-        let buffer = try #require(queue.makeCommandBuffer())
-        let (mins, maxs) = Blur.ranges([:])
-        blur.encode(buffer, source: source, count: 3, mins: mins, maxs: maxs, edgeDarken: 0.25)
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        #expect(buffer.status == .completed)
-        #expect(blur.textures.map(\.width) == [80, 32, 16])
-    }
-
     @Test func blurRangesStayApart() {
         let (mins, maxs) = Blur.ranges(["blur1_min": 0.5, "blur1_max": 0.5])
-        #expect(maxs.x - mins.x >= 0 && mins.x == 0.45)
+        #expect(maxs.x == mins.x && mins.x == 0.45)  // as in the original, both ends get the lower one
+        // The original rounds each step to 32 bits. With 64 bits the last one differs, and six presets of the corpus show it.
+        #expect(Blur.ranges(["blur1_min": 0.01, "blur1_max": 0.03]).mins.x.bitPattern == 0xbcf5c290)
     }
 
     @Test func noiseSizes() {
@@ -28,7 +15,7 @@ import Testing
     }
 
     @Test func blendPatternSharesAreInRange() {
-        let pattern = BlendPattern(width: 8, height: 6, aspect: SIMD2(1, 0.75))
+        let pattern = BlendPattern(width: 8, height: 6, aspect: SIMD2(1, 0.75), random: CRandom(seed: 1))
         #expect((0..<63).allSatisfy { (0...1).contains(pattern.newShare($0, progress: 0.5)) })
     }
 }

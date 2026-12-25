@@ -1,6 +1,4 @@
-#if !canImport(Metal)
 import MilkDropABI
-#endif
 import Foundation
 import Testing
 @testable import MilkDropKit
@@ -56,8 +54,9 @@ import Testing
                  d.offset.x.bitPattern, d.offset.y.bitPattern, d.pointSize.bitPattern]
             }
         }
-        return raw(f.mesh.uvs) + raw(f.mesh.alphas) + (f.warps + f.comps).flatMap { p in
-            raw([p.uniforms]) + [p.old ? 1 : 0, p.wrap ? 1 : 0, p.last ? 1 : 0, p.corners?.fixed == true ? 1 : 0] + raw(p.corners?.colors ?? [])
+        // Without a second pass nobody needs the shares.
+        return raw(f.mesh.uvs) + (f.blends ? raw(f.mesh.alphas) : []) + (f.warps + f.comps).flatMap { p in
+            raw([p.uniforms]) + [p.old ? 1 : 0, UInt32(p.cover.rawValue), p.wrap ? 1 : 0, p.last ? 1 : 0, p.corners?.fixed == true ? 1 : 0] + raw(p.corners?.colors ?? [])
         } + f.blurs.flatMap { [$0.scale.bitPattern, $0.bias.bitPattern, $0.edge.bitPattern] } + batch(f.vectors) + batch(SceneFrame.Batch(f.pieces + [f.geometry]))
             + f.titles.flatMap { raw($0.points) + [$0.opacity.bitPattern, $0.feedback ? 1 : 0] }
     }
@@ -92,7 +91,7 @@ import Testing
         let engine = try Self.engine()
         var blended = false, titled = false
         for i in 0..<40 {
-            if i == 10 { try engine.show(Shaders("[preset00]\nper_frame_1=zoom=0.98;wave_r=0/0;\n"), blend: 0.4) }
+            if i == 10 { try engine.show(Shaders(TransitionTests.preset("per_frame_1=zoom=0.98;wave_r=0/0;", comp: TransitionTests.shader)), blend: 0.4) }
             if i == 20 { engine.announcement = (engine.time, 0.3) }
             let frame = try #require(Self.frame(engine, i))
             for compress in [true, false] {
@@ -109,8 +108,8 @@ import Testing
     /// Fails when the layout changes. Raise `SceneCodec.version` then, so that an older projector refuses the mode.
     @Test func layoutBelongsToTheVersion() throws {
         let packet = try Self.encode(Self.first(), compress: false)
-        #expect(SceneCodec.version == 4)
-        #expect(packet.count == 44304)
+        #expect(SceneCodec.version == 5)
+        #expect(packet.count == 44305)
     }
 
     @Test func headerNamesPresetsAndCaption() throws {
@@ -208,17 +207,19 @@ import Testing
         #expect(batch.draws.map(\.count) == [6, 6])
     }
 
-    #if !canImport(Metal)
     @Test func senderSkipsTheOldPresetAfterABlend() throws {
-        let sender = SceneSender(), pcm = [Float](repeating: 0.1, count: 4096)
-        #expect(sender.show(Self.text, id: 5, blend: 0))
-        #expect(sender.show(Self.text, id: 6, blend: 0.2))
-        var old: [UInt64] = []
-        for i in 0..<20 {
-            guard case .packet(let bytes) = sender.render(pcm, width: 426, height: 240, sampleRate: 48000, now: 1 + Double(i) / 30) else { Issue.record("no packet"); return }
-            old.append(bytes.withUnsafeBytes { SceneCodec.header($0)!.old })
+        let pcm = [Float](repeating: 0.1, count: 4096), shader = TransitionTests.preset("", comp: TransitionTests.shader)
+        // Without shaders the numbers do the whole blend, and one pass is enough.
+        for (text, first) in [(shader, 5 as UInt64), (Self.text, 0)] {
+            let sender = SceneSender()
+            #expect(sender.show(Self.text, id: 5, blend: 0))
+            #expect(sender.show(text, id: 6, blend: 0.2))
+            var old: [UInt64] = []
+            for i in 0..<20 {
+                guard case .packet(let bytes) = sender.render(pcm, width: 426, height: 240, sampleRate: 48000, now: 1 + Double(i) / 30) else { Issue.record("no packet"); return }
+                old.append(bytes.withUnsafeBytes { SceneCodec.header($0)!.old })
+            }
+            #expect(old.first == first && old.last == 0)
         }
-        #expect(old.first == 5 && old.last == 0)
     }
-    #endif
 }

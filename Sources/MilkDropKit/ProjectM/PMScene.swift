@@ -5,12 +5,10 @@ import WASILibc
 #else
 import Foundation
 #endif
-#if !canImport(Metal)
 import MilkDropABI
-#endif
 
 /// A preset that is ready to show in projectM's mode.
-final class PMPrepared: Sendable {
+final class PMPrepared: LayerPreset {
     let file: PMFile
     /// Which stages have a shader on the GPU. Without one, the warp and the composite are the fixed ones.
     let hasWarp: Bool, hasComp: Bool
@@ -40,24 +38,30 @@ final class PMPrepared: Sendable {
         }
         drawsBefore = draws
     }
+
+    func scene(budget: EELBudget, random: @escaping () -> Double, referenceFPS: Double?) -> any LayerScene {
+        PMScene(budget: budget, random: random, referenceFPS: referenceFPS)
+    }
 }
 
-/// The frames of projectM: its clock, its sound and one or two presets. `SceneSimulation` does the same for the original.
-final class PMScene {
+/// The frames of projectM.
+final class PMScene: LayerScene {
     private struct Shown {
         let preset: PMPreset
-        /// The sum of the clock's seconds at its start.
+        /// The clock at its start.
         let start: Double
+        /// Where its colors start.
+        let hues: [Float]
     }
 
     private let budget: EELBudget, random: () -> Double
     private var audio = PMAudio()
-    private var current: Shown?, previous: Shown?
-    private var blend = 0.0
+    private var current: Shown?
+    /// The preset that goes away, the way it does so, and how long that takes.
+    private var previous: Shown?, effect: PMEffect?, duration = 0.0
     private var frame = 0, last: Double?, seconds = 0.0
     /// Of a comparison with projectM: the time is that of the frame's number.
     private let referenceFPS: Double?
-    private let hues: [Float]
     /// The random numbers of the shaders.
     private let shaderRandom: () -> Float
 
@@ -71,51 +75,64 @@ final class PMScene {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Float(Double(state >> 11) * 0x1p-53)
         }
-        // In a comparison, the first numbers of the generator of the C++ library, of which its distribution drops the last bit.
-        let next = referenceFPS == nil ? random : RandomStreams.mersenneTwister(1)
-        hues = [64841, 53751, 42661, 31571].map { (most: UInt32) in Float(UInt32((next() * 4_294_967_295).rounded()) >> 1 % most) * 0.01 }
     }
 
-    private func context(_ size: SIMD2<Int>, _ shown: Double, fps: Double, length: Double) -> PMContext {
+    /// Whole numbers of 32 bits. A comparison has the first ones of the generator of the C++ library with this seed.
+    private func numbers(_ count: Int, seed: Int) -> [UInt32] {
+        let next = referenceFPS == nil ? random : RandomStreams.mersenneTwister(UInt32(seed))
+        return (0..<count).map { _ in UInt32((next() * 4_294_967_295).rounded()) }
+    }
+
+    /// The time in the frame to come, for what lasts.
+    private var clock: Double { referenceFPS.map { Double(frame + 1) / $0 } ?? seconds }
+
+    /// `isFirst`: for the first code of a preset, which runs before its first frame.
+    private func context(_ size: SIMD2<Int>, fps: Double, length: Double, isFirst: Bool = false) -> PMContext {
         var result = PMContext()
         result.size = size
         result.fps = Float(fps)
         result.frame = frame
-        if let referenceFPS {
-            let time = Double(frame - (shown < 0 ? 1 : 0)) / referenceFPS
-            result.time = Float(time)
-            result.progress = Float((time + 1 / referenceFPS) / 1e6)
-        } else {
-            result.time = Float(seconds)
-            result.progress = Float(min(max(shown, 0) / length, 1))
-        }
+        result.time = Float(referenceFPS.map { Double(isFirst ? frame - 1 : frame) / $0 } ?? seconds)
+        // While two presets are on screen, both see the end of the old one.
+        let now = referenceFPS.map { Double(isFirst ? frame : frame + 1) / $0 } ?? seconds, start = current?.start ?? now
+        result.progress = previous != nil ? 1 : Float(min((now - start) / (referenceFPS == nil ? length : 1e6), 1))
         return result
     }
 
-    /// Throws when the code of the preset has an error.
-    func show(_ prepared: PMPrepared, blend: Double, size: SIMD2<Int>, fps: Double, length: Double) throws {
-        let preset = try PMPreset(prepared, random: random, shaderRandom: shaderRandom, budget: budget, context: context(size, -1, fps: fps, length: length), audio: audio)
+    func show(_ prepared: any LayerPreset, blend: Double, size: SIMD2<Int>, fps: Double, length: Double) throws -> Bool {
+        guard let prepared = prepared as? PMPrepared else { return false }
+        let context = context(size, fps: fps, length: length, isFirst: true)
+        let preset = try PMPreset(prepared, random: random, shaderRandom: shaderRandom, budget: budget, context: context, audio: audio)
         previous = blend > 0 ? current : nil
-        self.blend = blend
-        current = Shown(preset: preset, start: seconds)
+        if previous != nil {
+            // In a comparison the numbers are small, because the rest of a division of large ones depends on the driver.
+            let two = numbers(2, seed: frame).map { Int32(bitPattern: referenceFPS == nil ? $0 : $0 >> 12) }, kinds = PMEffect.Kind.allCases
+            effect = PMEffect(kinds[referenceFPS == nil ? min(Int(random() * Double(kinds.count)), kinds.count - 1) : frame % kinds.count], two[0], two[1])
+            duration = blend
+        }
+        // The distribution of projectM drops the last bit.
+        let hues = zip([64841, 53751, 42661, 31571], numbers(4, seed: 1)).map { (most: UInt32, number) in Float(number >> 1 % most) * 0.01 }
+        current = Shown(preset: preset, start: referenceFPS.map { Double(frame) / $0 } ?? seconds, hues: hues)
+        return true
     }
 
-    #if !canImport(Metal)
-    /// Draws a frame. false: the code of a preset used up the memory. The result tells whether two presets are on screen.
-    func draw(_ output: MDFrame, left: [Float], right: [Float], size: SIMD2<Int>, now: Double, fps: Double, length: Double) -> Bool? {
+    func draw(_ output: MDFrame, _ input: LayerInput) -> Bool? {
         guard let current, let layers = output.layers else { return nil }
-        let step = referenceFPS.map { 1 / $0 } ?? min(max(last.map { now - $0 } ?? 1 / 60, 0), 1)
-        last = now
+        let step = referenceFPS.map { 1 / $0 } ?? min(max(last.map { input.now - $0 } ?? 1 / 60, 0), 1)
+        last = input.now
         seconds += step
-        audio.update(left: left, right: right, seconds: step, frame: frame)
-        let share = previous == nil ? 1 : min((seconds - current.start) / blend, 1)
-        if share >= 1 { previous = nil }
-        for (shown, old) in (previous.map { [($0, true)] } ?? []) + [(current, false)] {
-            let context = context(size, seconds - shown.start, fps: fps, length: length)
-            shown.preset.step(context, audio, hue: hue(context.time)).draw { frame in
+        audio.update(left: input.left, right: input.right, seconds: step, frame: frame)
+        let part = previous == nil ? 1 : (clock - current.start) / duration
+        if part >= 1 { previous = nil }
+        let progress = PMEffect.progress(part), numbers = effect?.numbers(progress) ?? SIMD3()
+        for shown in [current, previous].compactMap(\.self) {
+            let context = context(input.size, fps: input.fps, length: input.length)
+            shown.preset.step(context, audio, hue: hue(context.time, shown.hues)).draw { frame in
                 var frame = frame
-                frame.old = old ? 1 : 0
-                frame.share = Float(share)
+                if let effect, previous != nil {
+                    (frame.old, frame.effect, frame.progress) = (shown.preset === current.preset ? 0 : 1, effect.kind.rawValue, progress)
+                    frame.effectNumbers = (numbers.x, numbers.y, numbers.z)
+                }
                 frame.columns = Int32(context.mesh.x)
                 frame.rows = Int32(context.mesh.y)
                 withUnsafePointer(to: frame) { layers(output.user, $0) }
@@ -124,10 +141,9 @@ final class PMScene {
         frame += 1
         return budget.exhausted ? nil : previous != nil
     }
-    #endif
 
     /// The colors of the corners of the picture. Each channel has the start of another one's phase.
-    private func hue(_ time: Float) -> [SIMD3<Float>] {
+    private func hue(_ time: Float, _ hues: [Float]) -> [SIMD3<Float>] {
         (0..<4).map { i in
             let corner = Float(i), t = time * 30
             var color = SIMD3(0.6 + 0.3 * sinf(t * 0.0143 + 3 + corner * 21 + hues[3]), 0.6 + 0.3 * sinf(t * 0.0107 + 1 + corner * 13 + hues[1]),
@@ -139,7 +155,6 @@ final class PMScene {
     }
 }
 
-#if !canImport(Metal)
 extension PMFrame {
     /// Passes the frame to `use` in the layout of the C interface.
     fileprivate func draw(_ use: (MDLayers) -> Void) {
@@ -158,6 +173,7 @@ extension PMFrame {
                 batch.vertices.withUnsafeBytes { vertices in
                     commands.withUnsafeBufferPointer { commands in
                         var out = MDLayers()
+                        out.mode = Int32(MD_MODE_PROJECTM)
                         out.mesh = mesh.baseAddress
                         out.wrap = wraps ? 1 : 0
                         out.aspect = four(aspect)
@@ -186,4 +202,3 @@ extension PMFrame {
         }
     }
 }
-#endif

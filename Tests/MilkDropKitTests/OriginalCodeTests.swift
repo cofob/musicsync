@@ -58,10 +58,10 @@ import Testing
     }
 
     @Test func allLanguagesGetTheSameOperations() throws {
-        for language in [ShaderLanguage.metal, .d3d, .gles] {
+        for language in [ShaderLanguage.d3d, .gles] {
             let code = try shader("mul r1.xy, t0, c0.x\ntexld r1, r1, s0\nadd r0, r1, c1", language)
             #expect(code.contains("r1.xy = ") && code.contains("r0.xyzw = r1.xyzw + c1.xyzw;"))
-            #expect(code.contains("#ifdef MD_MISSING") == (language != .metal))
+            #expect(code.contains("#ifdef MD_MISSING"))
         }
         #expect(throws: HLSLError.self) { try shader("texld r0, t0, s7") }
     }
@@ -90,6 +90,10 @@ import Testing
         let sums = "mul r1.x, t1.x, c0.x\nadd r0.x, r1.x, c0.y\nadd r0.y, r1.x, c0.z"
         #expect(try code(sums).contains("r0.y = MD_JOIN(s1a, s1b, c0.z);"))
         #expect(try code(sums + "\nfrc r0.z, r1.x").contains("r0.x = r1.x + c0.y;"))
+        // A joined operation with a factor of 1 or -1 is such a sum.
+        let ones = "def c5, 1, -1, 2, 0\nmul r1.w, t1.x, c0.x\nmad r0.xy, t0, c5, -r1.w"
+        #expect(try code(ones).contains("float2(MD_JOIN(-s1a, s1b, t0.x), MD_JOIN(-s1a, s1b, (-t0.y)))"))
+        #expect(!(try code(ones + "\nmad r0.z, t0.x, c5.z, -r1.w")).contains("s1a, s1b, t0.x"))
         #expect(try code("mul r1.x, t1.x, c0.x\nmul r1.y, t1.y, c0.x\nadd r0.x, r1.x, r1.y").contains("s3 = s1a + s2a;"))
         #expect(try code("mov r0, t1").contains("MD_EXACT float4 r0"))
     }
@@ -160,6 +164,11 @@ import Testing
         #expect(!(try shader("rcp r1.x, t1.x\nmul r2.x, r1.x, c0.x\nfrc r3.x, r2.x\nadd r0.x, r2.x, -r3.x")).contains("md_bounded"))
     }
 
+    /// The compiler of a browser joins what is not hidden.
+    @Test func theWholePartNeedsTheRoundedProduct() throws {
+        #expect(try shader("mul r1.x, t1.x, c0.x\nfrc r1.y, r1.x\nmad r0.x, t1.x, c0.x, -r1.y", .gles).contains("r0.x = MD_KEEP(t1.x * c0.x) + (-r1.y);"))
+    }
+
     @Test func sumsWithZeroAreCopies() throws {
         // `x + 0`, `0 * y + x` and a dot product with zeros leave a product that the next sum joins.
         let zero = "def c5, 0, 0.6, 0.3, 0\nmul r1.x, t1.x, c0.x\n", joined = "MD_JOIN(s1a, s1b, c0.y);"
@@ -220,11 +229,10 @@ import Testing
         let choice = "def c5, 0, 1, 0, 0\nrcp r1.x, t1.x\ncmp r1.y, t1.y, c5.x, c5.y\n"
         #expect(try shader(choice + "mad r1.z, -r1.x, r1.y, r1.x\nmul r0.x, r1.z, t1.x").contains("md_unless(r1.z, t1.x)"))
         #expect(!(try shader(choice + "mad r1.z, r1.x, r1.y, r1.x\nmul r0.x, r1.z, t1.x")).contains("md_unless(r1.z"))
-        // The square of a number that stands for infinity is the true one, and 0 times that needs the test. The driver of
-        // Direct3D 11 joins other operations with the test.
+        // The square of a number that stands for infinity is the true one, and 0 times that needs the test.
         let square = "rcp r1.x, t1.x\nmul r1.y, r1.x, r1.x\nmul r0.x, r1.y, t1.y"
         #expect(try shader(square, .gles).contains("md_unless(r1.y, t1.y)"))
-        #expect(!(try shader(square)).contains("md_unless(r1.y"))
+        #expect(try shader(square).contains("md_unless(r1.y, t1.y)"))
         #expect(!(try shader(square.replacingOccurrences(of: "r1.x, r1.x\n", with: "r1.x, c0.x\n"), .gles)).contains("md_unless(r1.y"))
         // The inverse of numbers in the code, or of a root, is finite.
         let step = "def c5, 0, 4, 0, 0\n"
@@ -248,6 +256,34 @@ import Testing
         #expect(try shader(clamped.replacingOccurrences(of: "min r1.x, r1.x, c5.y\n", with: "")).contains("md_far(r2"))
         #expect(try shader(clamped.replacingOccurrences(of: "r1.x, c5.y", with: "r1.x, c0.y")).contains("md_far(r2"))
         #expect(try shader("rcp r2.xy, t1.x\ntexld r0, r2, s1").contains("md_far(r2"))
+    }
+
+    /// The driver of Direct3D 11 makes `(x + 1) - fract(x)` a `floor(x) + 1`, which has no rounding. That of Direct3D 9 calculates the sum (5517).
+    @Test func hidesAFractionThatLeavesASum() throws {
+        let hidden = "(md_u.timing.z < 0.0 ? 1u : 0u)", sum = "add r1.x, c0.z, c1.x\nfrc r2.x, c0.z\n"
+        #expect(try shader(sum + "add r0.x, r1.x, -r2.x").contains("r0.x = r1.x + asfloat(asuint((-r2.x)) ^ \(hidden));"))
+        #expect(try shader(sum + "add r0.x, -r2.x, r1.x").contains("r0.x = asfloat(asuint((-r2.x)) ^ \(hidden)) + r1.x;"))
+        // The fraction stays in the sum, it is of another number, or it goes away without a sum. The own language of GLES hides all.
+        #expect(!(try shader(sum + "add r0.x, r1.x, r2.x")).contains(hidden))
+        #expect(!(try shader("add r1.x, c0.z, c1.x\nfrc r2.x, c0.y\nadd r0.x, r1.x, -r2.x")).contains(hidden))
+        #expect(!(try shader("frc r2.x, c0.z\nadd r0.x, c0.z, -r2.x")).contains(hidden))
+        #expect(!(try shader(sum + "add r0.x, r1.x, -r2.x", .gles)).contains(hidden))
+        // A register that got a new value in between holds another number.
+        #expect(!(try shader("mov r3.x, c0.x\nadd r1.x, r3.x, c1.x\nmov r3.x, c0.y\nfrc r2.x, r3.x\nadd r0.x, r1.x, -r2.x")).contains(hidden))
+    }
+
+    /// `1 / 0` is 1e30 in our text, and its square is the true infinity. 0 times that is 0 in Direct3D 9 (9986).
+    @Test func testsTheProductOfTwoInfinities() throws {
+        let square = "rcp r1.x, t1.x\nmad r2.x, r1.x, -r1.x, c0.x\n", guarded = "r0.x = md_unless(r2.x, t0.x) * "
+        #expect(try shader(square + "mul r0.x, r2.x, t0.x").contains(guarded))
+        #expect(try shader(square + "mad r2.x, r2.x, c0.y, c0.z\nmul r0.x, r2.x, t0.x").contains(guarded))
+        #expect(!(try shader("rcp r2.x, t1.x\nmul r0.x, r2.x, t0.x")).contains(guarded))
+        // The inverse root of infinity is 0. A test there would change how the driver of Direct3D 11 joins operations (4400).
+        let root = square + "rsq r2.x, r2.x\nmul r0.x, r2.x, t0.x"
+        #expect(!(try shader(root)).contains(guarded))
+        #expect(try shader(root, .gles).contains(guarded))
+        // Its fraction is missing.
+        #expect(try shader(square + "frc r2.x, r2.x\nmul r0.x, r2.x, t0.x").contains(guarded))
     }
 
     @Test func hidesAMinusThatTheCompilerRefuses() throws {

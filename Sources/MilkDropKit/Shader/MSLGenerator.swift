@@ -1,4 +1,4 @@
-/// A translated expression: MSL code plus the HLSL type the checker inferred for it.
+/// A translated expression: its code plus the HLSL type the checker inferred for it.
 struct Value {
     var code: String
     var type: HType
@@ -25,7 +25,7 @@ struct Value {
     }
 }
 
-/// Type checks the HLSL AST and writes MSL. Globals become members of a per-shader `MDContext` that also holds the
+/// Type checks the HLSL AST and writes HLSL of Direct3D 11 or GLSL ES 3.0, which the Metal backend takes too. Globals become members of a per-shader `MDContext` that also holds the
 /// uniforms and textures; every user function takes it as its first parameter.
 final class MSLGenerator {
     private struct Function {
@@ -58,7 +58,7 @@ final class MSLGenerator {
     let language: ShaderLanguage
     let stage: ShaderStage
     var nativeSamplers: [String: Bool] = [:]
-    init(allowInternal: Bool, stage: ShaderStage, language: ShaderLanguage = .metal) {
+    init(allowInternal: Bool, stage: ShaderStage, language: ShaderLanguage) {
         self.allowInternal = allowInternal
         self.stage = stage
         self.language = language
@@ -67,7 +67,7 @@ final class MSLGenerator {
     /// Polar coordinates in MilkDrop's warp and composite shader spaces, interpolated between the vertices of the
     /// meshes, as the original does: the difference is small, but feedback adds it up.
     var polarDeclarations: [String] {
-        language == .metal ? ["float rad = md_in.rad;", "float ang = md_in.ang;"] : ["float rad = md_in.polar.x;", "float ang = md_in.polar.y;"]
+        ["float rad = md_in.polar.x;", "float ang = md_in.polar.y;"]
     }
 
     func generate(_ program: [TopLevel]) throws -> String {
@@ -88,7 +88,7 @@ final class MSLGenerator {
             }
         }
         blurLevel = min(blurLevel, layout.blurLevel)
-        return try text()
+        return text()
     }
 
     /// The same from the code of the original's compiler. It needs nothing of the text of the shader.
@@ -98,22 +98,16 @@ final class MSLGenerator {
         bodyCode = try body(original, layout)
         blurLevel = layout.blurLevel
         globalInits = layout.unset.isEmpty ? [] : [ConstantLayout.marker]
-        return try text()
+        return text()
     }
 
-    private func text() throws -> String {
-        if language != .metal {
-            return nativeProgram(members: members, functions: functionCode, initializers: globalInits, body: bodyCode)
-        }
-        return assemble()
+    private func text() -> String {
+        nativeProgram(members: members, functions: functionCode, initializers: globalInits, body: bodyCode)
     }
 
     // MARK: Names
 
-    func mslName(_ name: String) -> String {
-        if language != .metal { return "p_" + name }
-        return MSLPreamble.reserved.contains(name) || Self.mslFunctions.contains(name) || name.hasPrefix("md_") || name == "_c" ? name + "_" : name
-    }
+    func mslName(_ name: String) -> String { "p_" + name }
 
     func lookup(_ name: String, line: Int) throws -> Value {
         for scope in scopes.reversed() {
@@ -121,18 +115,18 @@ final class MSLGenerator {
         }
         if let (type, code) = globals[name] { return Value(code: code, type: type, lvalue: true) }
         if let (type, path) = MSLPreamble.uniforms[name] ?? (allowInternal ? MSLPreamble.internalUniforms[name] : nil) {
-            let code = (language == .metal ? "_c." : "") + "md_u.\(path)"
+            let code = "md_u.\(path)"
             return Value(code: type.isMatrix ? "md_rot(\(code))" : code, type: type)
         }
         if allowInternal, let part = FixedPart.allCases.first(where: { $0.name == name }) {
-            return Value(code: language == .gles ? "md_\(name)" : part.test(language == .metal ? "_c.md_u" : "md_u"), type: .scalar(.bool))
+            return Value(code: language == .gles ? "md_\(name)" : part.test("md_u"), type: .scalar(.bool))
         }
         if let texture = try textureRef(name) { return Value(code: name, type: .texture2D, texture: texture) }
         if name.hasPrefix("texsize_") {
             let base = String(name.dropFirst(8))
             let declared = declaredSamplers.compactMap(Self.parseSampler).first { $0.base == base }
             let index = try userTexture(UserTexture(name: base, wrap: declared?.wrap ?? true, filter: declared?.filter ?? true), anyFlags: true)
-            return Value(code: (language == .metal ? "_c." : "") + "md_u.texsize_user[\(index)]", type: .vector(.float, 4))
+            return Value(code: "md_u.texsize_user[\(index)]", type: .vector(.float, 4))
         }
         throw HLSLError("unknown name '\(name)'", line: line)
     }
@@ -217,7 +211,7 @@ final class MSLGenerator {
     /// A value of `type` from the registers that the passes before left, see `ConstantLayout`.
     private func fromRegisters(_ type: HType, _ slot: Int) -> String {
         func part(_ register: Int, _ parts: Substring) -> String {
-            "\(language == .metal ? "_c." : "")md_u.texsize_user[\(ConstantLayout.slot(slot + register))].\(parts)"
+            "md_u.texsize_user[\(ConstantLayout.slot(slot + register))].\(parts)"
         }
         switch type {
         case .matrix(_, let rows, let columns):
@@ -233,7 +227,7 @@ final class MSLGenerator {
         guard let size = d.arraySize else { return type }
         guard case .number(let text, _) = size, var n = Int(text) else { throw HLSLError("array size must be a number", line: d.line) }
         if n == 0, case .list(let items)? = d.initializer { n = items.count }
-        if language != .metal && !(1...4096).contains(n) { throw HLSLError("array size out of range") }
+        if !(1...4096).contains(n) { throw HLSLError("array size out of range") }
         return .array(type, n)
     }
 
@@ -281,12 +275,9 @@ final class MSLGenerator {
     private func function(_ decl: FuncDecl) throws {
         let msl = "fn_" + decl.name
         functions[decl.name, default: []].append(Function(decl: decl, msl: msl))
-        let params = [language == .metal ? "thread MDContext& _c" : "inout MDContext _c"] + decl.params.map { p in
+        let params = ["inout MDContext _c"] + decl.params.map { p in
             let ref = p.qualifiers.contains("out") || p.qualifiers.contains("inout")
-            if language != .metal {
-                return "\(ref ? "inout " : "")\(p.type.msl) \(mslName(p.name))\(arraySuffix(p.type))"
-            }
-            return "\(ref ? "thread " : "")\(p.type.msl)\(ref ? "&" : "") \(mslName(p.name))\(arraySuffix(p.type))"
+            return "\(ref ? "inout " : "")\(p.type.msl) \(mslName(p.name))\(arraySuffix(p.type))"
         }
         let header = "\(decl.returnType.msl) \(msl)(\(params.joined(separator: ", ")))"
         guard let body = decl.body else {
@@ -342,7 +333,7 @@ final class MSLGenerator {
             return "\(indent)return \(try convert(try expr(value), to: returnType).code);\n"
         case .breakLoop: return "\(indent)break;\n"
         case .continueLoop: return "\(indent)continue;\n"
-        case .discard: return indent + (language == .metal ? "discard_fragment();\n" : "discard;\n")
+        case .discard: return indent + "discard;\n"
         case .empty: return ""
         }
     }
@@ -401,15 +392,14 @@ final class MSLGenerator {
         let divides = !names.isDisjoint(with: ["md_div", "md_inverseRoot", "md_tan", "md_tanOrNone", "md_rcp", "md_rsq", "md_inverseLength"])
         let hasInfinity = stage == .warp || divides || names.contains { $0.hasPrefix("md_log") }
         let missing = Self.canMiss(names)
-        let inline = language == .metal ? "inline " : ""
         let functions = [
             hasInfinity
-                ? "\(inline)float2 md_near(float2 uv) { return uv * step(abs(uv), float2(1e32, 1e32)); }"
+                ? "float2 md_near(float2 uv) { return uv * step(abs(uv), float2(1e32, 1e32)); }"
                 : "#define md_near(uv) (uv)",
             samplesLevels && divides
-                ? "\(inline)float2 md_far(float2 uv, float2 pixel) { float2 p = md_near(uv); return abs(p.x) + abs(p.y) < 1e15 ? p : pixel * 4096.0; }"
+                ? "float2 md_far(float2 uv, float2 pixel) { float2 p = md_near(uv); return abs(p.x) + abs(p.y) < 1e15 ? p : pixel * 4096.0; }"
                 : samplesLevels && stage == .warp
-                ? "\(inline)float2 md_far(float2 uv, float2 pixel) { return uv * step(abs(uv), float2(1e15, 1e15)); }"
+                ? "float2 md_far(float2 uv, float2 pixel) { return uv * step(abs(uv), float2(1e15, 1e15)); }"
                 : "#define md_far(uv, pixel) (uv)",
             // The last test is for a missing coordinate, about 1e34. `length` of a quotient by 0 is a real infinity.
             // Clamping one number up and the other down makes two infinities of one sign greater than each other.
@@ -418,9 +408,9 @@ final class MSLGenerator {
                 : language == .gles && (divides || stage == .warp)
                 ? "bool md_greater(float a, float b) { float m = max(abs(a), abs(b)); return max(a, -1e20) > min(b, 1e20) || (m > 1e32 && m < 1e38); }"
                 : divides || stage == .warp
-                ? "\(inline)bool md_greater(float a, float b) { float m = max(abs(a), abs(b)); return a > b || min(a, b) > 1e20 || max(a, b) < -1e20 || (m > 1e32 && m < 1e38); }"
+                ? "bool md_greater(float a, float b) { float m = max(abs(a), abs(b)); return a > b || min(a, b) > 1e20 || max(a, b) < -1e20 || (m > 1e32 && m < 1e38); }"
                 : "#define md_greater(a, b) ((a) > (b))",
-            "\(inline)float md_seen(float x) { float a = abs(x); return a > 1e32 && a < 1e38 ? 0.0 : x; }",
+            "float md_seen(float x) { float a = abs(x); return a > 1e32 && a < 1e38 ? 0.0 : x; }",
             "#define md_fraction \(hasInfinity ? "md_frac" : "fract")",
         ]
         return (stage == .warp ? [placeFunction] + functions : functions).joined(separator: "\n")
@@ -437,12 +427,7 @@ final class MSLGenerator {
     /// for infinity, so that the two can be told apart. The mesh itself cannot have this number: on the edge of a
     /// triangle a corner counts 0 times, and 0 times NaN is still NaN.
     var placeFunction: String {
-        let (bits, inline) = switch language {
-        case .metal: ("as_type<uint>", "inline ")
-        case .d3d: ("asuint", "")
-        case .gles: ("floatBitsToUint", "")
-        }
-        return "\(inline)float md_placed(float x) { return (\(bits)(x) & 0x7fffffffu) > 0x7f800000u ? -1e34 : x; }"
+        "float md_placed(float x) { return (\(language == .d3d ? "asuint" : "floatBitsToUint")(x) & 0x7fffffffu) > 0x7f800000u ? -1e34 : x; }"
     }
     var place: String {
         "float2 md_place = " + (stage == .warp ? "float2(md_placed(md_in.uv.x), md_placed(md_in.uv.y));" : "md_in.uv;")
@@ -461,34 +446,6 @@ final class MSLGenerator {
         guard stage == .warp else { return missing }
         let parts = ["x", "y", "z"].map { "ret.\($0) = abs(ret.\($0)) < 1e6 ? ret.\($0) : 0.0;" }
         return missing + "    if (abs(md_place.x) + abs(md_place.y) > 1e15) { \(parts.joined(separator: " ")) }\n"
-    }
-
-    private func assemble() -> String {
-        let builtinTextures = MSLPreamble.textures.map { "texture\($0.is3D ? "3d" : "2d")<float> md_\($0.name);" }
-        let userTextureMembers = userTextures.indices.map { "texture2d<float> md_user\($0);" }
-        let contextMembers = ["constant ShaderUniforms& md_u;", "sampler md_smain;"] + builtinTextures + userTextureMembers + ["float2 md_pixel;"] + members
-        let textureParams = MSLPreamble.textures.enumerated().map { i, t in "texture\(t.is3D ? "3d" : "2d")<float> md_\(t.name) [[texture(\(i))]]" }
-            + userTextures.indices.map { "texture2d<float> md_user\($0) [[texture(\(MSLPreamble.textures.count + $0))]]" }
-        let params = ["MDVaryings md_in [[stage_in]]", "constant ShaderUniforms& md_u [[buffer(1)]]"] + textureParams + ["sampler md_smain [[sampler(0)]]"]
-        let contextValues = ["md_u", "md_smain"] + MSLPreamble.textures.map { "md_\($0.name)" } + userTextures.indices.map { "md_user\($0)" }
-        let lines = [
-            "MDContext _c = {\(contextValues.joined(separator: ", "))};",
-            place,
-            "_c.md_pixel = \(farPixel("md_in.position.xy"));",
-        ] + globalInits + [
-            "float2 uv = md_place;",
-            "float2 uv_orig = md_in.uv_orig;",
-        ] + polarDeclarations + [
-            "float3 hue_shader = md_in.color.rgb;",
-            "float3 ret = float3(0);",
-        ]
-        return MSLPreamble.source + infinityFunctions(ShaderMath.names(functionCode + globalInits + [bodyCode])) + "\n"
-            + "struct MDContext {\n" + contextMembers.map { "    \($0)\n" }.joined() + "};\n\n"
-            + functionCode.joined(separator: "\n") + "\n"
-            + "fragment float4 md_fragment(\(params.joined(separator: ",\n    "))) {\n"
-            + lines.map { "    \($0)\n" }.joined()
-            + bodyCode + nowhereResult(ShaderMath.names(functionCode + globalInits + [bodyCode]))
-            + "    return float4(ret, md_in.color.a);\n}\n"
     }
 
     // MARK: Function lookup

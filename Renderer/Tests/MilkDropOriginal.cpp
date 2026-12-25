@@ -118,6 +118,12 @@ void CPluginShell::ReferenceFinish() {
     while (done->GetData(nullptr,0,D3DGETDATA_FLUSH)==S_FALSE) {}
 }
 
+// Where a random stream starts, as in RandomStreams.swift: MILKDROP_SEED (1) is the seed, and `purpose` 0 stands for it.
+extern "C" unsigned ReferenceSeed(int purpose) {
+    static const unsigned seed=_wgetenv(L"MILKDROP_SEED") ? _wtoi(_wgetenv(L"MILKDROP_SEED")) : 1;
+    return purpose ? (seed-1)*1000003u+purpose : seed;
+}
+
 static int Compare(const void* a, const void* b) {
     double x=*static_cast<const double*>(a), y=*static_cast<const double*>(b);
     return x<y ? -1 : x>y;
@@ -153,6 +159,17 @@ static int Bench(const wchar_t* preset, FILE* pcm, int count) {
     return 0;
 }
 
+static bool RefusedShader() {
+    return !_wgetenv(L"MILKDROP_ALLOW_FALLBACK") && ((g_plugin.m_pState->m_nWarpPSVersion > 0 && g_plugin.m_shaders.warp.ptr == g_plugin.m_fallbackShaders_ps.warp.ptr) ||
+        (g_plugin.m_pState->m_nCompPSVersion > 0 && g_plugin.m_shaders.comp.ptr == g_plugin.m_fallbackShaders_ps.comp.ptr));
+}
+
+// Changes to `preset` between two frames. MilkDrop spreads a load with a blend over eight frames; the blend starts after the last part.
+static void Change(const wchar_t* preset, float blend) {
+    g_plugin.LoadPreset(preset,blend);
+    for (int part=0;part<64 && g_plugin.m_nLoadingPreset>0;++part) g_plugin.LoadPresetTick();
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 4) return 1;
     bool keep[1025]{};
@@ -176,7 +193,15 @@ int wmain(int argc, wchar_t** argv) {
     mod1.hDllInstance=GetMyInstance();
     mod1.sRate=44100;
     mod1.nCh=2;
-    g_referencePreset=argv[1];
+    // As in CorpusCapture.hpp: MILKDROP_PREVIOUS is on the screen for the first MILKDROP_LEAD frames, and then blends for MILKDROP_BLEND seconds.
+    auto previous=_wgetenv(L"MILKDROP_PREVIOUS");
+    auto leadText=_wgetenv(L"MILKDROP_LEAD"), blendText=_wgetenv(L"MILKDROP_BLEND");
+    const int lead=leadText?_wtoi(leadText):120;
+    // MILKDROP_NEXT follows MILKDROP_GAP frames later in the same way.
+    auto next=_wgetenv(L"MILKDROP_NEXT"), gapText=_wgetenv(L"MILKDROP_GAP");
+    const int gap=gapText?_wtoi(gapText):60;
+    const float blend=blendText?float(_wtof(blendText)):2.7f;
+    g_referencePreset=previous?previous:argv[1];
     fprintf(stderr,"Initializing MilkDrop 2.25c\n");
     if (!g_plugin.PluginPreInitialize(nullptr,GetMyInstance())) return 2;
     g_plugin.m_bPreventScollLockHandling=true;
@@ -187,8 +212,7 @@ int wmain(int argc, wchar_t** argv) {
     g_plugin.m_nGridY=36;
     if (!g_plugin.PluginInitialize()) return 3;
     fprintf(stderr,"Preset initialized\n");
-    if (!_wgetenv(L"MILKDROP_ALLOW_FALLBACK") && ((g_plugin.m_pState->m_nWarpPSVersion > 0 && g_plugin.m_shaders.warp.ptr == g_plugin.m_fallbackShaders_ps.warp.ptr) ||
-        (g_plugin.m_pState->m_nCompPSVersion > 0 && g_plugin.m_shaders.comp.ptr == g_plugin.m_fallbackShaders_ps.comp.ptr))) {
+    if (RefusedShader()) {
         fprintf(stderr,"Original MilkDrop shader fallback\n");
         return 6;
     }
@@ -208,6 +232,11 @@ int wmain(int argc, wchar_t** argv) {
     for(int frame=0;frame<last;++frame) {
         if(fread(input,1,sizeof(input),pcm)!=sizeof(input)) return 4;
         for(int i=0;i<576;++i) wave[i]=input[735-576+i]^128;
+        if(previous && frame==lead) {
+            Change(argv[1],blend);
+            if(RefusedShader()) { fprintf(stderr,"Original MilkDrop shader fallback\n"); return 6; }
+        }
+        if(next && frame==lead+gap) Change(next,blend);
         wchar_t path[4096];
         swprintf_s(path,4096,L"%s\\%d.rgba",argv[2],frame+1);
         if(!g_plugin.ReferenceFrame(frame,wave,keep[frame+1],path)) return 5;

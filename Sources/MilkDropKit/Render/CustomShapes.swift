@@ -25,8 +25,8 @@ final class CustomShape: GeometryElement {
     private let slots: [Int]
     private let instanceSlot: Int, numInstSlot: Int
 
-    init(_ shape: Preset.Shape, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, random: @escaping () -> Double) throws {
-        let eq = try ElementEquations(values: shape.values.filter { $0.key != "enabled" && PresetKeys.shape[$0.key] != nil }, initCode: shape.initCode, globals: globals, q: q, frame: frame, random: random)
+    init(_ shape: Preset.Shape, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, blank: Bool = false, random: @escaping () -> Double) throws {
+        let eq = try ElementEquations(values: shape.values.filter { $0.key != "enabled" && PresetKeys.shape[$0.key] != nil }, initCode: shape.initCode, globals: globals, q: q, frame: frame, blank: blank, random: random)
         self.eq = eq
         let scope = eq.scope
         frameCode = scope.compileOrSkip(shape.frameCode)
@@ -72,8 +72,8 @@ final class CustomShape: GeometryElement {
             scope[instanceSlot] = Double(n)
             scope.run(frameCode)
             let v = { (key: Key) in scope[self.slots[key.rawValue]] }
-            let outer = milkDropColor(v(.r2), v(.g2), v(.b2), v(.a2) * alpha), inner = milkDropColor(v(.r), v(.g), v(.b), v(.a) * alpha)
-            let border = milkDropColor(v(.border_r), v(.border_g), v(.border_b), v(.border_a) * alpha)
+            let outer = milkDropColor(v(.r2), v(.g2), v(.b2), v(.a2), share: alpha), inner = milkDropColor(v(.r), v(.g), v(.b), v(.a), share: alpha)
+            let border = milkDropColor(v(.border_r), v(.border_g), v(.border_b), v(.border_a), share: alpha)
             let isFilled = inner.w > 0 || outer.w > 0, hasBorder = v(.border_a) > 0 && border.w > 0
             guard isFilled || hasBorder else { continue }
             let sides = v(.sides).clamped(3, 100).truncatedInt ?? 3
@@ -97,12 +97,10 @@ final class CustomShape: GeometryElement {
                 batch.drawFan(GeometryVertex(position: SIMD2(cx, cy), uv: SIMD2(0.5, 0.5), color: inner), ring[...sides], additive: additive,
                               sampling: textured ? (now.wrap ? .wrap : .clamp) : .none)
             }
-            #if !canImport(Metal)
             if hasBorder, batch.joins {
                 batch.drawOutline(ring[...sides], color: border, additive: additive, thick: thick ? pixel : nil)
                 continue
             }
-            #endif
             if hasBorder {
                 let start = batch.vertices.count
                 for k in 0...sides { batch.append(GeometryVertex(position: ring[k].position, color: border)) }

@@ -1,6 +1,8 @@
 // Renders a .milk preset with libprojectM 4 offscreen (CGL, OpenGL 4.1 core, FBO) at 256×192, with the audio of
 // ParityTests.audio(f) on both channels, and writes the asked frames as <outdir>/<frame>.png (rows top first).
 // Usage: projectm-render <preset.milk> <outdir> <frame,frame,...> [texture folder...]
+// MILKDROP_PREVIOUS=<file>: this preset is on screen for the first MILKDROP_LEAD frames, then <preset.milk> replaces it within
+// MILKDROP_BLEND seconds, 0 for at once. MILKDROP_NEXT=<file> follows after MILKDROP_GAP more frames.
 // Build with scripts/projectm-reference.sh, which also patches projectM for fixed time steps and random values.
 #ifdef __APPLE__
 #include <CoreGraphics/CoreGraphics.h>
@@ -61,6 +63,10 @@ static double milliseconds(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     return 1000. * now.tv_sec + now.tv_nsec / 1e6;
+}
+static int number(const char* name, int otherwise) {
+    const char* text = getenv(name);
+    return text ? atoi(text) : otherwise;
 }
 static int compare(const void* a, const void* b) {
     double x = *(const double*)a, y = *(const double*)b;
@@ -169,7 +175,14 @@ int main(int argc, char** argv) {
     projectm_set_preset_switch_failed_event_callback(pm, failed, NULL);
     srand(1);
     if (measured) return bench(pm, argv[1], measured);
-    projectm_load_preset_file(pm, argv[1], false);
+    const char *presets[3], *previous = getenv("MILKDROP_PREVIOUS"), *next = getenv("MILKDROP_NEXT");
+    int changes[3], shown = 0, all = 0;
+    if (previous) presets[all] = previous, changes[all++] = 0;
+    presets[all] = argv[1];
+    changes[all++] = previous ? number("MILKDROP_LEAD", 120) : 0;
+    if (next) presets[all] = next, changes[all] = changes[all - 1] + number("MILKDROP_GAP", 60), all++;
+    double blend = getenv("MILKDROP_BLEND") ? atof(getenv("MILKDROP_BLEND")) : 0;
+    projectm_set_soft_cut_duration(pm, blend);
 
     static float pcm[SAMPLES * 2];
     static unsigned char pixels[W * H * 4], rows[W * H * 4];
@@ -178,6 +191,7 @@ int main(int argc, char** argv) {
     FILE* audio = audioPath ? fopen(audioPath, "rb") : NULL;
     if (audioPath && !audio) return 4;
     for (int f = 0; f < last; f++) {
+        for (; shown < all && changes[shown] == f; shown++) projectm_load_preset_file(pm, presets[shown], shown && blend > 0);
         int samples = audio ? 735 : SAMPLES;
         for (int i = 0; i < samples; i++) {
             double b = audio ? fgetc(audio) : floor(128 + 100 * sin((double)(f * SAMPLES + i) * 0.05));

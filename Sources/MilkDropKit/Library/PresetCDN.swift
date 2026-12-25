@@ -2,8 +2,9 @@ import Foundation
 import Support
 
 /// The preset cache: presets made once by `scripts/preset-cache.sh` with their compile status, pictures, measures and
-/// compiled shaders, so that a device does not compile and render them itself. Parts come in chunks of about 32 MB,
-/// by category (`PresetCacheManifest`); a category installs with a few downloads.
+/// compiled shaders, so that a device does not compile and render them itself. Parts come in chunks of up to 32 MB,
+/// by category (`PresetCacheManifest`); a category installs with a few downloads. The shaders differ between the modes and
+/// profiles (`PresetVariant`), and a device gets those of the one it shows.
 public struct PresetCDN: Sendable {
     public static let defaultBase = URL(string: "https://musicsync-cache.cfb.wtf/milkdrop")!
     /// Where installed shaders are, for `CompiledPreset.compile`.
@@ -48,22 +49,28 @@ public struct PresetCDN: Sendable {
         let index = try await index()
         guard index.format == PresetCacheFormat.format, let id = index.latest[String(renderer)],
               let dataset = index.datasets.first(where: { $0.id == id }) else { return nil }
-        let manifest = try JSONDecoder().decode(PresetCacheManifest.self, from: TarGzip.gunzip(await get(dataset.manifest)))
-        return manifest.format == PresetCacheFormat.format && manifest.renderer == renderer ? manifest : nil
+        var manifest = try JSONDecoder().decode(PresetCacheManifest.self, from: TarGzip.gunzip(await get(dataset.manifest)))
+        guard manifest.format == PresetCacheFormat.format && manifest.renderer == renderer else { return nil }
+        // Without the list the device compiles the shaders.
+        if let path = dataset.catalogs?[Self.platform], let list = try? JSONDecoder().decode(PresetShaderList.self, from: TarGzip.gunzip(await get(path))), list.isWhole {
+            manifest.shaders = list
+        }
+        return manifest
     }
 
     /// Categories of the cache's pack presets, with their counts and download sizes.
-    public static func categories(_ manifest: PresetCacheManifest) -> [PresetPack.Category] {
+    public static func categories(_ manifest: PresetCacheManifest, _ variant: PresetVariant = .performance) -> [PresetPack.Category] {
         let counts = Dictionary(grouping: manifest.presets.filter { $0.pack != "builtin" }, by: \.category).mapValues(\.count)
-        let bytes = manifest.bytes()
+        let bytes = manifest.bytes(variant)
         return counts.keys.sorted().map { PresetPack.Category(name: $0, count: counts[$0]!, bytes: bytes[$0]) }
     }
 
-    /// Installs the presets of `categories` (`PresetLibrary.builtInCategory` for the bundled ones), each chunk
-    /// downloaded whole, once, and checked. Presets installed already are left. `progress` gets 0…1.
-    /// Returns how many presets it installed.
+    /// Installs the presets of `categories` (`PresetLibrary.builtInCategory` for the bundled ones) with their shaders for
+    /// `variant`, each chunk downloaded whole, once, and checked. What is installed already is left. `installed`: other categories
+    /// that get only the shaders. `progress` gets 0…1. Returns how many presets it installed.
     @discardableResult
-    public func install(_ categories: Set<String>, from manifest: PresetCacheManifest, into places: Places,
+    public func install(_ categories: Set<String>, _ variant: PresetVariant = .performance, shadersOf installed: Set<String> = [],
+                        from manifest: PresetCacheManifest, into places: Places,
                         progress: @Sendable (Double) -> Void = { _ in }) async throws -> Int {
         let index = CompileIndex.at(places.index), measures = PresetMeasures.at(places.measures)
         let thumbnails = PresetThumbnails(folder: places.thumbnails)
@@ -86,33 +93,34 @@ public struct PresetCDN: Sendable {
             }
         }
         // What to write from each chunk; the `.milk` files first, since the other files are named by them.
-        var jobs: [String: [(part: PresetCacheManifest.Part, file: () -> URL, mtime: Double?)]] = [:]
-        func add(_ part: PresetCacheManifest.Part?, _ file: @escaping @autoclosure () -> URL, mtime: Double? = nil) { part.map { jobs[$0.chunk, default: []].append(($0, file, mtime)) } }
-        let stages = ["warp", "comp"].map { ($0, "\($0).\(Self.platform)") }
+        var jobs: [String: [(offset: Int, length: Int, file: () -> URL, mtime: Double?, isPacked: Bool)]] = [:]
+        func add(_ part: PresetCacheManifest.Part?, _ file: @escaping @autoclosure () -> URL, mtime: Double? = nil) {
+            part.map { jobs[$0.chunk, default: []].append(($0.offset, $0.length, file, mtime, false)) }
+        }
         for (entry, local) in targets {
             if entry.pack != "builtin" { add(entry.parts["milk"], local.url, mtime: entry.mtime) }
-            guard entry.status.ok else { continue }
-            add(entry.parts["thumb"], thumbnails.url(local))
-            for (stage, kind) in stages where entry.parts[kind] != manifest.defaults[kind] {
-                add(entry.parts[kind], places.shaders.appendingPathComponent("\(entry.sha256)-\(stage).metallib"))
-                if let info = entry.shaders?[stage] { CompiledPreset.save(info, "\(entry.sha256)-\(stage)", in: places.shaders) }
+            if entry.status.ok { add(entry.parts["thumb"], thumbnails.url(local)) }
+        }
+        if let list = manifest.shaders, let all = list.presets[variant.rawValue], all.count == manifest.presets.count {
+            var shaders = Set((try? fm.contentsOfDirectory(atPath: places.shaders.path)) ?? [])
+            for (entry, own) in zip(manifest.presets, all) where categories.contains(entry.category) || installed.contains(entry.category) {
+                for shader in own where shaders.insert(list.names[shader] + ".metallib").inserted {
+                    let place = list.places[shader], file = places.shaders.appendingPathComponent(list.names[shader] + ".metallib")
+                    jobs[list.chunks[place[0]], default: []].append((place[1], place[2], { file }, nil, true))
+                }
             }
         }
-        if targets.contains(where: \.entry.status.ok) {
-            for (stage, kind) in stages {
-                let file = places.shaders.appendingPathComponent("default-\(stage).metallib")
-                if !fm.fileExists(atPath: file.path) { add(manifest.defaults[kind], file) }
-            }
-        }
-        let order = manifest.chunks.filter { jobs[$0.id] != nil }.sorted { ($0.group.hasPrefix("milk/") ? 0 : 1) < ($1.group.hasPrefix("milk/") ? 0 : 1) }
+        let first = Set(manifest.chunks.filter { $0.group.hasPrefix("milk/") }.map(\.id))
+        let order = jobs.keys.sorted { (first.contains($0) ? 0 : 1, $0) < (first.contains($1) ? 0 : 1, $1) }
         for (n, chunk) in order.enumerated() {
-            let data = try await get("chunks/\(chunk.id).bin")
-            guard PresetCacheManifest.sha256(data) == chunk.id else { throw CocoaError(.fileReadCorruptFile) }
-            for job in jobs[chunk.id] ?? [] {
+            let data = try await get("chunks/\(chunk).bin")
+            guard PresetCacheManifest.sha256(data) == chunk else { throw CocoaError(.fileReadCorruptFile) }
+            for job in jobs[chunk] ?? [] {
                 let file = job.file()
-                guard job.part.offset + job.part.length <= data.count else { throw CocoaError(.fileReadCorruptFile) }
+                guard job.offset + job.length <= data.count else { throw CocoaError(.fileReadCorruptFile) }
                 try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.subdata(in: job.part.offset..<job.part.offset + job.part.length).write(to: file, options: .atomic)
+                let part = data.subdata(in: job.offset..<job.offset + job.length)
+                try (job.isPacked ? (part as NSData).decompressed(using: .zlib) as Data : part).write(to: file, options: .atomic)
                 if let mtime = job.mtime { try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: mtime)], ofItemAtPath: file.path) }
             }
             progress(Double(n + 1) / Double(order.count))

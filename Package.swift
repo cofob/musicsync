@@ -18,16 +18,16 @@ let package = Package(
         .target(name: "MilkDropKit", dependencies: ["MilkDropABI", "VisualizerDSP", "Support"], sources: [
             "Portable", "Library/DemoTrack.swift", "Library/FlashReport.swift", "Library/PresetLook.swift",
             "Library/PresetLibrary.swift", "Library/PresetDefects.swift", "Library/PresetMeasurer.swift", "Library/MoodMatcher.swift", "Library/PresetCycler.swift", "Library/SongPresets.swift",
-            "Audio", "EEL", "Preset", "ProjectM", "Shader", "Resources.swift", "Render/BasicWave.swift",
-            "Render/BlendPattern.swift", "Render/Blur.swift", "Render/Borders.swift", "Render/CompiledPreset.swift",
+            "Audio", "Butterchurn", "EEL", "Preset", "ProjectM", "Shader", "Resources.swift", "Render/BasicWave.swift",
+            "Render/BlendPattern.swift", "Render/Blur.swift", "Render/Borders.swift", "Render/TranslatedPreset.swift",
             "Render/CustomShapes.swift", "Render/CustomWaves.swift", "Render/Geometry.swift", "Render/MotionVectors.swift",
-            "Render/EffectClock.swift", "Render/MeshPlaces.swift", "Render/Noise.swift", "Render/RandomStreams.swift", "Render/PresetEquations.swift", "Render/Renderer.swift", "Render/SceneFrame.swift", "Render/SceneSimulation.swift", "Render/TitleMesh.swift", "Render/WarpMesh.swift"
+            "Render/EffectClock.swift", "Render/LayerScene.swift", "Render/MeshPlaces.swift", "Render/Noise.swift", "Render/RandomStreams.swift", "Render/PresetEquations.swift", "Render/SceneFrame.swift", "Render/SceneSimulation.swift", "Render/TitleMesh.swift", "Render/WarpMesh.swift"
         ], swiftSettings: fast),
         .testTarget(name: "MilkDropKitTests", dependencies: ["MilkDropKit"], sources: [
-            "AudioLevelsTests.swift", "EELTests.swift", "NativeShaderTests.swift", "CorpusAuditTests.swift", "PresetEquationsTests.swift", "PresetFileTests.swift",
-            "PresetCyclerTests.swift", "MoodMatchingTests.swift", "PresetLookTests.swift", "FlashReportTests.swift", "GeometryTests.swift", "RandomStreamsTests.swift", "SceneCodecTests.swift", "EffectClockTests.swift", "OriginalCodeTests.swift"
+            "AudioLevelsTests.swift", "EELTests.swift", "FixedShadersTests.swift", "HLSLTranslatorTests.swift", "NativeShaderTests.swift", "CompatibilityTests.swift", "CorpusAuditTests.swift", "PresetEquationsTests.swift", "PresetFileTests.swift",
+            "PresetCyclerTests.swift", "MoodMatchingTests.swift", "PresetLookTests.swift", "FlashReportTests.swift", "GeometryTests.swift", "RandomStreamsTests.swift", "SceneCodecTests.swift", "TransitionTests.swift", "EffectClockTests.swift", "OriginalCodeTests.swift"
         ]),
-        .testTarget(name: "MilkDropParityTests", dependencies: ["MilkDropKit"], exclude: ["ProjectM", "Reference"], sources: ["HLSLPrinter.swift", "ButterchurnTextTests.swift"]),
+        .testTarget(name: "MilkDropParityTests", dependencies: ["MilkDropKit"], exclude: ["ProjectM", "Reference"], sources: ["ButterchurnTextTests.swift"]),
         .target(name: "Playback", dependencies: ["Support", "VisualizerDSP"], sources: [
             "Visualizer/ProjectorSchedule.swift", "PlayQueue.swift", "QueueSnapshot.swift", "QueueSync.swift", "ResumePoint.swift", "Transition.swift", "AutoMix/SongAnalysis.swift", "AutoMix/AutoMix.swift",
             "AutoMix/Beat.swift", "AutoMix/Loudness.swift", "AutoMix/Sections.swift", "AutoMix/SignalMath.swift",
@@ -73,7 +73,12 @@ let package = Package(
         .target(name: "Remote"),
         .target(name: "Playback", dependencies: ["Support", "Subsonic"]),
         .target(name: "Preferences", dependencies: ["Support"]),
-        .target(name: "MilkDropKit", dependencies: ["Support"], resources: [.copy("Resources/Presets"), .copy("Resources/Textures"), .copy("Resources/BrokenPresets.json"), .copy("Resources/OriginalShaders.bin"), .copy("Resources/LICENSE.txt")]),
+        .target(name: "MilkDropABI", path: "Renderer/ABI"),
+        // The renderer of all platforms, on Metal. It calls the functions of MilkDropKit in the header of MilkDropABI.
+        .target(name: "MilkDropMetal", dependencies: ["MilkDropABI"], path: "Renderer/Metal", cxxSettings: [
+            .headerSearchPath(".."), .headerSearchPath("../../Web/native/include"),
+        ], linkerSettings: [.linkedFramework("Metal"), .linkedFramework("ImageIO"), .linkedFramework("CoreGraphics")]),
+        .target(name: "MilkDropKit", dependencies: ["Support", "MilkDropABI", "MilkDropMetal"], resources: [.copy("Resources/Presets"), .copy("Resources/Textures"), .copy("Resources/BrokenPresets.json"), .copy("Resources/OriginalShaders.bin"), .copy("Resources/LICENSE.txt")]),
         .target(name: "Sync", dependencies: ["Support", "Subsonic", "ITunesDB", "Artwork", "Transcode", "Device"]),
         .executableTarget(name: "MusicSyncApp", dependencies: ["Support", "Subsonic", "ITunesDB", "Artwork", "Transcode", "Device", "Sync", "Library", "Recommend", "Integration", "Remote", "Playback", "Preferences", "MilkDropKit"]),
         .executableTarget(name: "PresetCacheTool", dependencies: ["MilkDropKit"]),
@@ -92,6 +97,7 @@ let package = Package(
         .testTarget(name: "PreferencesTests", dependencies: ["Preferences"]),
         .testTarget(name: "MilkDropKitTests", dependencies: ["MilkDropKit"]),
         .testTarget(name: "MilkDropParityTests", dependencies: ["MilkDropKit"], exclude: ["ProjectM"], resources: [.copy("Reference")]),
-    ]
+    ],
+    cxxLanguageStandard: .cxx20
 )
 #endif

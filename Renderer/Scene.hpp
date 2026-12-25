@@ -1,9 +1,11 @@
 #pragma once
+#include "HLSLParser/Translate.hpp"
 #include "MilkDropABI.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -57,10 +59,17 @@ class Textures {
     }
 public:
     bool referenceMode = false;
+    /// Of the engine, in the reference mode.
+    uint32_t referenceSeed = 1;
     /// The image with this name and no other, for projectM's mode.
     fs::path find(const std::string& name) const {
         const auto it = files.find(lower(name));
         return it == files.end() ? fs::path{} : it->second;
+    }
+    /// The image for a sampler of butterchurn, which looks for the exact name, with its `fw_` or `fc_`, while its images have small letters.
+    fs::path exact(const std::string& name) const {
+        const bool hasPrefix = name.size() > 3 && name[2] == '_' && (name[0] == 'f' || name[0] == 'p') && (name[1] == 'w' || name[1] == 'c');
+        return hasPrefix || name != lower(name) ? fs::path{} : find(name);
     }
     /// Any image whose name starts with `prefix`. A comparison with projectM gets the first one of the folder, as projectM does.
     fs::path pick(const std::string& prefix) const {
@@ -101,7 +110,7 @@ public:
                 return name;
             };
             std::sort(choices.begin(), choices.end(), [&](auto& a, auto& b) { return key(a) < key(b); });
-            const uint32_t seed = 500 + (name[4] - '0') * 10 + (name[5] - '0');
+            const uint32_t seed = (referenceSeed - 1) * 1000003u + 500 + (name[4] - '0') * 10 + (name[5] - '0');
             const size_t index = (referenceMode ? (seed * 214013u + 2531011u) >> 16 & 0x7fff : std::random_device{}()) % choices.size();
             return picked[name] = choices[index];
         }
@@ -143,14 +152,16 @@ struct Preset : Guard {
     bool load(const fs::path& path, int api) {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         auto length = file.tellg();
-        if (length <= 0 || length > 1024 * 1024) return false;
+        if (length <= 0 || length > 4 * 1024 * 1024) return false;
         std::vector<uint8_t> bytes(static_cast<size_t>(length));
         file.seekg(0);
         if (!file.read(reinterpret_cast<char*>(bytes.data()), length)) return false;
         return load(bytes.data(), bytes.size(), api);
     }
 
-    /// The bytes of a .milk file.
+    /// The bytes of a .milk file, or for OpenGL ES what the preset cache has: "MSG1" (RendererABI.swift), and before it "MSG2" with the results
+    /// of the translator for the other modes. Each has its digest (8 bytes), its length (4 bytes, the high one first) and its text. One
+    /// without a text ends them.
     bool load(const uint8_t* bytes, size_t length, int api) {
         start(bytes, length, api);
         return finish();
@@ -158,6 +169,26 @@ struct Preset : Guard {
 
     /// Starts to compile both stages at the same time, so each gets a yes before the compiler has an answer. `finish` waits for it.
     void start(const uint8_t* bytes, size_t length, int api) {
+        known.clear();
+        constexpr char mark[] = "MSG2";
+        if (length > sizeof(mark) && !std::memcmp(bytes, mark, sizeof(mark))) {
+            const uint8_t* const end = bytes + length;
+            bytes += sizeof(mark);
+            const auto number = [&](int count) {
+                uint64_t value = 0;
+                while (count--) value = value << 8 | *bytes++;
+                return value;
+            };
+            for (size_t size = 1; size;) {
+                if (end - bytes < 12) { bytes = end; break; }
+                const uint64_t digest = number(8);
+                size = size_t(number(4));
+                if (size > size_t(end - bytes)) { bytes = end; break; }
+                if (size) known[digest].assign(reinterpret_cast<const char*>(bytes), size);
+                bytes += size;
+            }
+            length = size_t(end - bytes);
+        }
         source.assign(bytes, bytes + length);
         language = api;
         translate(true);
@@ -170,11 +201,13 @@ struct Preset : Guard {
             shaders.finish();
         }
         source = {};
+        known = {};
         return data != nullptr;
     }
 
 private:
     std::vector<uint8_t> source;
+    hlsl::Results known;
     int language = 0;
 
     static auto layerCompiler() -> decltype(MDCompiler::layer) {
@@ -206,7 +239,9 @@ private:
             layerCompiler()
         };
         shaders.later = later;
+        if (!known.empty()) hlsl::use(&known);
         data.reset(md_compile(source.data(), static_cast<int32_t>(source.size()), language, &compiler));
+        if (!known.empty()) hlsl::use(nullptr);
         check();
     }
 };
@@ -274,6 +309,7 @@ public:
         if (!preset || !preset->data) return 0;
         int result = md_show(renderer.get(), preset->data.get(), keep ? 0 : blend);
         if (result) {
+            if constexpr (Programs::hasLayers) if (current) preset->shaders.follow(current->shaders);
             previous = keep || blend > 0 ? std::move(current) : nullptr;
             current = std::move(preset);
             current->data.reset();
@@ -282,6 +318,8 @@ public:
     }
 
     bool active() const { return current != nullptr; }
+    /// The pictures of the last steps are gone, so the next picture gets a step of its own.
+    void forget() { size = {}; }
     void title(const uint8_t* rgba, int w, int h, double seconds) {
         gpu.setTitle(rgba,w,h);
         md_title(renderer.get(),rgba ? seconds : 0);
@@ -383,7 +421,7 @@ private:
                 s.call([&] {
                     auto* preset = frame->old ? s.previous.get() : s.current.get();
                     if (!preset) fail("Expired MilkDrop preset");
-                    s.gpu.layers(preset->shaders, *frame, s.size.w, s.size.h, s.pacing && s.pacing->mixes);
+                    s.gpu.layers(preset->shaders, !frame->old && s.previous ? &s.previous->shaders : nullptr, *frame, s.size.w, s.size.h, s.pacing && s.pacing->mixes);
                 });
             };
         else return nullptr;
@@ -418,7 +456,7 @@ private:
                         fillSizes(*preset, stage, uniforms, filled);
                         uniforms = filled.data();
                     }
-                    s.gpu.mesh(preset->shaders, stage, wrap != 0, last != 0, vertices, count, uniforms);
+                    s.gpu.mesh(preset->shaders, stage, old == 2, wrap != 0, last != 0, vertices, count, uniforms);
                 });
             },
             [](void* p, int32_t level, float scale, float bias, float edge) {

@@ -123,7 +123,7 @@ struct ConstantLayout: Equatable {
 /// The constant registers of the pixel shaders of the original. Direct3D keeps them from pass to pass and from frame to
 /// frame. MilkDrop's shaders and its blur passes write them; the passes without a pixel shader do not.
 ///
-/// The registers start with 0. In MilkDrop, one that no pass of the preset writes still has a value of the preset before.
+/// The registers start with 0. One that no pass of the preset writes still has a value of the preset before (`RegisterWrites`).
 struct ConstantRegisters {
     private var values: [SIMD4<Float>] = []
     /// The highest blur level that a shader has bound since the last blur passes.
@@ -177,6 +177,57 @@ struct ConstantRegisters {
         set(1, SIMD4(w1, w2, 2 * ((w[2] + w[3]) / w1), 2 + 2 * ((w[6] + w[7]) / w2)))
         let dark = level == 0 ? edge : 0
         set(2, SIMD4(1 / ((w1 + w2) * 2), 1 - dark, dark, 5))
+    }
+}
+
+/// The registers of the warp and the composite shader of a preset. Only made when needed: that parses both.
+final class RegisterLayouts {
+    let textures: [[UserTexture]]
+    private let preset: Preset, missing: [Set<String>]
+    private(set) lazy var all = [(preset.warp, ShaderStage.warp, preset.warpVersion, missing[0]),
+                                 (preset.comp, .comp, preset.compVersion, missing[1])].map { source, stage, version, missing in
+        if let code = OriginalCode.find(source, stage, version: version) { return ConstantLayout(code, missing: missing) }
+        guard !source.isEmpty, let program = try? HLSLParser.parse(source) else { return ConstantLayout() }
+        return ConstantLayout(HLSLAssignments.reachable(program), missing: missing)
+    }
+
+    init(_ preset: Preset, _ shaders: [TranslatedShader]) {
+        self.preset = preset
+        missing = shaders.map(\.missing)
+        textures = shaders.map(\.userTextures)
+    }
+}
+
+/// What the passes of the last frame of a preset write into the registers. The registers themselves are followed only while a
+/// shader reads them, so the frame is remembered for the preset after it.
+struct RegisterWrites {
+    private var passes: [[(layouts: RegisterLayouts, uniforms: ShaderUniforms)]] = [[], []]
+    private var blur: (scale: [Float], bias: [Float], edge: Float)?
+    /// By stage: the next pass is the first one of a frame.
+    private var starts = [true, true]
+
+    mutating func nextFrame() { starts = [true, true] }
+
+    mutating func pass(_ layouts: RegisterLayouts, stage: Int, _ uniforms: ShaderUniforms) {
+        if starts[stage] { passes[stage].removeAll(keepingCapacity: true) }
+        starts[stage] = false
+        passes[stage].append((layouts, uniforms))
+    }
+
+    mutating func blurred(scale: [Float], bias: [Float], edge: Float) { blur = (scale, bias, edge) }
+
+    /// `size`: of the frame.
+    func replay(into registers: inout ConstantRegisters, size: SIMD2<Int>) {
+        func bind(_ stage: Int) {
+            for (layouts, uniforms) in passes[stage] {
+                var uniforms = uniforms
+                registers.bind(layouts.all[stage], textures: layouts.textures[stage], &uniforms)
+            }
+        }
+        // The blur passes need to know what the composite of the frame before reads.
+        for stage in [1, 0] { bind(stage) }
+        if let blur { registers.blur(size: size, scale: blur.scale, bias: blur.bias, edge: blur.edge) }
+        bind(1)
     }
 }
 

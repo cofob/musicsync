@@ -9,13 +9,23 @@
 /// The rules are in "Fixed functions of the GPU" in PARITY.md.
 namespace milk::gles::fixed {
 inline bool& chosen() {
-    static bool on = [] { const char* text = std::getenv("MILKDROP_EXACT"); return text && std::atoi(text) != 0; }();
+#ifdef __APPLE__
+    // A process there has contexts with different profiles, each on one thread at a time.
+    thread_local
+#else
+    static
+#endif
+    bool on = [] { const char* text = std::getenv("MILKDROP_EXACT"); return text && std::atoi(text) != 0; }();
     return on;
 }
 /// Whether the shaders calculate the picture of the original themselves. Without it, the GPU's own arithmetic decides the last bits.
 inline bool enabled() { return chosen(); }
-/// Chooses it for the process, in place of `MILKDROP_EXACT`. Call it before the first `GPU::initialize`.
+/// Chooses it for the process (on Apple's systems for the thread), in place of `MILKDROP_EXACT`. Call it before the first `GPU::initialize`.
 inline void use(bool own) { chosen() = own; }
+/// For a backend whose GPU cuts large triangles. It learns before the draws of a batch whether a corner is more than `reach` pixels
+/// outside the picture.
+inline void (*farCorners)(bool) = nullptr;
+inline constexpr int reach = 4096;
 /// Whether the name of the GPU has this text. In a browser it also has the interface below WebGL.
 inline bool runsOn(const char* text) {
     const auto name = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
@@ -193,7 +203,12 @@ void main() {
 /// Whether the shaders keep the order of the operations with the GPU's own functions, also without `precise`: the library for the web
 /// asks for it, since WebGL 2 has no other way. The exact profile always does.
 inline bool& keepsOrder() {
-    static bool on = false;
+#ifdef __APPLE__
+    thread_local
+#else
+    static
+#endif
+    bool on = false;
     return on;
 }
 /// The functions of the shader language that the GPU approximates, with integers only.
@@ -511,20 +526,34 @@ float md_scaled(int high, int low, int rest) {
     float r = md_cut(high, low, 12) * intBitsToFloat((first + 127) << 23) * intBitsToFloat((unit - first + 127) << 23);
     return below ? -r : r;
 }
-// Both slopes have bits after the point: a start value that is more than 2^18 times larger.
-float md_split(ivec4 p, int rest) {
-    ivec2 at = ivec2(gl_FragCoord.xy), point = ivec2(rest & 15, rest >> 4 & 15), one = (ivec2(1) << point) - 1;
-    ivec2 from = (at | 1) - (ivec2(p.w, p.w >> 16) & 65535);
-    ivec2 lows = (p.xy & 8191) * from, highs = (p.xy >> 13) * from + (lows >> 13);
-    lows = (highs & one) << (13 - point) | (lows & 8191) >> point;
-    highs >>= point;
-    ivec2 part = (abs(p.xy) >> (point + 4) << 3) * sign(p.xy) * ((at & 1) * 2 - 1);
-    int low = lows.x + lows.y + part.x + part.y;
-    return md_scaled(p.z * 64 + (highs.x + highs.y) * 2 + (low >> 12), low & 4095, rest);
+// A slope of a wide plane times a distance, rounded down: x * 4096 + y last places.
+ivec2 md_times(int slope, int far) {
+    int move = (slope >> 24 & 63) - 36, m = slope & 0xffffff;
+    if (slope < 0) far = -far;
+    int low = (m & 4095) * far, high = (m >> 12) * far + (low >> 12);
+    low &= 4095;
+    if (move >= 0) return ivec2(high << move | low >> (12 - move), low << move & 4095);
+    if (move > -12) return ivec2(high >> -move, (high & ((1 << -move) - 1)) << (12 + move) | low >> -move);
+    high >>= -move - 12;
+    return ivec2(high >> 12, high & 4095);
+}
+// Half a slope, cut to 8 last places, toward the pixel in its quad.
+int md_half(int slope, int at) {
+    int move = (slope >> 24 & 63) - 36, m = slope & 0xffffff;
+    int size = (move >= 0 ? m << move : m >> min(-move, 24)) >> 4 << 3;
+    return (slope < 0) == ((at & 1) != 0) ? -size : size;
+}
+float md_wide(ivec4 p, int rest) {
+    ivec2 at = ivec2(gl_FragCoord.xy), from = (at | 1) - (ivec2(p.w, p.w >> 16) & 65535);
+    ivec2 a = md_times(p.x, from.x), b = md_times(p.y, from.y);
+    int part = md_half(p.x, at.x) + md_half(p.y, at.y);
+    int low = (p.z & 4095) + a.y + b.y + (part & 4095);
+    int high = ((rest & 4095) << 20 | (p.z >> 12 & 0xfffff)) + a.x + b.x + (part >> 12) + (low >> 12);
+    return md_scaled(high, low & 4095, rest);
 }
 float md_value(ivec4 p, int rest) {
     if ((rest >> 22 & 1) != 0) return intBitsToFloat(p.z);
-    if ((rest >> 21 & 1) != 0) return md_split(p, rest);
+    if ((rest >> 21 & 1) != 0) return md_wide(p, rest);
     ivec2 at = ivec2(gl_FragCoord.xy), even = at & ~1;
     int more = rest & 0xfffff;
     ivec2 slope = p.xy, own = (rest >> 20 & 1) != 0 ? ivec2(0, more) : ivec2(more, 0);
@@ -571,10 +600,13 @@ void main() {
     md_triangle = gl_VertexID / 3;
 })";
 
-/// How the reference GPU blends 8 bits. `last` is the color in the target, and its alpha stays.
+/// How the reference GPU blends 8 bits. `last` is the color in the target, and its alpha stays. With `md_rest` the alpha of the
+/// new color is the share of the last one.
 inline constexpr char blending[] = R"(
+uniform bool md_rest;
 vec4 md_blend(vec4 c, vec4 last, bool additive) {
     vec4 s = floor(floor(clamp(c, 0., 1.) * 4096.) * (255. / 4096.) + .4999);
+    if (md_rest) s.a = 255. - s.a;
     vec3 d = floor(last.rgb * 255. + .5);
     vec3 sum = floor((s.rgb * s.a + d * (additive ? 255. : 255. - s.a) + 127.5) * .00392156862745098);
     return vec4((min(sum, 255.) + .25) / 255., last.a);

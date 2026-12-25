@@ -11,7 +11,6 @@ import MetalKit
     private var renderer: Renderer?
     private var fresh = false
     private var task: Task<Void, Never>?
-    private var noise: Noise.Textures?
     private var frame = 0
     private let start = ContinuousClock.now
 
@@ -30,7 +29,7 @@ import MetalKit
         compiled = nil
         guard let entry, let device = MTLCreateSystemDefaultDevice() else { return }
         task = Task {
-            let result = try? await CompiledPreset.compile(PresetFile.load(entry.url), device: device, screenFormat: MilkDropController.screenFormat)
+            let result = try? await CompiledPreset.compile(PresetFile.load(entry.url), device: device, textureFolders: textureFolders)
             guard !Task.isCancelled, shown == entry.name else { return }
             compiled = result
             fresh = true
@@ -40,8 +39,7 @@ import MetalKit
     public func draw(in view: MTKView) {
         guard let device = view.device, let compiled else { return }
         if fresh {
-            if noise == nil, let queue = device.makeCommandQueue() { noise = Noise.makeTextures(device: device, queue: queue) }
-            renderer = Renderer(device: device, textureFolders: textureFolders, noise: noise)
+            renderer = Renderer(device: device)
             try? renderer?.show(compiled, blend: 0)
             fresh = false
             frame = 0

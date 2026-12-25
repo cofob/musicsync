@@ -9,13 +9,7 @@ public enum PresetFile {
     public static func load(_ url: URL, compatibility: Compatibility = .original) throws -> Preset {
         let data = try Data(contentsOf: url)
         let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-        #if canImport(Metal)
-        var preset = parse(text, name: url.deletingPathExtension().lastPathComponent, compatibility: compatibility)
-        preset.sourceHash = PresetCacheManifest.sha256(data)
-        return preset
-        #else
         return parse(text, name: url.deletingPathExtension().lastPathComponent, compatibility: compatibility)
-        #endif
     }
 
     #endif
@@ -62,6 +56,7 @@ public enum PresetFile {
         }
         var preset = Preset(name: name, version: version >= 200 ? 2 : 1, values: values.merging(PresetKeys.preset) { file, _ in file })
         preset.compatibility = compatibility
+        preset.source = text
         preset.initCode = code("per_frame_init")
         preset.frameCode = code("per_frame")
         preset.pixelCode = code("per_pixel")

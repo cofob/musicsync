@@ -4,7 +4,7 @@
 <body>
 <canvas id="c"></canvas>
 <script>
-// Repeatable butterchurn: every random value is 0.5, as the native renderer gets in the parity tests.
+// Repeatable butterchurn: every random value is 0.5 without a seed.
 Math.random = () => 0.5;
 let fixedReferenceClock = false;
 // For corpus captures use the same uint64 LCG as compare-renderers.py for butterchurn (MilkDrop's own streams differ).
@@ -28,6 +28,7 @@ WebGL2RenderingContext.prototype.linkProgram = function (p) {
 <script src="butterchurn.min.js"></script>
 <script>
 // MilkDrop's rand(n) is not rounded (ns-eel2 without EEL1 compat mode); butterchurn floors it.
+const stockRandint = window.randint;
 window.randint = (t) => Math.random() * Math.max(Math.floor(t), 1);
 </script>
 <script src="milkdrop-preset-converter.min.js"></script>
@@ -100,9 +101,27 @@ async function prepared(milk) {
   return preset;
 }
 
+// The .milk as the converter makes it. Only the four variables of main() are added that the shaders of published presets can see.
+async function unchanged(milk) {
+  const preset = JSON.parse(JSON.stringify(await window.milkdropPresetConverter.convertPreset(milk)));
+  const declare = (text, defs) => text.replace('vec4 main_shader_sentinel(vec2 uv) {', (head) => head + defs
+    .filter(([n]) => new RegExp(`\\b${n}\\b`).test(text) && !new RegExp(`\\b(float|vec[23]) ${n}\\b`).test(text)).map(([, d]) => ' ' + d).join(''));
+  const angles = (uv) => [['rad', `float rad = length(${uv} - 0.5);`], ['ang', `float ang = atan(${uv}.x - 0.5, ${uv}.y - 0.5);`]];
+  preset.warp = declare(preset.warp ?? '', angles('uv_orig'));
+  preset.comp = declare(preset.comp ?? '', [['uv_orig', 'vec2 uv_orig = uv;'], ...angles('uv'), ['hue_shader', 'vec3 hue_shader = vColor.rgb;']]);
+  return preset;
+}
+
 // Renders `frames` frames of the .milk text at width × height; returns the PNG data URL of each frame in `keep`,
-// and in `failure` why butterchurn got it wrong, if it did.
-window.renderPreset = async (milk, width, height, frames, keep, raw = false) => {
+// and in `failure` why butterchurn got it wrong, if it did. `stock`: butterchurn as published, with the random numbers of the
+// native mode, without the repairs that bring it closer to MilkDrop.
+window.renderPreset = async (milk, width, height, frames, keep, raw = false, stock = false) => {
+  if (stock) window.setReferenceSeed(1);
+  const floored = window.randint;
+  if (stock) window.randint = stockRandint;
+  try { return await draw(milk, width, height, frames, keep, raw, stock); } finally { window.randint = floored; }
+};
+async function draw(milk, width, height, frames, keep, raw, stock) {
   const canvas = document.getElementById('c');
   canvas.width = width; canvas.height = height;
   viz = lib.createVisualizer(new AudioContext({ sampleRate: 44100 }), canvas, { width, height, pixelRatio: 1, textureRatio: 1 });
@@ -110,15 +129,16 @@ window.renderPreset = async (milk, width, height, frames, keep, raw = false) => 
   // butterchurn's first blur pass reads the frame at half size through mipmaps made two frames ago (frame 1: black);
   // MilkDrop blurs the frame just warped, so make its mipmaps first.
   const r = viz.renderer, blur = r.blurShader1.renderBlurTexture.bind(r.blurShader1);
-  r.blurShader1.renderBlurTexture = (t, ...rest) => { r.gl.bindTexture(r.gl.TEXTURE_2D, t); r.gl.generateMipmap(r.gl.TEXTURE_2D); blur(t, ...rest); };
+  if (!stock) r.blurShader1.renderBlurTexture = (t, ...rest) => { r.gl.bindTexture(r.gl.TEXTURE_2D, t); r.gl.generateMipmap(r.gl.TEXTURE_2D); blur(t, ...rest); };
   // Its comp pass, too, reads the frame through mipmaps made two frames ago; MilkDrop's frames have no smaller levels.
   const comp = r.compShader.renderQuadTexture.bind(r.compShader);
-  r.compShader.renderQuadTexture = (b, t, ...rest) => { r.gl.bindTexture(r.gl.TEXTURE_2D, t); r.gl.generateMipmap(r.gl.TEXTURE_2D); comp(b, t, ...rest); };
+  if (!stock) r.compShader.renderQuadTexture = (b, t, ...rest) => { r.gl.bindTexture(r.gl.TEXTURE_2D, t); r.gl.generateMipmap(r.gl.TEXTURE_2D); comp(b, t, ...rest); };
   const samplers = viz.renderer.image.samplers;
-  const missing = () => Object.keys(images).filter((n) => !samplers[n]);
+  // `clouds2` is butterchurn's own image, which it shows for a missing one.
+  const missing = () => ['clouds2', ...Object.keys(images)].filter((n) => !samplers[n]);
   for (let i = 0; i < 200 && missing().length; i++) await new Promise((r) => setTimeout(r, 5));
   failures = missing().length ? ['images not loaded: ' + missing().join(' ')] : [];
-  const preset = await prepared(milk);
+  const preset = await (stock ? unchanged : prepared)(milk);
   if (fixedReferenceClock) {
     r.fps = 60;
     r.time = 0;
@@ -165,7 +185,7 @@ window.renderPreset = async (milk, width, height, frames, keep, raw = false) => 
   if (failures.length) out.failure = failures[0];
   Object.assign(out, { notes: failures.join('\n'), warp: preset.warp || '', comp: preset.comp || '' });
   return out;
-};
+}
 
 function encodeBytes(data) {
   if (data.toBase64) return data.toBase64();

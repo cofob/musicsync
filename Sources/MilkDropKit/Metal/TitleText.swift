@@ -1,62 +1,12 @@
 import CoreGraphics
 import CoreText
-import Metal
+import Foundation
 
-/// MilkDrop's song title animation as butterchurn draws it: italic white text that flies in on a waving mesh over the
-/// picture, then is drawn once into the frame texture, where the warp melts it away.
-final class TitleText {
-    private let device: MTLDevice
-    private let pipeline: MTLRenderPipelineState
-    private let indices: MTLBuffer
-    private var texture: MTLTexture?
-    private(set) var start: Double?
-    private(set) var duration = 1.7
-
-    init?(device: MTLDevice, library: MTLLibrary) {
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: "md_title_vertex")
-        d.fragmentFunction = library.makeFunction(name: "md_title_fragment")
-        d.colorAttachments[0].pixelFormat = Targets.format
-        d.colorAttachments[0].isBlendingEnabled = true
-        d.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-        d.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
-        d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        guard let state = try? device.makeRenderPipelineState(descriptor: d) else { return nil }
-        let index = TitleMesh.indices
-        guard let buffer = device.makeBuffer(bytes: index, length: index.count * 2) else { return nil }
-        self.device = device
-        pipeline = state
-        indices = buffer
-    }
-
-    /// Starts the animation of `text` at `time`, drawn for a target of `size` pixels.
-    func show(_ text: String, time: Double, duration: Double, size: SIMD2<Int>, wrap: Bool = false) {
-        texture = Self.render(text, size: size, wrap: wrap, device: device)
-        start = time
-        self.duration = duration
-    }
-
-    /// Progress at `time`, 0 at the start; nil when no title shows.
-    func progress(at time: Double) -> Double? { start.map { (time - $0) / duration } }
-
-    func finish() { start = nil }
-
-    /// Draws the title. `intoTarget`: the offscreen frame texture (once, at the end); else the screen.
-    func draw(_ encoder: MTLRenderCommandEncoder, progress t: Double, intoTarget: Bool, time: Double, size: SIMD2<Int>, invAspectY: Float) {
-        guard let texture else { return }
-        var vertices = TitleMesh.vertices(progress: t, intoTarget: intoTarget, time: time, size: size, invAspectY: invAspectY)
-        var color = Float(pow(max(t, 0), 0.3))
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBytes(&vertices, length: vertices.count * MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        encoder.setFragmentBytes(&color, length: 4, index: 0)
-        encoder.setFragmentTexture(texture, index: 0)
-        encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.length / 2, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0)
-    }
-
-    /// White italic Times New Roman, centered, as butterchurn's canvas draws it; rows bottom first (GL order).
+/// The picture of a caption for MilkDrop's song title animation (`TitleMesh`).
+enum TitleText {
+    /// RGBA bytes of `size` pixels, the top row first: white italic Times New Roman, centered, as butterchurn's canvas draws it.
     /// `wrap`: a title that is too wide breaks into lines around that place.
-    private static func render(_ text: String, size: SIMD2<Int>, wrap: Bool, device: MTLDevice) -> MTLTexture? {
+    static func pixels(_ text: String, size: SIMD2<Int>, wrap: Bool) -> [UInt8]? {
         let (w, h) = (max(size.x, 1), max(size.y, 1))
         let fontSize = CGFloat(max(w * 16 / 256, 6))
         let font = CTFontCreateWithName("TimesNewRomanPS-ItalicMT" as CFString, fontSize, nil)
@@ -96,16 +46,7 @@ final class TitleText {
         }
         // Not premultiplied, as canvas data: the text is white wherever it has alpha.
         for i in stride(from: 0, to: bytes.count, by: 4) where bytes[i + 3] > 0 { (bytes[i], bytes[i + 1], bytes[i + 2]) = (255, 255, 255) }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
-        d.usage = .shaderRead
-        guard let texture = device.makeTexture(descriptor: d) else { return nil }
-        // CoreGraphics memory is top row first; GL order is bottom first, as butterchurn's UNPACK_FLIP_Y gives.
-        for row in 0..<h {
-            bytes.withUnsafeBytes {
-                texture.replace(region: MTLRegionMake2D(0, h - 1 - row, w, 1), mipmapLevel: 0, withBytes: $0.baseAddress! + row * w * 4, bytesPerRow: w * 4)
-            }
-        }
-        return texture
+        return bytes
     }
 
     /// Lines of about the same width, at most `most`. The last one ends with `more` when the text is longer.
@@ -134,20 +75,4 @@ final class TitleText {
         }
         return ranges.map { CTTypesetterCreateLine(setter, $0) }
     }
-
-    static let source = """
-    struct TitleOut { float4 position [[position]]; float2 uv; };
-
-    vertex TitleOut md_title_vertex(uint id [[vertex_id]], const device float4* v [[buffer(0)]]) {
-        TitleOut out;
-        out.position = float4(v[id].xy, 0, 1);
-        out.uv = v[id].zw;
-        return out;
-    }
-
-    fragment float4 md_title_fragment(TitleOut in [[stage_in]], texture2d<float> t [[texture(0)]], constant float& color [[buffer(0)]]) {
-        constexpr sampler s(filter::linear, address::clamp_to_edge);
-        return t.sample(s, in.uv) * color;
-    }
-    """
 }

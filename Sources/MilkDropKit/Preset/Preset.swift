@@ -17,8 +17,8 @@ public struct Preset: Sendable {
     func wrapsWarp(_ values: [String: Double]) -> Bool { !warp.isEmpty || (values["wrap"] ?? 1) > 0.5 }
     /// Old desktop-generated shader bundles can contain lines ignored by the current parser.
     var changedShaderBlocks = Set<String>()
-    /// SHA-256 of the file (hex), which names its compiled shaders in the preset cache; empty when not from a file.
-    public var sourceHash = ""
+    /// The text of its file, which the engine compiles.
+    public var source = ""
 
     public struct Wave: Sendable {
         public var values: [String: Double]

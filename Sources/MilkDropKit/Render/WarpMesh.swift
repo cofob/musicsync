@@ -10,14 +10,19 @@ import Dispatch
 #endif
 
 /// The warp mesh: per vertex, where the last frame is sampled from (zoom, rotation, stretch, warp waves, per-pixel
-/// code), as butterchurn's `runPixelEquations`. Vertices go out as `MDVertex` (12 floats) for the warp shader.
+/// code). Vertices go out as `MDVertex` (12 floats) for the warp shader.
 struct WarpMesh {
+    /// The waves of `warp`.
+    struct Waves { var speed: Float = 1, scale: Float = 1 }
+
     static let floatsPerVertex = 12
     let size: SIMD2<Int>
     /// Warped uv per vertex; while blending, already mixed with the old preset's.
     private(set) var uvs: [SIMD2<Float>]
-    /// Per vertex: 1, or while blending the new preset's share (vertex alpha of its warp pass).
+    /// Per vertex: 1, or while blending the new preset's share (vertex alpha of its warp pass), a multiple of 1/255.
     private(set) var alphas: [Float]
+    /// While blending: the uvs with the half pixel of `pixels`. The original adds it before it mixes, which gives other last bits.
+    private var placed: (pixels: SIMD2<Int>, uvs: [SIMD2<Float>])?
 
     init(size: SIMD2<Int>) {
         self.size = size
@@ -51,15 +56,18 @@ struct WarpMesh {
     static let threads = 4
 
     /// Computes the uvs of `eq` (its per-frame `values`); runs its per-pixel code when it has any.
+    /// `waves`: also of the old preset those of the new one. nil: those in the values of `eq`.
     /// `blend`: this is the old preset; mix its uvs into those there (the new preset's) by the new one's share.
     /// Rows run in bands on several threads unless per-pixel code must see the vertices one after another; the
     /// results are the same either way.
-    mutating func update(_ eq: PresetEquations, time: Double, aspect: SIMD2<Double>, blend: (BlendPattern, Float)? = nil, parallel: Bool = true) {
+    mutating func update(_ eq: PresetEquations, time: Double, aspect: SIMD2<Double>, waves: Waves? = nil,
+                         blend: (pattern: BlendPattern, progress: Float, pixels: SIMD2<Int>)? = nil, parallel: Bool = true) {
         // 32-bit numbers as in MilkDrop: code can enlarge a rounding difference until it shows.
         let v = eq.values
         let (w, h) = (size.x, size.y), (ax, ay) = (Float(aspect.x), Float(aspect.y))
         let (inverseX, inverseY) = (1 / ax, 1 / ay)
-        let t = Float(time) * Float(v["warpanimspeed"] ?? 1), scale = 1 / Float(v["warpscale"] ?? 1)
+        let waves = waves ?? Waves(speed: Float(v["warpanimspeed"] ?? 1), scale: Float(v["warpscale"] ?? 1))
+        let t = Float(time) * waves.speed, scale = 1 / waves.scale
         let f0 = 11.68 + 4 * roundedCos(1.413 * t + 10), f1 = 8.77 + 3 * roundedCos(1.113 * t + 7)
         let f2 = 10.54 + 3 * roundedCos(1.233 * t + 3), f3 = 11.49 + 4 * roundedCos(0.933 * t + 5)
         let slots = Self.pixelInputs.map(eq.pixelScope.slot), frame = Self.pixelInputs.dropFirst(4).map { v[$0] ?? 0 }
@@ -67,10 +75,14 @@ struct WarpMesh {
         let pixel = eq.pixel, places = MeshPlaces.of(size, aspect: SIMD2(ax, ay))
         // Skip worker scheduling for simple transforms. Shared state stays on the render thread.
         let workers = parallel && runs && pixel.code.count >= 8 ? eq.pixelScopes(Self.threads) : nil
-        uvs.withUnsafeMutableBufferPointer { uvBuffer in
+        let half = blend.map { MeshPlaces.half($0.pixels) } ?? .zero
+        var shifted = blend == nil ? [] : uvs
+        defer { placed = blend.map { ($0.pixels, shifted) } }
+        shifted.withUnsafeMutableBufferPointer { shiftedBuffer in uvs.withUnsafeMutableBufferPointer { uvBuffer in
             alphas.withUnsafeMutableBufferPointer { alphaBuffer in
                 // Each band owns disjoint rows. concurrentPerform joins all workers before
                 // these buffers expire. Never make EELScope generally Sendable.
+                nonisolated(unsafe) let shifted = shiftedBuffer
                 nonisolated(unsafe) let uvs = uvBuffer.baseAddress!
                 nonisolated(unsafe) let alphas = alphaBuffer.baseAddress!
                 @Sendable func rows(_ band: Range<Int>, _ scope: EELScope) {
@@ -111,10 +123,11 @@ struct WarpMesh {
                             // A zoom near 0 gives infinities and NaN: no coordinates (`vertices`). Motion vectors need
                             // to know which.
                             let uv = SIMD2(u, vv)
-                            if let (pattern, progress) = blend {
-                                let share = pattern.newShare(i, progress: progress)
+                            if let blend {
+                                let share = blend.pattern.newShare(i, progress: blend.progress)
+                                shifted[i] = (uvs[i] + half) * share + (uv + half) * (1 - share)
                                 uvs[i] = uvs[i] * share + uv * (1 - share)
-                                alphas[i] = share
+                                alphas[i] = Float(Int(share * 255)) / 255
                             } else {
                                 uvs[i] = uv
                                 alphas[i] = 1
@@ -129,7 +142,13 @@ struct WarpMesh {
                     rows((h + 1) * k / scopes.count ..< (h + 1) * (k + 1) / scopes.count, scopes[k])
                 }
             }
-        }
+        } }
+    }
+
+    /// Where vertex `i` samples a last frame of `pixels`, with half a pixel added.
+    func place(_ i: Int, _ pixels: SIMD2<Int>) -> SIMD2<Float> {
+        if let placed, placed.pixels == pixels { return placed.uvs[i] }
+        return uvs[i] + MeshPlaces.half(pixels)
     }
 
     /// One `MDVertex` per mesh vertex, rows first, for drawing with `Self.indices`; clip y flipped for the offscreen
@@ -142,6 +161,7 @@ struct WarpMesh {
     /// half the other, so the middle row comes once more at the end, for the lower half.
     func vertices(alpha: Bool, pixels: SIMD2<Int>, aspect: SIMD2<Float>) -> [Float] {
         let stride = size.x + 1, half = MeshPlaces.half(pixels), out8 = MeshPlaces.outside(size, pixels)
+        let mixed = placed.flatMap { $0.pixels == pixels ? $0.uvs : nil }
         // Next to a corner without coordinates all pixels have none. See `MSLGenerator.placeFunction`.
         func known(_ x: Float) -> Float { x.isFinite ? x : .nan }
         /// To the next vertex; 0 when that one has no coordinates.
@@ -153,7 +173,7 @@ struct WarpMesh {
         out.withUnsafeMutableBufferPointer { out in
             var o = 0
             func add(_ i: Int, _ moved: SIMD2<Float> = .zero) {
-                let uv = uvs[i] - moved + half
+                let uv = mixed.map { $0[i] - moved } ?? uvs[i] - moved + half
                 (out[o + 2], out[o + 3]) = (known(uv.x), known(uv.y))
                 if alpha { out[o + 11] = alphas[i] }
                 o += Self.floatsPerVertex

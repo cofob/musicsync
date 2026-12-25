@@ -8,21 +8,12 @@ import Foundation
 #if !os(WASI)
 import Dispatch
 #endif
-#if canImport(Metal)
-import Metal
-typealias GeometryPrimitive = MTLPrimitiveType
-#else
 /// `fan`: triangles whose corners are indices.
 enum GeometryPrimitive: Int32 { case point, line, lineStrip, triangle, fan }
-#endif
 
 extension GeometryPrimitive {
     var isIndexed: Bool {
-        #if canImport(Metal)
-        false
-        #else
         self == .fan
-        #endif
     }
 }
 
@@ -36,8 +27,9 @@ extension GeometryPrimitive {
 /// MilkDrop packs vertex colors into D3DCOLOR before interpolation. Each
 /// channel keeps the low byte, including negative values from EEL. Shapes and custom waves multiply in 64 bits, all
 /// other draws in 32, where 7.2 * 255 rounds up to 1836.
-func milkDropChannel(_ value: Double) -> Float {
-    let scaled = value * 255
+/// `share`: that of the preset while two blend, for the alpha.
+func milkDropChannel(_ value: Double, share: Double = 1) -> Float {
+    let scaled = value * 255 * share
     guard scaled >= Double(Int32.min), scaled <= Double(Int32.max) else { return 0 }
     return Float(Int32(scaled) & 255) / 255
 }
@@ -52,8 +44,8 @@ func milkDropColor(_ r: Float, _ g: Float, _ b: Float, _ a: Float) -> SIMD4<Floa
     SIMD4(milkDropChannel(r), milkDropChannel(g), milkDropChannel(b), milkDropChannel(a))
 }
 
-func milkDropColor(_ r: Double, _ g: Double, _ b: Double, _ a: Double) -> SIMD4<Float> {
-    SIMD4(milkDropChannel(r), milkDropChannel(g), milkDropChannel(b), milkDropChannel(a))
+func milkDropColor(_ r: Double, _ g: Double, _ b: Double, _ a: Double, share: Double = 1) -> SIMD4<Float> {
+    SIMD4(milkDropChannel(r), milkDropChannel(g), milkDropChannel(b), milkDropChannel(a, share: share))
 }
 
 /// One vertex of the geometry passes: position in GL clip space (y up), uv for textured shapes, color.
@@ -110,11 +102,6 @@ final class GeometryBatch {
 
     /// Triangles from `center` to each pair of neighbors in `ring`.
     func drawFan(_ center: GeometryVertex, _ ring: ArraySlice<GeometryVertex>, additive: Bool, sampling: Sampling) {
-        #if canImport(Metal)
-        let start = vertices.count
-        for k in ring.indices.dropLast() { vertices += [center, ring[k], ring[k + 1]] }
-        draw(.triangle, from: start, additive: additive, sampling: sampling)
-        #else
         guard center.isFinite, center.color.w > 0 || ring.contains(where: { $0.color.w > 0 }) else { return }
         let first = UInt32(vertices.count), start = indices.count
         vertices.append(center)
@@ -126,10 +113,8 @@ final class GeometryBatch {
             indices.append(first + k + 2)
         }
         addFans(from: start, additive: additive, sampling: sampling)
-        #endif
     }
 
-    #if !canImport(Metal)
     private func addFans(from start: Int, additive: Bool, sampling: Sampling) {
         let count = indices.count - start
         guard count > 0 else { return }
@@ -166,7 +151,6 @@ final class GeometryBatch {
         }
         addFans(from: start, additive: additive, sampling: .none)
     }
-    #endif
 
     /// Large parts that come before the vertices here. None with Metal.
     private(set) var pieces: [SceneFrame.Batch] = []
@@ -180,14 +164,12 @@ final class GeometryBatch {
     }
 
     func append(_ part: GeometryBatch) {
-        #if !canImport(Metal)
         // A copy of many vertices takes longer than one more call of the renderer.
         if part.vertices.count > 1024 {
             if !draws.isEmpty { pieces.append(rest) }
             (vertices, indices, draws) = ([], [], [])
             return pieces.append(part.rest)
         }
-        #endif
         let first = vertices.count, firstIndex = indices.count
         vertices.append(contentsOf: part.vertices)
         for index in part.indices { indices.append(index + UInt32(first)) }
@@ -243,99 +225,6 @@ final class GeometryBatch {
     }
 }
 
-#if canImport(Metal)
-/// Pipelines of the geometry passes: alpha or additive blending, plain or textured.
-final class GeometryPipelines {
-    private let device: MTLDevice
-    /// Index: additive + 2 × textured.
-    private let states: [MTLRenderPipelineState]
-    private let clamp: MTLSamplerState, wrap: MTLSamplerState
-
-    init?(device: MTLDevice, library: MTLLibrary) {
-        var states: [MTLRenderPipelineState] = []
-        for textured in [false, true] {
-            for additive in [false, true] {
-                let d = MTLRenderPipelineDescriptor()
-                d.vertexFunction = library.makeFunction(name: "md_geo_vertex")
-                d.fragmentFunction = library.makeFunction(name: textured ? "md_geo_textured" : "md_geo_color")
-                let c = d.colorAttachments[0]!
-                c.pixelFormat = Targets.format
-                c.isBlendingEnabled = true
-                c.sourceRGBBlendFactor = .sourceAlpha
-                c.sourceAlphaBlendFactor = .zero  // a frame's alpha stays 1, as in MilkDrop
-                c.destinationRGBBlendFactor = additive ? .one : .oneMinusSourceAlpha
-                c.destinationAlphaBlendFactor = .one
-                guard let state = try? device.makeRenderPipelineState(descriptor: d) else { return nil }
-                states.append(state)
-            }
-        }
-        func sampler(_ mode: MTLSamplerAddressMode) -> MTLSamplerState? {
-            let d = MTLSamplerDescriptor()
-            d.minFilter = .linear
-            d.magFilter = .linear
-            d.mipFilter = .linear
-            d.sAddressMode = mode
-            d.tAddressMode = mode
-            return device.makeSamplerState(descriptor: d)
-        }
-        guard let clamp = sampler(.clampToEdge), let wrap = sampler(.repeat) else { return nil }
-        self.device = device
-        self.states = states
-        self.clamp = clamp
-        self.wrap = wrap
-    }
-
-    private struct Params { var offset: SIMD2<Float>; var pointSize: Float }
-
-    /// Encodes the batch into an encoder whose attachment is the frame target; textured shapes sample `prev`.
-    func encode(_ batch: GeometryBatch, into encoder: MTLRenderCommandEncoder, arena: FrameArenas, prev: MTLTexture) {
-        let vertices = batch.vertices
-        guard !batch.draws.isEmpty, let (buffer, offset) = vertices.withUnsafeBytes({ arena.append($0) }) else { return }
-        encoder.setVertexBuffer(buffer, offset: offset, index: 0)
-        var current = -1
-        for d in batch.draws {
-            let index = (d.additive ? 1 : 0) + (d.sampling == .none ? 0 : 2)
-            if index != current {
-                encoder.setRenderPipelineState(states[index])
-                current = index
-            }
-            if d.sampling != .none {
-                encoder.setFragmentTexture(prev, index: 0)
-                encoder.setFragmentSamplerState(d.sampling == .wrap ? wrap : clamp, index: 0)
-            }
-            var params = Params(offset: d.offset, pointSize: d.pointSize)
-            encoder.setVertexBytes(&params, length: MemoryLayout<Params>.stride, index: 1)
-            encoder.drawPrimitives(type: d.primitive, vertexStart: d.start, vertexCount: d.count)
-        }
-    }
-
-    /// MSL of the passes. Positions come in GL clip space; y is flipped for the GL-row-order target. Colors are
-    /// clamped as GL does for an 8-bit target before it blends.
-    static let source = """
-    struct GeoVertex { float2 position; float2 uv; float4 color; };
-    struct GeoParams { float2 offset; float pointSize; };
-    struct GeoOut { float4 position [[position]]; float4 color; float2 uv; float size [[point_size]]; };
-    struct GeoIn { float4 position [[position]]; float4 color; float2 uv; };
-
-    vertex GeoOut md_geo_vertex(uint id [[vertex_id]], const device GeoVertex* v [[buffer(0)]], constant GeoParams& p [[buffer(1)]]) {
-        float2 q = v[id].position + p.offset;
-        GeoOut out;
-        out.position = float4(q.x, -q.y, 0, 1);
-        out.color = v[id].color;
-        out.uv = v[id].uv;
-        out.size = p.pointSize;
-        return out;
-    }
-
-    fragment float4 md_geo_color(GeoIn in [[stage_in]]) { return saturate(in.color); }
-
-    fragment float4 md_geo_textured(GeoIn in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {
-        return saturate(t.sample(s, in.uv) * in.color);
-    }
-    """
-}
-
-#endif
 
 /// Variables of one custom shape or wave, with MilkDrop's lifetimes: the file values come back every frame,
 /// q1…q32 come from the main preset's per-frame code, t1…t8 come back to their values after init, and the element's
@@ -351,8 +240,8 @@ final class ElementEquations {
     /// The variables that `reset` sets.
     var fresh: Set<Int> { Set(base.map(\.slot) + qSlots + tSlots + globalSlots) }
 
-    /// `q`: the main preset's after its init code.
-    init(values: [String: Double], initCode: String, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals,
+    /// `q`: the main preset's after its init code. `blank`: see `PresetEquations`.
+    init(values: [String: Double], initCode: String, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, blank: Bool = false,
          random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
         let scope = EELScope(memory: EELMemory(budget: globals.budget), globals: globals, random: random)
         self.scope = scope
@@ -361,8 +250,10 @@ final class ElementEquations {
         tSlots = (1...8).map { scope.slot("t\($0)") }
         globalSlots = frame.elementNamed.map { scope.slot($0.0) }
         let program = scope.compileOrSkip(initCode)
-        setBase(frame)
-        for (slot, value) in zip(qSlots, q) { scope[slot] = value }
+        if !blank {
+            setBase(frame)
+            for (slot, value) in zip(qSlots, q) { scope[slot] = value }
+        }
         scope.run(program)
         for (slot, value) in base { scope[slot] = value }
         tInit = tSlots.map { scope[$0] }
@@ -394,24 +285,22 @@ final class ElementEquations {
 final class PresetGeometry {
     let shapes: [CustomShape]
     let waves: [CustomWave]
-    private let blurs: Bool
     /// Shapes and waves in drawing order. `chained`: those that must run one after another.
     private let elements: [any GeometryElement], chained: [Bool]
     private var copies: [[EELScope]], items: [Int], batches: [GeometryBatch] = []
 
-    /// `blurs`: a shader of the preset reads a blur texture.
-    init(_ preset: Preset, blurs: Bool = false, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
+    /// `blank`: see `PresetEquations`.
+    init(_ preset: Preset, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, blank: Bool = false, random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
         // MilkDrop runs the init code of the waves first, and also that of disabled ones, which can use `rand` or
         // write the registers all code shares.
-        self.blurs = blurs
         waves = try preset.waves.compactMap { wave in
             guard wave.isEnabled || !wave.initCode.isEmpty else { return nil }
-            let made = try CustomWave(wave, globals: globals, q: q, frame: frame, random: random)
+            let made = try CustomWave(wave, globals: globals, q: q, frame: frame, blank: blank, random: random)
             return wave.isEnabled ? made : nil
         }
         shapes = try preset.shapes.compactMap { shape in
             guard shape.isEnabled || !shape.initCode.isEmpty else { return nil }
-            let made = try CustomShape(shape, globals: globals, q: q, frame: frame, random: random)
+            let made = try CustomShape(shape, globals: globals, q: q, frame: frame, blank: blank, random: random)
             return shape.isEnabled ? made : nil
         }
         let elements: [any GeometryElement] = shapes + waves
@@ -422,28 +311,29 @@ final class PresetGeometry {
         items = elements.map { _ in 0 }
     }
 
-    /// MilkDrop sets no address mode for textured shapes and for the composite without a shader. They get that of the
-    /// pass before: blur, else warp.
-    func wraps(_ preset: Preset, _ values: [String: Double]) -> Bool { !blurs && preset.wrapsWarp(values) }
+    /// What `add` adds.
+    enum Part { case all, shapes, waves }
 
     /// Adds this frame's shapes, then waves. `eq`: this preset's equations after per-frame code.
-    /// `alpha`: the preset's share, 1 when not blending.
+    /// `alpha`: the preset's share, 1 when not blending. `wraps`: see `SceneSimulation.FramePlan`.
     /// `joins`: see `GeometryBatch`.
-    func add(to batch: GeometryBatch, eq: PresetEquations, frame: FrameGlobals, audio: AudioLevels, alpha: Double, joins: Bool = false) {
-        let now = ElementFrame(q: eq.q, wrap: wraps(eq.preset, eq.values), waveScale: eq.preset.values["wave_scale"] ?? 1, frame: frame,
-                               audio: audio, alpha: alpha)
+    func add(to batch: GeometryBatch, eq: PresetEquations, frame: FrameGlobals, audio: AudioLevels, alpha: Float, wraps: Bool,
+             part: Part = .all, joins: Bool = false) {
+        let now = ElementFrame(q: eq.q, wrap: wraps, waveScale: eq.preset.values["wave_scale"] ?? 1, frame: frame,
+                               audio: audio, alpha: Double(alpha))
+        let chosen = part == .all ? elements.indices : part == .shapes ? 0..<shapes.count : shapes.count..<elements.count
         // By the counts of the last frame. Small work takes less time than to wake the threads.
-        let work = zip(elements, items).map { $0.cost * $1 }, total = work.reduce(0, +)
+        let work = zip(elements, items).map { $0.cost * $1 }, total = work[chosen].reduce(0, +)
         let joins = joins && items[..<shapes.count].reduce(0, +) > 64
         guard total >= 4000 else {
-            for (e, element) in elements.enumerated() { items[e] = element.add(to: batch, now) }
+            for e in chosen { items[e] = elements[e].add(to: batch, now) }
             return
         }
         /// `band`: a part of the items of one element. Without it all of these elements, one after another.
         struct Job { var elements: [Int], band: Range<Int>?, scope: EELScope }
         var jobs: [Job] = []
-        for (e, element) in elements.enumerated() where !chained[e] {
-            let parts = min(8, work[e] * 8 / total)
+        for e in chosen where !chained[e] {
+            let element = elements[e], parts = min(8, work[e] * 8 / total)
             guard element.isIndependent, parts > 1 else {
                 jobs.append(Job(elements: [e], band: nil, scope: element.scope))
                 continue
@@ -457,7 +347,7 @@ final class PresetGeometry {
                 jobs.append(Job(elements: [e], band: count * part / parts ..< count * (part + 1) / parts, scope: copies[e][part]))
             }
         }
-        let chain = elements.indices.filter { chained[$0] }
+        let chain = chosen.filter { chained[$0] }
         if let first = chain.first { jobs.append(Job(elements: chain, band: nil, scope: elements[first].scope)) }
         // Each job has its own elements or its own copy of their variables, and its own batches.
         nonisolated(unsafe) let list = jobs, all = elements, given = now
@@ -478,11 +368,11 @@ final class PresetGeometry {
             if let band = job.band { return all[job.elements[0]].run(band, job.scope, given, to: out[j][0]) }
             for (k, e) in job.elements.enumerated() { counts[e] = all[e].add(to: out[j][k], given) }
         }
-        for (e, element) in elements.enumerated() {
+        for e in chosen {
             for (j, job) in jobs.enumerated() {
                 if let k = job.elements.firstIndex(of: e) { batch.append(out[j][k]) }
             }
-            if counts[e] < 0 { element.end(now, to: batch) } else { items[e] = counts[e] }
+            if counts[e] < 0 { elements[e].end(now, to: batch) } else { items[e] = counts[e] }
         }
     }
 }
@@ -518,7 +408,7 @@ extension GeometryElement {
 }
 
 /// The geometry of a frame, in MilkDrop's order. Motion vectors go on the last frame, so the warp pass moves (or
-/// drops) them. Drawn on the new frame after the warp pass: the new preset's shapes and waves, the old preset's, the
+/// drops) them. Drawn on the new frame after the warp pass: the new preset's shapes, the old preset's, the waves of both, the
 /// basic wave, darken center, outer and inner border.
 final class FrameGeometry {
     typealias Part = (geometry: PresetGeometry, equations: PresetEquations)
@@ -529,13 +419,20 @@ final class FrameGeometry {
     private let basicWave = BasicWave()
 
     /// `current`: the new preset; `previous`: the old one while blending, with `blendProgress` (0…1) the new one's
-    /// linear share. `mixed`: butterchurn's `mixFrameEquations` of the two (or `current.equations.values`).
-    func build(current: Part, previous: Part?, blendProgress: Double, mixed: [String: Double],
+    /// linear share. `mixed`: the values of the two (or `current.equations.values`).
+    func build(current: Part, previous: Part?, blendProgress: Float, mixed: [String: Double], wraps: Bool,
                frame: FrameGlobals, audio: AudioLevels) {
         batch.reset(pixels: SIMD2(Float(frame.pixels.x), Float(frame.pixels.y)))
-        current.geometry.add(to: batch, eq: current.equations, frame: frame, audio: audio, alpha: previous == nil ? 1 : blendProgress, joins: joins)
+        func add(_ preset: Part, _ alpha: Float, _ part: PresetGeometry.Part) {
+            preset.geometry.add(to: batch, eq: preset.equations, frame: frame, audio: audio, alpha: alpha, wraps: wraps, part: part, joins: joins)
+        }
         if let previous {
-            previous.geometry.add(to: batch, eq: previous.equations, frame: frame, audio: audio, alpha: 1 - blendProgress, joins: joins)
+            for part in [PresetGeometry.Part.shapes, .waves] {
+                add(current, blendProgress, part)
+                add(previous, 1 - blendProgress, part)
+            }
+        } else {
+            add(current, 1, .all)
         }
         basicWave.add(to: batch, values: mixed, blendProgress: previous == nil ? nil : blendProgress, frame: frame, audio: audio)
         Borders.add(to: batch, values: mixed, frame: frame)

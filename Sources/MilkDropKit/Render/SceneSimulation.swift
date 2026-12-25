@@ -41,7 +41,7 @@ struct AnalysisClock {
 }
 
 /// Everything of a frame that needs no GPU: clock, audio, equations, meshes, shapes, waves and shader values.
-/// `Renderer` draws it with Metal, `SceneFrame` carries it to the other backends and to a projector.
+/// `SceneFrame` carries it to the backends and to a projector.
 public class SceneSimulation {
     /// Cells of the warp mesh and of the comp grid.
     struct Grid {
@@ -61,6 +61,7 @@ public class SceneSimulation {
     let grid: Grid
     let geometry = FrameGeometry()
     #if !canImport(Metal)
+    /// The spectrum and the oscilloscope. The apps for Apple's systems draw them in other views.
     let classic = ClassicRenderer()
     #endif
     var announcement: (start: Double, duration: Double)?
@@ -78,20 +79,71 @@ public class SceneSimulation {
         let equations: PresetEquations
         let geometry: PresetGeometry
         let random: PresetRandom, usesRotations: Bool
-        /// The registers of the warp and the comp shader. Only made when needed: that parses both.
-        lazy var constants = [(compiled.preset.warp, ShaderStage.warp, compiled.preset.warpVersion, compiled.warp),
-                              (compiled.preset.comp, .comp, compiled.preset.compVersion, compiled.comp)].map { source, stage, version, shader in
-            if let code = OriginalCode.find(source, stage, version: version) { return ConstantLayout(code, missing: shader.missing) }
-            guard !source.isEmpty, let program = try? HLSLParser.parse(source) else { return ConstantLayout() }
-            return ConstantLayout(HLSLAssignments.reachable(program), missing: shader.missing)
-        }
+        /// When it came on the screen. The `time` of its shaders starts there.
+        var start = 0.0
+        /// While it blends in: the values of the file ease from those of the preset before.
+        private var easing: (start: Float, duration: Float, from: [String: Float])?
+        /// Values of the preset before that replace those of the file.
+        private var kept: [String: Float] = [:]
+        /// Transparency and orientation of the echo in the file of the preset before.
+        private(set) var echoBefore: SIMD2<Float> = .zero
+        let layouts: RegisterLayouts
         var readsRegisters: Bool { compiled.warp.readsRegisters || compiled.comp.readsRegisters }
         init(_ compiled: any PresetShaders, _ equations: PresetEquations, _ geometry: PresetGeometry, random: RandomStreams) {
             self.compiled = compiled
             self.equations = equations
             self.geometry = geometry
             self.random = PresetRandom(random)
+            layouts = RegisterLayouts(compiled.preset, [compiled.warp, compiled.comp])
             usesRotations = [compiled.preset.warp, compiled.preset.comp].contains { $0.contains("rot_") }
+        }
+
+        /// Values that per-frame code can change and that do not move pixels.
+        static let easedValues = [
+            "decay", "wave_a", "wave_r", "wave_g", "wave_b", "wave_x", "wave_y", "wave_mystery", "ob_size", "ob_r", "ob_g", "ob_b",
+            "ob_a", "ib_size", "ib_r", "ib_g", "ib_b", "ib_a", "mv_x", "mv_y", "mv_dx", "mv_dy", "mv_l", "mv_r", "mv_g", "mv_b", "mv_a",
+            "echo_zoom", "echo_alpha", "gamma", "blur1_min", "blur2_min", "blur3_min", "blur1_max", "blur2_max", "blur3_max",
+            "blur1_edge_darken",
+        ]
+        /// Settings that the code cannot reach.
+        static let easedSettings = ["wave_scale", "wave_smoothing", "modwavealphastart", "modwavealphaend", "warpscale", "fshader"]
+
+        private func file(_ key: String) -> Float { kept[key] ?? Float(compiled.preset.values[key] ?? 0) }
+
+        func ease(from old: Active, at time: Double, duration: Double) {
+            echoBefore = SIMD2(old.file("echo_alpha"), old.file("echo_orient"))
+            var from = Dictionary(uniqueKeysWithValues: (Self.easedSettings + Self.easedValues).map { ($0, old.setting($0, at: time)) })
+            // Motion vectors that fade out stay where they are, in both presets and also after the blend.
+            if file("mv_a") < 0.001, old.file("mv_a") >= 0.001 {
+                for key in ["mv_x", "mv_y", "mv_dx", "mv_dy", "mv_l", "mv_r", "mv_g", "mv_b"] {
+                    guard let value = from.removeValue(forKey: key) else { continue }
+                    keep(key, value)
+                    old.keep(key, value)
+                }
+            }
+            easing = (Float(time), Float(duration), from)
+        }
+
+        private func keep(_ key: String, _ value: Float) {
+            kept[key] = value
+            easing?.from[key] = nil
+            equations.setFile(key, Double(value))
+        }
+
+        func runFrame(_ globals: FrameGlobals, at time: Double) {
+            var eased: [String: Float] = [:]
+            if let easing, Float(time) <= easing.start + easing.duration {
+                for key in Self.easedValues where easing.from[key] != nil { eased[key] = setting(key, at: time) }
+            }
+            equations.runFrame(globals, eased: eased)
+        }
+
+        /// The original's `CBlendableFloat::eval`.
+        func setting(_ key: String, at time: Double) -> Float {
+            let value = file(key), now = Float(time)
+            guard let easing, let from = easing.from[key], now >= easing.start, now <= easing.start + easing.duration else { return value }
+            let mix = (now - easing.start) / easing.duration
+            return from * (1 - mix) + value * mix
         }
     }
 
@@ -99,6 +151,8 @@ public class SceneSimulation {
     private(set) var previous: Active?
     /// nil unless a preset on screen reads registers that it does not set.
     private var registers: ConstantRegisters?
+    /// Otherwise: the registers of an earlier time, and what the presets since then wrote. Nobody reads what older ones left.
+    private var registersBefore = ConstantRegisters(), writes: [RegisterWrites] = [], written = RegisterWrites()
     private var pattern: BlendPattern
     private var blendStart = 0.0, blendDuration = 0.0, shownAt = 0.0
     /// How long presets show, for the variable `progress`; as in `PresetCycler` unless the owner sets it.
@@ -135,11 +189,14 @@ public class SceneSimulation {
     func show(_ compiled: any PresetShaders, blend: Double) throws {
         var preset = compiled.preset
         preset.values["old_wave_mode"] = current?.compiled.preset.values["wave_mode"] ?? preset.values["wave_mode"]
-        let equations = try PresetEquations(preset, globals: globals, frame: frameGlobals, random: random.code)
-        let shapes = try PresetGeometry(preset, blurs: compiled.blurLevel > 0, globals: globals, q: equations.q, frame: frameGlobals, random: random.code)
-        previous = blend > 0 ? current : nil
+        let blends = blend > 0 && current != nil
+        let equations = try PresetEquations(preset, globals: globals, frame: frameGlobals, blank: blends, random: random.code)
+        let shapes = try PresetGeometry(preset, globals: globals, q: equations.q, frame: frameGlobals, blank: blends, random: random.code)
+        previous = blends ? current : nil
         let active = Active(compiled, equations, shapes, random: random)
-        if previous?.readsRegisters != true { registers = active.readsRegisters ? ConstantRegisters() : nil }
+        changeRegisters(to: active)
+        active.start = time
+        if let previous { active.ease(from: previous, at: time, duration: blend) }
         current = active
         shownAt = time
         blendStart = time
@@ -147,23 +204,55 @@ public class SceneSimulation {
         pattern = BlendPattern(width: grid.warp.x, height: grid.warp.y, aspect: SIMD2(Float(aspect.x), Float(aspect.y)), random: random.stream(.blend))
     }
 
-    /// While the preset on screen has projectM's mode, this makes the frames.
-    var layers: PMScene?
+    private func changeRegisters(to active: Active) {
+        if let registers {
+            registersBefore = registers
+        } else {
+            writes = writes.suffix(3) + [written]
+        }
+        written = RegisterWrites()
+        registers = nil
+        guard active.readsRegisters || previous?.readsRegisters == true else { return }
+        for frame in writes { frame.replay(into: &registersBefore, size: frameSize) }
+        writes = []
+        registers = registersBefore
+    }
 
-    func show(_ prepared: PMPrepared, blend: Double) throws {
-        let scene = layers ?? PMScene(budget: globals.budget, random: random.code, referenceFPS: referenceFPS)
-        try scene.show(prepared, blend: blend, size: frameSize, fps: fps, length: presetSeconds)
+    /// While the preset on screen has the mode of another engine, this makes the frames.
+    var layers: (any LayerScene)?
+
+    func show(_ prepared: any LayerPreset, blend: Double) throws {
+        if try layers?.show(prepared, blend: blend, size: frameSize, fps: fps, length: presetSeconds) == true { return }
+        let scene = prepared.scene(budget: globals.budget, random: random.code, referenceFPS: referenceFPS)
+        _ = try scene.show(prepared, blend: blend, size: frameSize, fps: fps, length: presetSeconds)
         layers = scene
     }
 
     /// One timeline for Metal, Direct3D and OpenGL ES. Both presets see the
     /// same audio window, equation globals, mesh and blend progress.
     struct FramePlan {
+        /// A warp or composite pass.
+        struct Pass {
+            let active: Active, old: Bool
+            let values: [String: Double]
+            let cover: PassCover
+        }
         let old: Active?
         let globals: FrameGlobals
-        let progress: Double
+        let progress: Float
         let mixed: [String: Double]
+        /// In drawing order.
+        let warps: [Pass], comps: [Pass]
+        /// How many blur levels this frame makes.
+        let blurLevel: Int
+        /// Whether textured shapes and the composite without a shader repeat the picture. MilkDrop sets no address mode for
+        /// them. They get that of the pass before: blur, else warp.
+        let wraps: Bool
     }
+
+    /// The highest blur level that the last composite read. MilkDrop learns from the passes that it draws which levels it
+    /// needs: the warp of this frame and the composite of the frame before.
+    private var composedBlur = 0
 
     private var analysisClock = AnalysisClock()
 
@@ -183,8 +272,8 @@ public class SceneSimulation {
                 advanceTime(step)
                 audio.update(left: channel(0), right: channel(1), sampleRate: sampleRate, fps: min(60, fps), frame: frame)
                 let g = frameGlobals
-                current.equations.runFrame(g)
-                if time < blendStart + blendDuration { previous?.equations.runFrame(g) }
+                current.runFrame(g, at: time)
+                if time < blendStart + blendDuration { previous?.runFrame(g, at: time) }
                 continue
             }
             guard let frame = SceneFrame(self, left: channel(0), right: channel(1), sampleRate: sampleRate, now: step,
@@ -207,33 +296,57 @@ public class SceneSimulation {
         if analyze {
             audio.update(left: left(), right: right(), sampleRate: sampleRate, fps: analysisFPS, frame: analysisFrame)
         }
+        written.nextFrame()
         let g = frameGlobals
-        let progress = blendDuration > 0 ? (time - blendStart) / blendDuration : 1
-        if progress >= 1 { previous = nil }
+        let progress = blendDuration > 0 ? Float(time - blendStart) / Float(blendDuration) : 1
+        if progress > 1 || blendDuration <= 0 { previous = nil }
         let old = previous
-        current.equations.runFrame(g)
+        current.runFrame(g, at: time)
         var mixed = current.equations.values
         if let old {
-            old.equations.runFrame(g)
-            mixed = Self.mix(progress, new: mixed, old: old.equations.values)
+            old.runFrame(g, at: time)
+            mixed = mix(progress, current, old)
         }
         // MilkDrop clears the last frame after it draws the vectors of the first frame of a size.
         geometry.vectors.reset()
         if vectorSize == frameSize { geometry.buildVectors(mixed: mixed, frame: g, mesh: mesh) }
         vectorSize = frameSize
-        mesh.update(current.equations, time: time, aspect: aspect)
-        if let old {
-            mesh.update(old.equations, time: time, aspect: aspect, blend: (pattern, Float(progress)))
-        }
-        return FramePlan(old: old, globals: g, progress: progress, mixed: mixed)
+        // Both presets move by the waves of the new one.
+        let waves = WarpMesh.Waves(speed: current.setting("warpanimspeed", at: time), scale: current.setting("warpscale", at: time))
+        mesh.update(current.equations, time: time, aspect: aspect, waves: waves)
+        if let old { mesh.update(old.equations, time: time, aspect: aspect, waves: waves, blend: (pattern, progress, frameSize)) }
+        let warps = Self.passes(current, old, mixed) { !$0.warp.isEmpty }, comps = Self.composites(current, old, mixed)
+        let level = max(composedBlur, warps.map(\.active.compiled.warp.blurLevel).max() ?? 0)
+        composedBlur = comps.map(\.active.compiled.comp.blurLevel).max() ?? 0
+        return FramePlan(old: old, globals: g, progress: progress, mixed: mixed, warps: warps, comps: comps, blurLevel: min(level, 3),
+                         wraps: level == 0 && current.compiled.preset.wrapsWarp(mixed))
     }
 
-    func shaderFrame(_ v: [String: Double], _ active: Active, mins: SIMD3<Float>, maxs: SIMD3<Float>, user: [SIMD2<Float>]) -> ShaderFrame {
+    /// The passes of one stage. A preset without a shader for it gets the mixed values. When both have none, the values and the
+    /// mesh do the whole blend, and one pass is enough.
+    private static func passes(_ current: Active, _ old: Active?, _ mixed: [String: Double], hasShader: (Preset) -> Bool) -> [FramePlan.Pass] {
+        guard let old, hasShader(old.compiled.preset) || hasShader(current.compiled.preset) else {
+            return [FramePlan.Pass(active: current, old: false, values: mixed, cover: .all)]
+        }
+        return [FramePlan.Pass(active: old, old: true, values: hasShader(old.compiled.preset) ? old.equations.values : mixed, cover: .all),
+                FramePlan.Pass(active: current, old: false, values: mixed, cover: .new)]
+    }
+
+    private static func composites(_ current: Active, _ old: Active?, _ mixed: [String: Double]) -> [FramePlan.Pass] {
+        let passes = passes(current, old, mixed) { !$0.comp.isEmpty }
+        guard passes.count == 2, let old, current.compiled.preset.comp.isEmpty else { return passes }
+        // MilkDrop always draws the composite without a shader first and over the whole picture. Here it is that of the new preset.
+        return [FramePlan.Pass(active: current, old: false, values: mixed, cover: .all),
+                FramePlan.Pass(active: old, old: true, values: old.equations.values, cover: .old)]
+    }
+
+    func shaderFrame(_ v: [String: Double], _ active: Active, user: [SIMD2<Float>]) -> ShaderFrame {
         var f = ShaderFrame()
         let size = frameSize
         f.size = SIMD2(Float(size.x), Float(size.y))
         f.aspect = SIMD2(Float(aspect.x), Float(aspect.y))
         (f.time, f.fps, f.frame, f.progress) = (Float(time), Float(fps), Float(equationFrame), Float(presetProgress))
+        f.presetTime = Float(time - active.start).truncatingRemainder(dividingBy: 10000)
         (f.bass, f.mid, f.treb) = (audio.bass, audio.mid, audio.treb)
         (f.bassAtt, f.midAtt, f.trebAtt) = (audio.bassAtt, audio.midAtt, audio.trebAtt)
         // MilkDrop means the mean of the three, but a comma in `0.3333f*(bass, mid, treb)` leaves the last one.
@@ -258,7 +371,7 @@ public class SceneSimulation {
         (f.echoAlpha, f.fShader) = (n("echo_alpha", 0), n("fshader", 0))
         (f.invert, f.brighten) = (n("invert", 0) != 0, n("brighten", 0) != 0)
         (f.darken, f.solarize) = (n("darken", 0) != 0, n("solarize", 0) != 0)
-        (f.blurMin, f.blurMax) = (mins, maxs)
+        (f.blurMin, f.blurMax) = Blur.ranges(v)
         f.userTextureSizes = user
         return f
     }
@@ -268,19 +381,20 @@ public class SceneSimulation {
     /// Puts what the shader reads from the registers into its uniforms. Call it for each pass in drawing order, also for
     /// a composite that is not drawn.
     func bindRegisters(_ active: Active, comp: Bool, _ uniforms: inout ShaderUniforms) {
-        guard registers != nil else { return }
-        let shader = comp ? active.compiled.comp : active.compiled.warp
-        registers?.bind(active.constants[comp ? 1 : 0], textures: shader.userTextures, &uniforms)
+        let stage = comp ? 1 : 0
+        if registers == nil { return written.pass(active.layouts, stage: stage, uniforms) }
+        registers?.bind(active.layouts.all[stage], textures: active.layouts.textures[stage], &uniforms)
     }
 
     /// The same for the blur passes.
     func blurRegisters(scale: [Float], bias: [Float], edge: Float) {
+        if registers == nil { return written.blurred(scale: scale, bias: bias, edge: edge) }
         registers?.blur(size: frameSize, scale: scale, bias: bias, edge: edge)
     }
 
-    func compVertices(_ active: Active, values: [String: Double], blend: Bool) -> [Float] {
-        corners(active, values: values).vertices(size: grid.comp, pixels: frameSize, aspect: SIMD2(Float(aspect.x), Float(aspect.y)), blend: blend ? mesh : nil,
-                                                     echo: Self.echo(values))
+    func compVertices(_ pass: FramePlan.Pass) -> [Float] {
+        corners(pass.active).vertices(size: grid.comp, pixels: frameSize, aspect: SIMD2(Float(aspect.x), Float(aspect.y)), mesh: mesh, cover: pass.cover,
+                                      echo: Self.echo(pass.values))
     }
 
     /// Zoom and orientation (0...3) of the video echo.
@@ -289,7 +403,7 @@ public class SceneSimulation {
         SIMD2(Float(values["echo_zoom"] ?? 2), fmodf(Float(values["echo_orient"] ?? 0).rounded(.towardZero), 4))
     }
 
-    func corners(_ active: Active, values: [String: Double]) -> CompCorners {
+    func corners(_ active: Active) -> CompCorners {
         active.compiled.preset.comp.isEmpty ? CompCorners(fixed: true, colors: []) : CompCorners(fixed: false, colors: hueBase)
     }
 
@@ -372,22 +486,46 @@ public class SceneSimulation {
         frame += 1
     }
 
-    /// Butterchurn's `mixFrameEquations`: numbers ease across, switches flip halfway.
-    static func mix(_ t: Double, new e: [String: Double], old i: [String: Double]) -> [String: Double] {
-        let s = 0.5 - 0.5 * cos(t * .pi), r = 1 - s
+    /// The original's `CosineInterp`.
+    static func eased(_ progress: Float) -> Float { 0.5 - 0.5 * roundedCos(progress * 3.1415926535898) }
+
+    /// The per-frame values while two presets blend, as the original's `RunPerFrameEquations`: numbers ease across, switches
+    /// flip halfway. When only one preset has a composite shader, the switches have its values during the whole blend.
+    private func mix(_ progress: Float, _ current: Active, _ old: Active) -> [String: Double] {
+        let e = current.equations.values, i = old.equations.values
+        let shaders = (old: !old.compiled.preset.comp.isEmpty, new: !current.compiled.preset.comp.isEmpty)
+        let snap = Double(shaders.old == shaders.new ? 0.5 : shaders.old ? -0.01 : 1.01 as Float)
+        let s = Double(Self.eased(progress)), r = 1 - s
         var a = e
-        for key in ["decay", "wave_a", "wave_r", "wave_g", "wave_b", "wave_x", "wave_y", "wave_mystery", "ob_size", "ob_r", "ob_g",
-                    "ob_b", "ob_a", "ib_size", "ib_r", "ib_g", "ib_b", "ib_a", "mv_x", "mv_y", "mv_dx", "mv_dy", "mv_l", "mv_r", "mv_g",
-                    "mv_b", "mv_a", "echo_zoom", "echo_alpha", "echo_orient", "blur1_min", "blur2_min", "blur3_min", "blur1_max", "blur2_max", "blur3_max", "blur1_edge_darken"] {
+        for key in Active.easedValues {
             a[key] = s * (e[key] ?? 0) + r * (i[key] ?? 0)
         }
-        for key in ["wave_usedots", "wave_thick", "wave_additive", "wave_brighten", "darken_center", "gamma", "wrap", "invert",
+        for key in ["echo_orient", "wave_usedots", "wave_thick", "wave_additive", "wave_brighten", "darken_center", "wrap", "invert",
                     "brighten", "darken", "solarize"] {
-            a[key] = s < 0.5 ? i[key] : e[key]
+            a[key] = s < snap ? i[key] : e[key]
+        }
+        // MilkDrop compares `wrap` with the point of the flip too, so it is off while a preset with a composite shader comes and
+        // on while one goes.
+        a["wrap"] = (a["wrap"] ?? 1) > snap ? 1 : 0
+        for key in Active.easedSettings { a[key] = Double(current.setting(key, at: time)) }
+        // An echo that changes its orientation fades out and in again.
+        let echo = SIMD2(Float(current.compiled.preset.values["echo_alpha"] ?? 0), Float(current.compiled.preset.values["echo_orient"] ?? 0))
+        if current.setting("echo_alpha", at: time) > 0.01, current.echoBefore.x > 0.01, echo.y != current.echoBefore.y {
+            let alpha = Float(a["echo_alpha"] ?? 0), share = 2 * Self.eased(progress)
+            if Double(progress) < snap {
+                a["echo_orient"] = Double(current.echoBefore.y)
+                a["echo_alpha"] = Double(alpha * (1 - share))
+            } else {
+                a["echo_alpha"] = Double(alpha * (share - 1))
+            }
         }
         return a
     }
 }
+
+/// The part of the picture that a pass draws while two presets blend: all of it, or the share of one of them. The alpha of the
+/// vertices is the share of the new one, also for `old`.
+enum PassCover: UInt8 { case all, new, old }
 
 /// The corner colors of a composite pass. They and the warp mesh of the frame give its whole grid.
 struct CompCorners {
@@ -403,16 +541,16 @@ struct CompCorners {
     private static let known = Mutex(Recent<Key, [Float]>())
 
     /// The comp grid as `MDVertex`, one per grid vertex (drawn with `indices`), with row 0 and v 0 at the top.
-    /// `blend`: the warp mesh with the new preset's shares, which go into alpha, or nil for 1 everywhere.
+    /// `mesh`: has the new preset's shares, which go into alpha unless `cover` is `all`.
     ///
     /// `echo`: zoom and orientation of the video echo, for a composite without a shader. Its place in the picture is the
     /// second pair of coordinates: MilkDrop has it in the vertices too, and a formula in the shader gives other last bits.
     ///
     /// The grid is MilkDrop's: denser at the center, and with two middle columns and rows, because the angle jumps
     /// there. Colors and polar coordinates are exact at the vertices only.
-    func vertices(size: SIMD2<Int>, pixels: SIMD2<Int>, aspect: SIMD2<Float>, blend: WarpMesh?, echo: SIMD2<Float> = SIMD2(1, 0)) -> [Float] {
+    func vertices(size: SIMD2<Int>, pixels: SIMD2<Int>, aspect: SIMD2<Float>, mesh: WarpMesh, cover: PassCover, echo: SIMD2<Float> = SIMD2(1, 0)) -> [Float] {
         let (w, h) = (size.x, size.y), n = WarpMesh.floatsPerVertex
-        if fixed { return fixedVertices(size: size, pixels: pixels, blend: blend, echo: echo) }
+        if fixed { return Self.fixedVertices(size: size, pixels: pixels, echo: echo) }
         let us = (0...w).map { Self.line($0, w) }, vs = (0...h).map { Self.line($0, h) }, half = 0.5 / SIMD2(Float(pixels.x), Float(pixels.y))
         var out = Self.known.withLock {
             $0.value(Key(size: size, pixels: pixels, aspect: aspect)) { Self.places(us, vs, half: half, aspect: aspect) }
@@ -425,7 +563,7 @@ struct CompCorners {
                     let o = (row * (w + 1) + col) * n, x = xs[col], y = ys[row]
                     let c = hue[0] * x * y + hue[1] * (1 - x) * y + hue[2] * x * (1 - y) + hue[3] * (1 - x) * (1 - y)
                     (out[o + 8], out[o + 9], out[o + 10]) = (milkDropChannel(c.x), milkDropChannel(c.y), milkDropChannel(c.z))
-                    if let blend { out[o + 11] = Self.share(blend, us[col], vs[row]) }
+                    if cover != .all { out[o + 11] = Self.share(mesh, x, y) }
                 }
             }
         }
@@ -437,12 +575,8 @@ struct CompCorners {
         return (0...h).flatMap { row in
             (0...w).flatMap { col -> [Float] in
                 let u = us[col], v = vs[row]
-                #if !canImport(Metal)
                 // Without the half pixel that the renderer adds.
                 let place = SIMD2((u - half.x) * 2 - 1, -((v - half.y) * 2 - 1))
-                #else
-                let place = SIMD2(u * 2 - 1, 1 - v * 2)
-                #endif
                 let px = (u * 2 - 1) * aspect.x, py = (v * 2 - 1) * aspect.y
                 let right = col > w / 2, below = row > h / 2, middle = (col == w / 2 || col == w / 2 + 1, row == h / 2 || row == h / 2 + 1)
                 let ang: Float = switch middle {
@@ -458,25 +592,21 @@ struct CompCorners {
 
     /// The composite without a shader is two triangles that meet on the diagonal from the top left, one pixel
     /// larger than the screen and against wrapped edges. All cells but the one with that diagonal are empty.
-    private func fixedVertices(size: SIMD2<Int>, pixels: SIMD2<Int>, blend: WarpMesh?, echo: SIMD2<Float>) -> [Float] {
-        let (w, h) = (size.x, size.y), n = WarpMesh.floatsPerVertex, quad = blend == nil
+    private static func fixedVertices(size: SIMD2<Int>, pixels: SIMD2<Int>, echo: SIMD2<Float>) -> [Float] {
+        let (w, h) = (size.x, size.y), n = WarpMesh.floatsPerVertex
         let stretch = SIMD2(1 + 1 / Float(pixels.x), 1 + 1 / Float(pixels.y))
-        let us = (0...w).map { quad ? ($0 == w ? 1 : 0) : Self.line($0, w) }, vs = (0...h).map { quad ? min(Float($0), 1) : Self.line($0, h) }
-        let echoes = (Self.echoed(us, echo.x, echo.y.truncatingRemainder(dividingBy: 2) != 0), Self.echoed(vs, echo.x, echo.y >= 2))
+        let us = (0...w).map { $0 == w ? 1 : 0 as Float }, vs = (0...h).map { min(Float($0), 1) }
+        let echoes = (echoed(us, echo.x, echo.y.truncatingRemainder(dividingBy: 2) != 0), echoed(vs, echo.x, echo.y >= 2))
         return [Float](unsafeUninitializedCapacity: (w + 1) * (h + 1) * n) { out, count in
             var o = 0
             for row in 0...h {
                 for col in 0...w {
                     let u = us[col], v = vs[row]
-                    #if !canImport(Metal)
                     let place = SIMD2((u * 2 - 1) * stretch.x, (1 - v * 2) * stretch.y)
-                    #else
-                    let place = SIMD2(u * stretch.x * 2 - 1, 1 - v * stretch.y * 2)
-                    #endif
                     (out[o], out[o + 1], out[o + 2], out[o + 3]) = (place.x, place.y, u, v)
                     (out[o + 4], out[o + 5]) = (echoes.0[col], echoes.1[row])
                     for i in 6..<11 { out[o + i] = 0 }
-                    out[o + 11] = blend.map { Self.share($0, u, v) } ?? 1
+                    out[o + 11] = 1
                     o += n
                 }
             }
@@ -515,12 +645,14 @@ struct CompCorners {
         return out
     }
 
-    /// The warp mesh alpha at (u, v) of the comp grid, as butterchurn's `generateCompColors`.
+    /// The share of the new preset at a place of the comp grid, from the bytes of the mesh around it.
+    /// (0, 0) is the bottom left corner. MilkDrop multiplies with one line more than the mesh has.
     private static func share(_ mesh: WarpMesh, _ u: Float, _ v: Float) -> Float {
         let mw = mesh.size.x, mh = mesh.size.y
-        let x = min(max(u * Float(mw + 1), 0), Float(mw - 1)), y = min(max(v * Float(mh + 1), 0), Float(mh - 1))
-        let ix = Int(x), iy = Int(y), fx = x - Float(ix), fy = y - Float(iy)
-        let a = { (c: Int, r: Int) in mesh.alphas[r * (mw + 1) + c] }
-        return a(ix, iy) * (1 - fx) * (1 - fy) + a(ix + 1, iy) * fx * (1 - fy) + a(ix, iy + 1) * (1 - fx) * fy + a(ix + 1, iy + 1) * fx * fy
+        let x = max(min(u * Float(mw + 1), Float(mw - 1)), 0), y = max(min(v * Float(mh + 1), Float(mh - 1)), 0)
+        let ix = Int(x), iy = Int(y), fx = Double(x - Float(ix)), fy = Double(y - Float(iy))
+        func byte(_ c: Int, _ r: Int) -> Double { Double((mesh.alphas[r * (mw + 1) + c] * 255).rounded()) }
+        let sum = byte(ix, iy) * (1 - fx) * (1 - fy) + byte(ix + 1, iy) * fx * (1 - fy) + byte(ix, iy + 1) * (1 - fx) * fy + byte(ix + 1, iy + 1) * fx * fy
+        return milkDropChannel(sum / 255)
     }
 }

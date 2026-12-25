@@ -31,6 +31,8 @@ public struct ShaderFrame: Sendable {
     /// aspectx, aspecty as butterchurn computes them.
     public var aspect = SIMD2<Float>(1, 1)
     public var time: Float = 0, fps: Float = 60, frame: Float = 0, progress: Float = 0
+    /// Since the preset came on the screen, if not `time`: the `time` of its shaders. Their other clocks go on from preset to preset.
+    public var presetTime: Float?
     public var bass: Float = 1, mid: Float = 1, treb: Float = 1, vol: Float = 1
     public var bassAtt: Float = 1, midAtt: Float = 1, trebAtt: Float = 1, volAtt: Float = 1
     /// q1...q32; missing values read as 0.
@@ -97,7 +99,7 @@ public struct ShaderUniforms: Sendable {
         let noise = SIMD4<Float>(256, 256, 1.0 / 256, 1.0 / 256), noiseLite = SIMD4<Float>(32, 32, 1.0 / 32, 1.0 / 32)
         texsize = size(f.size)
         aspect = size(f.aspect)
-        timing = SIMD4(f.time, f.fps, f.frame, f.progress)
+        timing = SIMD4(f.presetTime ?? f.time, f.fps, f.frame, f.progress)
         audio = SIMD4(f.bass, f.mid, f.treb, f.vol)
         audioAtt = SIMD4(f.bassAtt, f.midAtt, f.trebAtt, f.volAtt)
         (qa, qb, qc, qd, qe, qf, qg, qh) = (qv[0], qv[1], qv[2], qv[3], qv[4], qv[5], qv[6], qv[7])

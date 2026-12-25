@@ -3,8 +3,8 @@ import Foundation
 #endif
 
 /// All targets use the same preset parser, type checker, conversions, and
-/// uniform layout. Only the shading language and resource bindings differ.
-enum ShaderLanguage { case metal, d3d, gles }
+/// uniform layout. Only the shading language and resource bindings differ. Metal takes the GLSL, through SPIR-V.
+enum ShaderLanguage { case d3d, gles }
 
 extension HLSLTranslator {
     // A horizontal reflection in the feedback loop alternates the image
@@ -26,7 +26,7 @@ extension HLSLTranslator {
     /// `version`: of the shader (`PSVERSION`). `original`: use the code of the original's compiler if it is known.
     static func native(_ hlsl: String, stage: ShaderStage, language: ShaderLanguage, version: Int = 2, missing: Set<String> = [], original: Bool = true) throws -> TranslatedShader {
         let warp = language == .gles ? mobileWarp : defaultWarp
-        let source = hlsl.isEmpty ? (stage == .warp ? warp : defaultComp(language)) : hlsl
+        let source = hlsl.isEmpty ? (stage == .warp ? warp : defaultComp) : hlsl
         let generator = MSLGenerator(allowInternal: hlsl.isEmpty, stage: stage, language: language)
         generator.missing = missing
         let code: String
@@ -44,7 +44,7 @@ extension HLSLTranslator {
 
 extension MSLGenerator {
     /// The default composite gets the corner colors from the vertices.
-    var hasHue: Bool { allowInternal && stage == .comp && language != .metal }
+    var hasHue: Bool { allowInternal && stage == .comp }
 
     func condition(_ v: Value) throws -> String {
         language == .gles ? try convert(v, to: .scalar(.bool)).code : v.code
@@ -91,13 +91,6 @@ extension MSLGenerator {
         return Value(code: language == .d3d ? "\(tex).\(direct)(\(mode), \(args))" : "\(gl)(\(binding), \(args))", type: f4)
     }
 
-    private static let uniformBlock: String = {
-        let text = MSLPreamble.source
-        let start = text.range(of: "struct ShaderUniforms {")!.lowerBound
-        let end = text[start...].range(of: "};")!.upperBound
-        return String(text[start..<end])
-    }()
-
     func nativeProgram(members: [String], functions: [String], initializers: [String], body: String) -> String {
         let d3d = language == .d3d
         var header: String
@@ -111,7 +104,7 @@ extension MSLGenerator {
             #define dfdy ddy
             #define md_mul_cw(a,b) ((a)*(b))
             #define md_div_cw(a,b) ((a)/(b))
-            \(Self.uniformBlock)
+            \(MSLPreamble.uniformBlock)
             cbuffer Frame : register(b0) { ShaderUniforms md_u; };
             SamplerState md_smain : register(s0);
             SamplerState md_fw : register(s1);
@@ -134,6 +127,7 @@ extension MSLGenerator {
             #ifndef MD_JOIN
             #define MD_EXACT
             #define MD_JOIN(a,b,c) ((a)*(b)+(c))
+            #define MD_KEEP(x) (x)
             #endif
             // GLESFixed.hpp has its own for GPUs that round in another way.
             #ifndef MD_RCP
@@ -173,7 +167,7 @@ extension MSLGenerator {
             #define dfdy dFdy
             #define md_mul_cw matrixCompMult
             #define md_div_cw(a,b) ((a)/(b))
-            \(Self.uniformBlock)
+            \(MSLPreamble.uniformBlock)
             layout(std140) uniform Frame { ShaderUniforms md_u; };
             \(allowInternal && stage == .comp ? FixedPart.definitions : "")
             struct MDVaryings { vec2 uv; vec2 uv_orig; vec4 color; vec2 polar; };

@@ -20,7 +20,7 @@ static int captureCorpus(int argc, wchar_t** argv) {
     GPU gpu(d);
     gpu.initialize();
     Engine engine(gpu);
-    engine.initialize(1,32768);
+    engine.initialize(input.seed,32768);
     engine.referenceSetup(size.width,size.height,60);
     std::ofstream telemetry(input.out / "telemetry.tsv");
     corpus::telemetryHeader(telemetry);
@@ -29,6 +29,7 @@ static int captureCorpus(int argc, wchar_t** argv) {
         auto prepared = std::make_unique<Compiled>(d.device.Get());
         for (auto& dir : input.textures) prepared->shaders.directories.add(dir);
         prepared->shaders.directories.referenceMode = true;
+        prepared->shaders.directories.referenceSeed = input.seed;
         require(prepared->load(preset,MD_D3D),"Cannot compile preset");
         if (!prepared->shaders.log.empty()) std::cerr << prepared->shaders.log << '\n';
         prepared->shaders.upload(d);
@@ -64,7 +65,9 @@ static int captureCorpus(int argc, wchar_t** argv) {
     corpus::Pixels pixels(size.width*size.height*4);
     int frame = 0;
     corpus::capture(input,[&](const float* pcm,double now) {
-        if (frame++ == input.lead && !input.previous.empty()) show(input.preset,2.7);
+        if (frame == input.lead && !input.previous.empty()) show(input.preset,input.blend);
+        if (frame == input.lead + input.gap && !input.next.empty()) show(input.next,input.blend);
+        ++frame;
         gpu.output(surface.draw.Get(),false);
         require(engine.render(pcm,size.width,size.height,44100,now),"Render failed");
         d.context->CopyResource(staging.Get(),target.Get());

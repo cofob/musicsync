@@ -15,8 +15,8 @@
 // Linked programs on disk. The driver of a Mali-G31 needs 0.3 s for the two programs of a preset, and seconds in the exact
 // profile, but 2 ms for one that it made before.
 namespace milk::gles::programs {
-#ifdef __wasi__
-// WebGL does not give its programs. The browser keeps them itself.
+#if defined(__wasi__) || defined(__APPLE__)
+// WebGL does not give its programs, and neither does our OpenGL on Metal. The browser and macOS keep them themselves.
 struct Key {};
 inline Key key(std::initializer_list<const char*>) { return {}; }
 inline bool load(GLuint, const Key&) { return false; }
@@ -160,7 +160,7 @@ inline GLuint start(const char* version, const char* vertex, const char* fragmen
         key = {};
         return program;
     }
-#ifndef __wasi__
+#if !defined(__wasi__) && !defined(__APPLE__)
     if (key) glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
 #endif
     const auto add = [&](GLenum type, const char* source) {
@@ -176,6 +176,18 @@ inline GLuint start(const char* version, const char* vertex, const char* fragmen
     add(GL_FRAGMENT_SHADER, fragment);
     glLinkProgram(program);
     return program;
+}
+
+/// Whether the compiler has its answer about a program, so that `finish` does not wait. Also where the driver does not tell.
+inline bool ready(GLuint program) {
+    static const bool tells = [] {
+        const auto* names = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+        return names && std::strstr(names, "GL_KHR_parallel_shader_compile");
+    }();
+    GLint done = GL_TRUE;
+    constexpr GLenum completion = 0x91B1;  // GL_COMPLETION_STATUS_KHR
+    if (tells) glGetProgramiv(program, completion, &done);
+    return done != GL_FALSE;
 }
 
 /// Waits for the program and deletes it if it is not made. `message`: then that of the compiler.

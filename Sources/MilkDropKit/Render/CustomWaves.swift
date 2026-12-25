@@ -27,13 +27,13 @@ final class CustomWave: GeometryElement {
     private var scale: Float = 0, samples = 0
     private let points = UnsafeMutablePointer<GeometryVertex>.allocate(capacity: 512)
 
-    init(_ wave: Preset.Wave, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, random: @escaping () -> Double) throws {
+    init(_ wave: Preset.Wave, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, blank: Bool = false, random: @escaping () -> Double) throws {
         let settings = wave.values
         self.settings = settings
         func isOn(_ key: String) -> Bool { settings[key, default: 0] != 0 }
         (spectrum, dots, thick, additive) = (isOn("spectrum"), isOn("usedots"), isOn("thick"), isOn("additive"))
         let inputs = wave.values.filter { ["r", "g", "b", "a", "samples"].contains($0.key) }
-        let eq = try ElementEquations(values: inputs, initCode: wave.initCode, globals: globals, q: q, frame: frame, random: random)
+        let eq = try ElementEquations(values: inputs, initCode: wave.initCode, globals: globals, q: q, frame: frame, blank: blank, random: random)
         self.eq = eq
         frameCode = eq.scope.compileOrSkip(wave.frameCode)
         let point = EELScope(memory: EELMemory(budget: globals.budget), globals: globals, random: random)
@@ -112,7 +112,7 @@ final class CustomWave: GeometryElement {
             set(.r, color[0]); set(.g, color[1]); set(.b, color[2]); set(.a, color[3])
             scope.run(pointCode)
             let place = SIMD2(Float(v(.x) * 2 - 1), Float(v(.y) * -2 + 1))
-            points[m] = GeometryVertex(position: place * inv, color: milkDropColor(v(.r), v(.g), v(.b), v(.a) * alpha))
+            points[m] = GeometryVertex(position: place * inv, color: milkDropColor(v(.r), v(.g), v(.b), v(.a), share: alpha))
         }
     }
 

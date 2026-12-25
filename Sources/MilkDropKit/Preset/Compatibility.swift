@@ -3,8 +3,7 @@ import Synchronization
 #endif
 
 /// The engine whose picture a preset should give, where engines differ (`Renderer/COMPATIBILITY.md`).
-/// `projectM` works with OpenGL ES. The other renderers, and `butterchurn`, still give the picture of the original.
-public enum Compatibility: Int32, CaseIterable, Sendable {
+public enum Compatibility: Int, CaseIterable, Sendable {
     case original, projectM, butterchurn
 
     public var title: String {
@@ -20,8 +19,10 @@ public enum Compatibility: Int32, CaseIterable, Sendable {
     nonisolated(unsafe) static var selected = Compatibility.original  // one byte, so a preset gets the old mode or the new one
     #else
     private static let choice = Mutex(Compatibility.original)
+    /// Of the preset that this thread compiles, where a program shows presets of several modes.
+    @TaskLocal static var compiled: Compatibility?
     static var selected: Compatibility {
-        get { choice.withLock { $0 } }
+        get { compiled ?? choice.withLock { $0 } }
         set { choice.withLock { $0 = newValue } }
     }
     #endif

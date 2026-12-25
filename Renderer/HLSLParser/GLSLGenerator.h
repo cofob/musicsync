@@ -44,6 +44,10 @@ public:
         Flag_PackMatrixRowMajor = 1 << 2,
         Flag_LowerMatrixMultiplication = 1 << 3,
         Flag_AlternateNanPropagation = 1 << 4,
+        // As butterchurn's converter writes it: numbers with six decimals; pow, sqrt and log without abs().
+        Flag_ConverterText = 1 << 5,
+        // Variables without a value start with 0.
+        Flag_ZeroedVariables = 1 << 6,
     };
 
     struct Options

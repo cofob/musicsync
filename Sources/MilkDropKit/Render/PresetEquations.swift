@@ -39,7 +39,7 @@ final class PresetEquations {
     let memory: EELMemory
     let pixel: EELProgram
     private let frame: EELProgram
-    private let base: [(slot: Int, value: Double)]
+    private var base: [(slot: Int, value: Double)]
     private let qSlots: [Int]
     private var qInit: [Double]
     /// q1…q32 after this frame's per-frame code, for waves, shapes and shaders.
@@ -52,7 +52,9 @@ final class PresetEquations {
     private let pixelIndependent: Bool
     private var pixelCopies: [EELScope] = []
 
-    init(_ preset: Preset, globals: EELGlobals, frame now: FrameGlobals, random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
+    /// `blank`: the init code finds 0 in all variables. The original gives them their values too late when a preset blends in:
+    /// `LoadPerFrameEvallibVars` sets those of the preset that is still on the screen.
+    init(_ preset: Preset, globals: EELGlobals, frame now: FrameGlobals, blank: Bool = false, random: @escaping () -> Double = { .random(in: 0..<1) }) throws {
         self.preset = preset
         memory = EELMemory(budget: globals.budget)
         let scope = EELScope(memory: memory, globals: globals, random: random)
@@ -69,7 +71,7 @@ final class PresetEquations {
         fileValues = preset.values.filter { !PresetKeys.variables.contains($0.key) }
         qInit = Array(repeating: 0, count: 32)
         q = qInit
-        setBase(now)
+        if !blank { setBase(now) }
         scope.run(initCode)
         qInit = qSlots.map { scope[$0] }
         // The original executes only per_frame_init at load. A speculative
@@ -80,12 +82,20 @@ final class PresetEquations {
         refreshFrame(now)
     }
 
-    /// Runs per-frame code; `values` and `q` then hold its results.
-    func runFrame(_ now: FrameGlobals) {
+    /// Runs per-frame code; `values` and `q` then hold its results. `eased`: what the code gets instead of the values of the
+    /// file while the preset blends in.
+    func runFrame(_ now: FrameGlobals, eased: [String: Float] = [:]) {
         setBase(now)
+        for (name, value) in eased { scope[name] = Double(value) }
         for (slot, value) in zip(qSlots, qInit) { scope[slot] = value }
         scope.run(frame)
         refreshFrame(now)
+    }
+
+    /// Replaces a value of the file for all frames to come.
+    func setFile(_ name: String, _ value: Double) {
+        let slot = scope.slot(name)
+        for i in base.indices where base[i].slot == slot { base[i].value = value }
     }
 
     private func refreshFrame(_ now: FrameGlobals) {

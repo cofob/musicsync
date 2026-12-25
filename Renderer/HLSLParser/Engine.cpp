@@ -49,6 +49,12 @@ int String_FormatFloat(char * buffer, int size, float value) {
     return String_Printf(buffer, size, "float(%s)", number);
 }
 
+int String_FormatDecimals(char * buffer, int size, float value) {
+    const int length = String_Printf(buffer, size, "%f", value);
+    for (char * c = buffer; *c; ++c) if (*c == ',') *c = '.';
+    return length;
+}
+
 bool String_Equal(const char * a, const char * b) {
 	if (a == b) return true;
 	if (a == NULL || b == NULL) return false;
@@ -112,7 +118,12 @@ int String_ToInteger(const char * str, char ** endptr) {
 // Engine/Log.cpp
 
 /// The last error of this thread.
+#ifdef __wasi__
+// One thread, and no function to destroy its objects.
+static std::string Log_Text;
+#else
 thread_local std::string Log_Text;
+#endif
 
 void Log_Error(const char * format, ...) {
     va_list args;

@@ -12,10 +12,12 @@ public final class ThumbnailStore: Sendable {
     private let measures: PresetMeasures?
     private let memory = Mutex<[String: CGImage]>([:])
     private let limiter = AsyncLimiter(2)
-    private let gpuState = Mutex<(MTLDevice, Noise.Textures)?>(nil)
+    /// Image folders besides the bundled one, as the visualizer has them.
+    private let textureFolders: [URL]
 
     public init(folder: URL, index: URL?, textureFolders: [URL] = [], measures: URL? = nil) {
-        thumbnails = PresetThumbnails(folder: folder, textureFolders: textureFolders)
+        thumbnails = PresetThumbnails(folder: folder)
+        self.textureFolders = textureFolders
         self.index = index.map(CompileIndex.at)
         self.measures = measures.map(PresetMeasures.at)
     }
@@ -29,18 +31,18 @@ public final class ThumbnailStore: Sendable {
         guard index?.status(entry) != false else { return nil }
         await limiter.wait()
         defer { Task { await limiter.signal() } }
-        guard !Task.isCancelled, let (device, noise) = gpu() else { return nil }
+        guard !Task.isCancelled, let device = MTLCreateSystemDefaultDevice() else { return nil }
         let made = isMeasured(entry)
         if made, let image = thumbnails.cached(entry) { return remember(image, key) }  // made while waiting
         do {
-            let compiled = try await CompiledPreset.compile(PresetFile.load(entry.url), device: device, screenFormat: MilkDropController.screenFormat)
+            let compiled = try await CompiledPreset.compile(PresetFile.load(entry.url), device: device, textureFolders: textureFolders)
             index?.record(entry, ok: true)
             if let measures, !made {
-                measures.record(entry, try PresetMeasurer.measure(compiled, device: device, noise: noise))
+                measures.record(entry, try PresetMeasurer.measure(compiled, device: device))
                 measures.save()
             }
             if let image = thumbnails.cached(entry) { return remember(image, key) }
-            return remember(try thumbnails.make(compiled, entry: entry, device: device, noise: noise), key)
+            return remember(try thumbnails.make(compiled, entry: entry, device: device), key)
         } catch {
             index?.record(entry, ok: false, error: String(describing: error).prefix(200).description)
             index?.save()
@@ -57,16 +59,6 @@ public final class ThumbnailStore: Sendable {
             cache[key] = image
         }
         return image
-    }
-
-    private func gpu() -> (MTLDevice, Noise.Textures)? {
-        gpuState.withLock { value in
-            if let value { return value }
-            guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
-                  let noise = Noise.makeTextures(device: device, queue: queue) else { return nil }
-            value = (device, noise)
-            return value
-        }
     }
 }
 

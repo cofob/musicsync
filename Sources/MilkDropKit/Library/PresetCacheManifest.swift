@@ -11,9 +11,12 @@ public struct PresetCacheIndex: Codable, Equatable, Sendable {
         public var manifest: String
         public var presets: Int
         public var bytes: Int
+        /// Paths of the lists for the other platforms, by `PresetCatalog.Platform`.
+        public var catalogs: [String: String]?
 
-        public init(id: String, renderer: Int, created: String, manifest: String, presets: Int, bytes: Int) {
+        public init(id: String, renderer: Int, created: String, manifest: String, presets: Int, bytes: Int, catalogs: [String: String]? = nil) {
             (self.id, self.renderer, self.created, self.manifest, self.presets, self.bytes) = (id, renderer, created, manifest, presets, bytes)
+            self.catalogs = catalogs
         }
     }
 
@@ -60,16 +63,13 @@ public struct PresetCacheManifest: Codable, Equatable, Sendable {
         public var status: Status
         public var look: PresetLook?
         public var flash: FlashReport?
-        /// "milk", "thumb", "warp.macos", "comp.macos", "warp.ios", "comp.ios". A stage on the default shader has the
-        /// part of `defaults`.
+        /// "milk", "thumb".
         public var parts: [String: Part]
-        /// "warp", "comp": what the preset's own compiled shaders bind. Sets made before it lack it.
-        public var shaders: [String: ShaderInfo]?
 
         public init(name: String, pack: String, category: String, sha256: String, size: Int, mtime: Double, status: Status,
-                    look: PresetLook?, flash: FlashReport?, parts: [String: Part], shaders: [String: ShaderInfo]? = nil) {
+                    look: PresetLook?, flash: FlashReport?, parts: [String: Part]) {
             (self.name, self.pack, self.category, self.sha256, self.size, self.mtime) = (name, pack, category, sha256, size, mtime)
-            (self.status, self.look, self.flash, self.parts, self.shaders) = (status, look, flash, parts, shaders)
+            (self.status, self.look, self.flash, self.parts) = (status, look, flash, parts)
         }
     }
 
@@ -82,32 +82,69 @@ public struct PresetCacheManifest: Codable, Equatable, Sendable {
     public struct Chunk: Codable, Equatable, Sendable {
         public var id: String
         public var bytes: Int
-        /// "<group>/<category>": "milk/Dancer", "thumbs/Built-in", "shaders.ios/Fractal", "textures/".
+        /// "<group>/<category>": "milk/Dancer", "thumbs/Built-in", "shaders.ios.exact/Fractal", "gles/Dancer", "textures/".
         public var group: String
     }
 
     public var format = PresetCacheFormat.format
     public var renderer = PresetCacheFormat.renderer
     public var presets: [Entry]
-    /// The default shaders' compiled parts: "warp.macos" …
-    public var defaults: [String: Part]
     public var textures: [Texture]
     public var chunks: [Chunk]
+    /// Not in the file: `PresetCDN.manifest` adds the list of this platform.
+    public var shaders: PresetShaderList?
 
-    public init(presets: [Entry], defaults: [String: Part], textures: [Texture], chunks: [Chunk]) {
-        (self.presets, self.defaults, self.textures, self.chunks) = (presets, defaults, textures, chunks)
+    public init(presets: [Entry], textures: [Texture], chunks: [Chunk]) {
+        (self.presets, self.textures, self.chunks) = (presets, textures, chunks)
     }
 
     public static func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Bytes to the device per category: `.milk`, picture and this platform's shaders.
-    public func bytes(platform: String = PresetCDN.platform) -> [String: Int] {
-        let kinds = ["milk", "thumb", "warp.\(platform)", "comp.\(platform)"]
-        return presets.reduce(into: [:]) { sum, entry in
-            sum[entry.category, default: 0] += kinds.compactMap { entry.parts[$0] }.filter { !defaults.values.contains($0) }.map(\.length).reduce(0, +)
+    /// Bytes to the device per category: `.milk`, picture and the shaders of `variant`, each for the first category that has it.
+    public func bytes(_ variant: PresetVariant = .performance) -> [String: Int] {
+        let own = shaders?.presets[variant.rawValue] ?? []
+        var sum: [String: Int] = [:], known = Set<Int>()
+        for (i, entry) in presets.enumerated() {
+            sum[entry.category, default: 0] += entry.parts.values.map(\.length).reduce(0, +)
+            for shader in own.indices.contains(i) ? own[i] : [] where known.insert(shader).inserted {
+                sum[entry.category]! += shaders!.places[shader][2]
+            }
         }
+        return sum
+    }
+}
+
+/// The compiled Metal shaders of a set for one system: `macos.json.gz` or `ios.json.gz` next to its manifest. Their parts are compressed
+/// (DEFLATE without a header).
+public struct PresetShaderList: Codable, Equatable, Sendable {
+    public var format = PresetCacheFormat.format
+    public var renderer = PresetCacheFormat.renderer
+    public var chunks: [String]
+    /// The names of the shaders (`CompiledPreset.shaders`), and where each is: the number of its chunk, its first byte there and its length.
+    public var names: [String]
+    public var places: [PresetCatalog.Place]
+    /// By `PresetVariant`, for each preset in the order of the manifest: the numbers of its shaders. Presets with the same text share them.
+    public var presets: [String: [[Int]]]
+
+    /// Whether every number in it has something to point at.
+    public var isWhole: Bool {
+        format == PresetCacheFormat.format && renderer == PresetCacheFormat.renderer && names.count == places.count
+            && names.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isHexDigit) }
+            && places.allSatisfy { $0.count == 3 && chunks.indices.contains($0[0]) && $0[1] >= 0 && $0[2] >= 0 }
+            && presets.values.allSatisfy { $0.allSatisfy { $0.allSatisfy(names.indices.contains) } }
+    }
+
+    /// `shaders`: by variant, the names of each preset. One without a part is left out, and the device then compiles it.
+    public init(_ shaders: [PresetVariant: [[String]]], parts: [String: PresetCacheManifest.Part]) {
+        let known = parts.sorted { $0.key < $1.key }
+        let numbers = Dictionary(uniqueKeysWithValues: known.enumerated().map { ($1.key, $0) })
+        let files = Set(known.map(\.value.chunk)).sorted()
+        let order = Dictionary(uniqueKeysWithValues: files.enumerated().map { ($1, $0) })
+        (chunks, names) = (files, known.map(\.key))
+        places = known.map { [order[$0.value.chunk]!, $0.value.offset, $0.value.length] }
+        presets = Dictionary(uniqueKeysWithValues: shaders.map { ($0.key.rawValue, $0.value.map { $0.compactMap { numbers[$0] } }) })
     }
 }
 

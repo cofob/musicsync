@@ -3,6 +3,7 @@
 #include "GLESBrightness.hpp"
 #include "GLESFixed.hpp"
 #include "GLESPrograms.hpp"
+#include "GLESButterchurn.hpp"
 #include "GLESProjectM.hpp"
 #include <GLES3/gl3.h>
 #include <cmath>
@@ -15,30 +16,35 @@ namespace milk::gles {
 /// The first line of a shader that calculates like the original: `MD_JOIN` is a product and a sum with one rounding,
 /// `MD_EXACT` keeps the order of the operations, and `MD_KEEP` hides a result from the compiler where nothing else keeps it.
 /// Without OpenGL ES 3.2 or its extension only `fixed::keepsOrder` and the exact profile do this, else the last bits can differ.
-inline const char* exactVersion() {
-    static const std::string line = [] {
-        std::string names = "#define MD_EXACT precise\n#define MD_JOIN(a,b,c) fma(a,b,c)\n#define MD_KEEP(x) (x)\n";
-        const auto vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
-        // The compiler of NVIDIA makes a product and a sum of some `fma`, even with `precise`, unless it gets the option. With the option
-        // it takes `clamp(x, 0., 1.)` for x itself where a shader reads both.
-        if (vendor && std::strstr(vendor,"NVIDIA")) names += R"(#pragma optionNV(fastmath off)
+inline std::string versionLine() {
+    std::string names = "#define MD_EXACT precise\n#define MD_JOIN(a,b,c) fma(a,b,c)\n#define MD_KEEP(x) (x)\n";
+    const auto vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    // The compiler of NVIDIA makes a product and a sum of some `fma`, even with `precise`, unless it gets the option. With the option
+    // it takes `clamp(x, 0., 1.)` for x itself where a shader reads both.
+    if (vendor && std::strstr(vendor,"NVIDIA")) names += R"(#pragma optionNV(fastmath off)
 highp float md_saturate(highp float x) { return x > 0. ? (x < 1. ? x : 1.) : 0.; }
 highp vec2 md_saturate(highp vec2 x) { return vec2(md_saturate(x.x), md_saturate(x.y)); }
 highp vec3 md_saturate(highp vec3 x) { return vec3(md_saturate(x.xy), md_saturate(x.z)); }
 highp vec4 md_saturate(highp vec4 x) { return vec4(md_saturate(x.xy), md_saturate(x.zw)); }
 #define saturate(a) md_saturate(a)
 )";
-        int major = 3, minor = 0;
-        if (auto text = reinterpret_cast<const char*>(glGetString(GL_VERSION))) std::sscanf(text,"OpenGL ES %d.%d",&major,&minor);
-        if (major * 10 + minor >= 32) return "#version 320 es\n" + names;
-        auto extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
-        if (major * 10 + minor >= 31 && extensions && std::strstr(extensions,"GL_EXT_gpu_shader5"))
-            return "#version 310 es\n#extension GL_EXT_gpu_shader5 : require\n" + names;
-        if (fixed::enabled()) return std::string("#version 300 es\n") + fixed::raw() + fixed::keeping + (fixed::joinsItself() ? fixed::joiningItself : fixed::joining);
-        if (fixed::keepsOrder()) return std::string("#version 300 es\n") + fixed::raw() + fixed::keeping + fixed::joiningItself;
-        return "#version 300 es\n" + std::string("#define MD_EXACT\n#define MD_JOIN(a,b,c) ((a)*(b)+(c))\n#define MD_KEEP(x) (x)\n");
-    }();
-    return line.c_str();
+    int major = 3, minor = 0;
+    if (auto text = reinterpret_cast<const char*>(glGetString(GL_VERSION))) std::sscanf(text,"OpenGL ES %d.%d",&major,&minor);
+    if (major * 10 + minor >= 32) return "#version 320 es\n" + names;
+    auto extensions = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
+    if (major * 10 + minor >= 31 && extensions && std::strstr(extensions,"GL_EXT_gpu_shader5"))
+        return "#version 310 es\n#extension GL_EXT_gpu_shader5 : require\n" + names;
+    if (fixed::enabled()) return std::string("#version 300 es\n") + fixed::raw() + fixed::keeping + (fixed::joinsItself() ? fixed::joiningItself : fixed::joining);
+    if (fixed::keepsOrder()) return std::string("#version 300 es\n") + fixed::raw() + fixed::keeping + fixed::joiningItself;
+    return "#version 300 es\n" + std::string("#define MD_EXACT\n#define MD_JOIN(a,b,c) ((a)*(b)+(c))\n#define MD_KEEP(x) (x)\n");
+}
+/// One for each profile.
+template<int profile> const std::string& versionLine() {
+    static const std::string line = versionLine();
+    return line;
+}
+inline const char* exactVersion() {
+    return (fixed::enabled() ? versionLine<2>() : fixed::keepsOrder() ? versionLine<1>() : versionLine<0>()).c_str();
 }
 
 /// Starts to make a program. Some drivers do that on other threads until the first question about it.
@@ -287,10 +293,11 @@ struct Program {
     static constexpr char partsKey[] = "#define MD_PARTS ";
     std::string fixed;
     int parts = 0;
-    GLint corners = -1, center = -1, repeats = -1;
+    GLint corners = -1, center = -1, repeats = -1, rest = -1;
     // The text of the variant for a mesh with corners that have no place, and the program once a frame needed it.
     mutable std::string missingSource;
     mutable std::unique_ptr<Program> missing;
+    mutable bool missingWaits = false;  // for its compiler
     ~Program() { if (id) glDeleteProgram(id); }
 
     static std::string withParts(const std::string& source, int parts) {
@@ -312,7 +319,6 @@ struct Program {
         if (id) glDeleteProgram(id);
         id = 0;
         units.clear();
-        assets = {};
         fixed.clear();
         missingSource.clear();
         if (const char* found = std::strstr(source, partsKey)) {
@@ -367,6 +373,7 @@ struct Program {
         }
         if (fixed::enabled()) {
             repeats = glGetUniformLocation(id, "md_repeats");
+            rest = glGetUniformLocation(id, "md_rest");
             int unit = static_cast<int>(units.size());
             for (const char* name : {"md_curves", "md_squares", "md_moving", "md_still", "md_hues"}) glUniform1i(glGetUniformLocation(id, name), unit++);
         }
@@ -378,8 +385,9 @@ struct Program {
         start(stage, source);
         return finish(message);
     }
-    /// The program for this mesh. Few presets ever have corners without a place (NaN), so their variant waits for them.
-    const Program& forMesh(const float* vertices, int count) const {
+    /// The program for this mesh. Few presets ever have corners without a place (NaN), so their variant waits for them. Its compiler needs
+    /// 0.3 s: `patient` waits for it, otherwise the frames until then have the usual program.
+    const Program& forMesh(const float* vertices, int count, bool patient) const {
         if (missingSource.empty() && !missing) return *this;
         constexpr int stride = MD_MESH_STRIDE / sizeof(float), place = 2;
         bool found = false;
@@ -389,8 +397,15 @@ struct Program {
             auto made = std::make_unique<Program>();
             const auto source = std::move(missingSource);
             missingSource.clear();
-            made->compile(MD_COMP, source.c_str());
+            made->start(MD_COMP, source.c_str());
             missing = std::move(made);
+            missingWaits = true;
+        }
+        if (missingWaits) {
+            if (!patient && !programs::ready(missing->id)) return *this;
+            std::string message;
+            missing->finish(message);
+            missingWaits = false;
         }
         return missing->id ? *missing : *this;
     }
@@ -402,23 +417,30 @@ struct Programs {
     Textures directories;
     Loader loader;
     std::map<fs::path, ImagePtr> images;
-    /// The shaders and the pictures of a preset in projectM's mode.
+    /// The shaders and the pictures of a preset in projectM's mode, and the pictures of the preset before it until its first frame.
     projectm::Shaders layers;
-    std::unique_ptr<projectm::Canvas> canvas;
+    std::shared_ptr<projectm::Canvas> canvas, before;
+    /// The same in butterchurn's mode.
+    butterchurn::Shaders churn;
     std::string log;
     /// See `Preset::load`.
-    bool later = false, waiting[2]{}, layered[2]{};
-    /// Only asks for the images: every shader gets a yes without a compiler.
+    bool later = false;
+    /// The kind of the shader that each stage has. `waiting`: its compiler has no answer yet.
+    enum class Kind { original, projectm, butterchurn } kinds[2]{};
+    bool waiting[2]{};
+    /// Only asks for the images: every shader gets a yes without a compiler, and `begin` starts them.
     bool asking = false;
+    std::string asked[2];
     explicit Programs(Loader decode) : loader(std::move(decode)) {}
+    void follow(const Programs& last) { before = last.canvas ? last.canvas : last.before; }
     static Dimensions size(const Image& image) { return {image.width, image.height}; }
     bool compile(int stage, const char* text) {
-        if (asking) return true;
-        passes[stage].start(stage, text);
-        waiting[stage] = true;
-        return later || finish(stage);
+        passes[stage].assets = {};
+        if (asking) asked[stage] = text;
+        return begin(stage, Kind::original, text);
     }
     bool layer(int stage, const MDLayerShader& shader) {
+        if (shader.mode == MD_MODE_BUTTERCHURN) return churnLayer(stage, shader.text);
         const bool known = layers.stages[stage].describe(shader, [this](const std::string& name, bool any) {
             projectm::Texture result;
             const auto path = any ? directories.pick(name) : directories.find(name);
@@ -428,10 +450,38 @@ struct Programs {
             if (asset) result = {projectm::Texture::image, 0, asset->texture, asset->width, asset->height};
             return result;
         }, layers.randoms, log);
-        if (asking || !known) return known;
-        layers.stages[stage].start(stage);
-        layered[stage] = true;
+        return known && begin(stage, Kind::projectm);
+    }
+    bool churnLayer(int stage, const char* text) {
+        auto& own = churn.stages[stage];
+        if (!own.describe(stage, text, log)) return false;
+        for (const auto& name : own.images) {
+            const auto path = directories.exact(name);
+            if (path.empty() || !loader) continue;
+            auto& asset = images[path];
+            if (!asset) asset = loader(path);
+            if (!asset) continue;
+            churn.sources[name] = asset->texture;
+            churn.sizes[name] = size(*asset);
+        }
+        return begin(stage, Kind::butterchurn);
+    }
+    bool begin(int stage, Kind kind, const char* text = "") {
+        kinds[stage] = kind;
+        waiting[stage] = true;
+        if (asking) return true;
+        switch (kind) {
+        case Kind::original: passes[stage].start(stage, text); break;
+        case Kind::projectm: layers.stages[stage].start(stage); break;
+        case Kind::butterchurn: churn.stages[stage].start(stage); break;
+        }
         return later || finish(stage);
+    }
+    /// Compiles what a preset wanted while it only asked for the images. The preset itself is ready, so nothing reads it a second time.
+    void begin() {
+        asking = false;
+        later = true;
+        for (int stage : {MD_WARP, MD_COMP}) if (waiting[stage]) begin(stage, kinds[stage], std::exchange(asked[stage], {}).c_str());
     }
     /// Waits for the shaders. false: one of them does not compile.
     bool finish() {
@@ -439,8 +489,13 @@ struct Programs {
         return warp && comp;
     }
     bool finish(int stage) {
-        if (std::exchange(layered[stage], false)) return layers.stages[stage].finish(log);
-        return !std::exchange(waiting[stage], false) || passes[stage].finish(log);
+        if (!std::exchange(waiting[stage], false)) return true;
+        switch (kinds[stage]) {
+        case Kind::original: return passes[stage].finish(log);
+        case Kind::projectm: return layers.stages[stage].finish(log);
+        case Kind::butterchurn: return churn.stages[stage].finish(log);
+        }
+        return true;
     }
     uint64_t texture(int stage, int slot, const char* name) {
         auto path = directories.resolve(name);
@@ -501,10 +556,14 @@ class GPU {
     }
     /// Shows the bound picture. Its first row is the top one, but that of a window is the bottom one.
     void present() {
+        const auto from = frameSize(), to = window.w ? window : from;
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
-        glBlitFramebuffer(0,0,width,height,0,height,width,0,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        glBlitFramebuffer(0,0,from.w,from.h,0,to.h,to.w,0,GL_COLOR_BUFFER_BIT,from.w == to.w && from.h == to.h ? GL_NEAREST : GL_LINEAR);
         glBindFramebuffer(GL_FRAMEBUFFER,0);
     }
+    Dimensions window{};
+    /// The size of the composite. That of the original is always the size of its frames.
+    Dimensions frameSize() const { return window.w && !fixed::enabled() ? window : Dimensions{width, height}; }
     void applyLimit(double now) {
         glBindVertexArray(vaos[2]);
         if (meter) {
@@ -586,10 +645,10 @@ class GPU {
     }
 public:
     GPU() = default;
-    /// Weak processors of projectors and phones get a mesh with fewer cells, unless the picture must be that of the original.
+    /// Weak processors of projectors and phones get a mesh with fewer cells in the profile `performance`. The others have that of the original.
     static bool coarse() {
 #ifdef __ANDROID__
-        return !fixed::enabled();
+        return !fixed::enabled() && !fixed::keepsOrder();
 #else
         return false;
 #endif
@@ -695,6 +754,14 @@ public:
     /// The picture that the next frame warps, or null before the first one.
     const Image* feedback() const { return target.get(); }
     bool fastFeedback = false, direct = false;
+    /// The size of the window when it is not that of the frames, or 0. The composite then has the size of the window, except in the exact
+    /// profile, which stretches its picture.
+    void setWindow(int w, int h) {
+        if (window.w == w && window.h == h) return;
+        window = {w, h};
+        resetLimit();
+        for (auto& step : steps) step.reset();
+    }
     void beginClassic(int w, int h) {
         limitBrightness(false);
         direct = true;
@@ -730,14 +797,16 @@ public:
         if (!made.id && !made.compile(MD_COMP, Program::withParts(own.fixed, parts).c_str())) fail("The composite does not compile");
         return made;
     }
-    void mesh(const Programs& shaders, int stage, bool wrap, bool last, const float* vertices, int count, const void* uniforms) {
+    /// `rest`: alpha is the share of the picture that stays.
+    void mesh(const Programs& shaders, int stage, bool rest, bool wrap, bool last, const float* vertices, int count, const void* uniforms) {
         const auto known = meshes.find({stage, count});
         if (known == meshes.end()) fail("A mesh without indices");
         const auto& own = shaders.passes[stage];
         const int parts = own.fixed.empty() ? 0 : Program::partsOf(uniforms);
-        const auto& pass = parts & ~own.parts ? composite(own, parts | own.parts) : own.forMesh(vertices, count);
+        const auto& pass = parts & ~own.parts ? composite(own, parts | own.parts) : own.forMesh(vertices, count, fixed::enabled() || shaders.directories.referenceMode);
         glUseProgram(pass.id);
-        glUniform2f(pass.center, .5f * width, .5f * height);
+        const auto size = stage == MD_COMP ? frameSize() : Dimensions{width, height};
+        glUniform2f(pass.center, .5f * size.w, .5f * size.h);
         if (pass.corners >= 0) {
             float colors[64];
             std::memcpy(colors, static_cast<const char*>(uniforms) + MD_USER_TEXSIZE_OFFSET, sizeof(colors));
@@ -759,13 +828,14 @@ public:
         unitsUsed = std::max(unitsUsed, unit);
         if (fixed::enabled() && fixed::fetch() != fixed::Fetch::none) glDisable(GL_BLEND);
         else glEnable(GL_BLEND);
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        glBlendFuncSeparate(rest ? GL_ONE_MINUS_SRC_ALPHA : GL_SRC_ALPHA, rest ? GL_SRC_ALPHA : GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
         glBindBuffer(GL_UNIFORM_BUFFER, buffers[2]);
         glBufferData(GL_UNIFORM_BUFFER, MD_UNIFORM_BYTES, uniforms, GL_STREAM_DRAW);
         glBindBufferBase(GL_UNIFORM_BUFFER, 0, buffers[2]);
         if (fixed::enabled()) {
             const auto& own = known->second.own;
             glUniform1i(pass.repeats, wrap);
+            glUniform1i(pass.rest, rest);
             tables.bind(unit);
             own.moving.bind(unit + 2);
             own.still.bind(unit + 3);
@@ -899,7 +969,8 @@ public:
             if (own) glUseProgram(line ? ownLines : ownGeometry);
             glUniform4f(at.params, p.x, p.y, d.pointSize, classic && direct ? -1.f : 1.f);
             glUniform2f(at.steps, shifted ? 1.f : 0, p.back);
-            glUniform2f(at.center, .5f * target->width, .5f * target->height);
+            // The classic modes draw to the screen, also before the first preset has made a target.
+            if (shifted) glUniform2f(at.center, .5f * target->width, .5f * target->height);
             glUniform1i(at.textured, d.sampling != MD_PLAIN);
             if (own) {
                 glUniform1i(at.flat, triangles || line);
@@ -923,6 +994,7 @@ public:
                 else glDrawArrays(modes[d.primitive], d.first, d.count);
             }
         }
+        if (own && fixed::farCorners) fixed::farCorners(false);
     }
     /// The number of lines of a draw.
     static int segments(const MDDraw& d) { return d.primitive == 1 ? d.count / 2 : d.primitive == 2 ? std::max(d.count - 1, 0) : 0; }
@@ -936,6 +1008,8 @@ public:
         lines.pixels.clear();
         linePixels.assign(n, 0);
         int at = 0;
+        bool isFar = false;
+        const auto outside = [&isFar](int64_t place, int size) { isFar |= place < -fixed::reach * 256 || place > (size + fixed::reach) * 256; };
         for (int i = 0; i < n; ++i) {
             const auto& d = draws[i];
             const auto move = moves(d);
@@ -948,7 +1022,12 @@ public:
             if (d.primitive == 3) {
                 for (int k = 0; k + 2 < d.count; k += 3, ++at) {
                     const float* v[] = {vertex(k), vertex(k + 1), vertex(k + 2)};
-                    const gpu::Triangle triangle({place(v[0], fixed::placed), place(v[1], fixed::placed), place(v[2], fixed::placed)}, target->width, target->height);
+                    const decltype(place(v[0], fixed::placed)) places[] = {place(v[0], fixed::placed), place(v[1], fixed::placed), place(v[2], fixed::placed)};
+                    for (const auto& p : places) {
+                        outside(p.v[0], target->width);
+                        outside(p.v[1], target->height);
+                    }
+                    const gpu::Triangle triangle({places[0], places[1], places[2]}, target->width, target->height);
                     for (int c = 2; c < 8; ++c) shapes.set(at, c - 2, triangle, v[0][c], v[1][c], v[2][c]);
                 }
                 continue;
@@ -968,36 +1047,58 @@ public:
             linePixels[i] = int(lines.pixels.size() - before);
         }
         shapes.upload();
+        if (fixed::farCorners) fixed::farCorners(isFar);
         if (!lines.pixels.empty()) lines.upload();
     }
     std::unique_ptr<projectm::Painter> painter;
-    /// A frame in projectM's mode (GLESProjectM.hpp).
-    void layers(Programs& shaders, const MDLayers& picture, int w, int h, bool mixed) {
-        if (!painter) painter = std::make_unique<projectm::Painter>(shaders.directories.referenceMode);
-        if (!shaders.canvas) shaders.canvas = std::make_unique<projectm::Canvas>();
-        const auto& result = painter->draw(*shaders.canvas, shaders.layers, picture, w, h);
+    std::unique_ptr<butterchurn::Painter> churnPainter;
+    std::unique_ptr<butterchurn::Canvas> churnCanvas;
+    std::unique_ptr<projectm::Presenter> presenters[2];  // of butterchurn's mode and of projectM's
+    GLuint newer = 0;  // the picture of the new preset, until the old one's comes
+    /// A frame in projectM's mode (GLESProjectM.hpp) or in butterchurn's (GLESButterchurn.hpp).
+    void layers(Programs& shaders, Programs* old, const MDLayers& picture, int w, int h, bool mixed) {
+        GLuint result = 0;
+        if (picture.mode == MD_MODE_BUTTERCHURN) {
+            if (!churnPainter) churnPainter = std::make_unique<butterchurn::Painter>(shaders.directories.referenceMode);
+            if (!churnCanvas) churnCanvas = std::make_unique<butterchurn::Canvas>();
+            result = churnPainter->draw(*churnCanvas, shaders.churn, old ? &old->churn : nullptr, picture, w, h);
+        } else {
+            if (!painter) painter = std::make_unique<projectm::Painter>(shaders.directories.referenceMode);
+            if (!shaders.canvas) shaders.canvas = std::make_shared<projectm::Canvas>();
+            result = painter->draw(*shaders.canvas, shaders.layers, picture, w, h, shaders.before.get()).texture;
+            shaders.before.reset();
+        }
+        if (picture.effect && !picture.old) {
+            newer = result;
+            return;
+        }
+        auto& presenter = presenters[picture.mode == MD_MODE_PROJECTM];
+        if (!presenter) presenter = std::make_unique<projectm::Presenter>(picture.mode == MD_MODE_PROJECTM);
         if (w != width || h != height || singleLevel != fastFeedback) resize(w, h);
-        const bool over = !picture.old && picture.share < 1;
-        if (!over) compose(mixed);
-        else (mixed ? steps[0] : frame)->drawTo();
-        painter->present(result, over ? picture.share : 1);
+        compose(mixed);
+        if (picture.effect) presenter->draw(result, newer, picture);
+        else presenter->draw(result);
     }
     /// Whether a display can be faster than the effect. Projectors never show more pictures than steps.
     static inline bool mixes = false;
-    void compose(bool mixed) {
-        unbind();
-        direct = false;
+    void makeFrame() {
         if (limit ? !level[0] : !frame) {
-            frame = surface(width,height,limit && !singleLevel);
+            const auto [w, h] = frameSize();
+            frame = surface(w,h,limit && !singleLevel);
             if (limit) {
-                if (singleLevel) meter = surface((width+3)/4,(height+3)/4,true);
-                for (auto& i : history) i = surface(width,height,false);
+                if (singleLevel) meter = surface((w+3)/4,(h+3)/4,true);
+                for (auto& i : history) i = surface(w,h,false);
                 for (auto& i : level) i = surface(1,1,false);
             }
         }
+    }
+    void compose(bool mixed) {
+        unbind();
+        direct = false;
+        makeFrame();
         if (mixed) {
             std::swap(steps[0], steps[1]);
-            if (!steps[0]) steps[0] = surface(width,height,false);
+            if (!steps[0]) steps[0] = surface(frame->width,frame->height,false);
         } else for (auto& i : steps) i.reset();
         // In a window the rows go the other way, and the GPU would round the places of the picture differently.
         (mixed ? steps[0] : frame)->drawTo();
@@ -1005,6 +1106,7 @@ public:
         glClear(GL_COLOR_BUFFER_BIT);
     }
     void mixSteps(float phase) {
+        makeFrame();  // a change of `limit` drops it, and no step may be due
         glBindVertexArray(vaos[2]);
         frame->replace();
         if (!mixPixel) {

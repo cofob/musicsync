@@ -36,7 +36,7 @@ Use `--verify-repeat` to start each configured adapter twice. The default clip c
 
 Each adapter receives a preset path, an output directory, comma-separated frame numbers and optional texture directories. It writes one `<frame>.rgba` file per requested frame, returns nonzero on rendering failure and can produce `notes.json` for known warnings. `MILKDROP_AUDIO_U8` identifies the PCM fixture. `MILKDROP_REFERENCE_SEED=1` enables seeded reference mode.
 
-- Metal uses `scripts/metal-render.py` with the macOS `MilkDropParityTests` test bundle prebuilt in release mode.
+- Metal uses `scripts/metal-render.py` with the macOS `MilkDropParityTests` test bundle prebuilt in release mode. It draws with the `Renderer` of the app. `MILKDROP_PROFILE` selects the profile: 0 `performance`, 1 `original`, 2 `exact` (default).
 - GLES uses `Renderer/Tests/CorpusGLES.cpp` against `MilkDropCore`, EGL, GLES3 and `stb_image.h`. The harness uses the production GLES scene, including shader compilation and GPU readback. A software GPU pass can establish shader execution, and physical Android testing is required for device-specific behavior and frame rates.
 - Direct3D uses the Windows `RendererTests.exe --capture` entry point, built by the normal Windows renderer-test target. An adapter adds `--capture` and translates paths and the PCM path when invoked from WSL.
 - Butterchurn uses `scripts/butterchurn-render.py` with the committed JS distribution and converter. Install Playwright and Chromium, or specify `MILKDROP_CHROME_CLI` for standalone Chrome. For Chrome on Windows from WSL, set `MILKDROP_CHROME_PROFILE_ROOT` to a Windows-local temporary directory and `MILKDROP_CHROME_ANGLE=d3d11` to use hardware ANGLE. Use one browser capture at a time when the software WebGL context is unstable. Profile and ANGLE settings should be pinned in the adapter wrapper.
@@ -100,7 +100,7 @@ These rules were measured on original MilkDrop 2.25c (Direct3D 9, RTX 5080, 256�
 | `pow` with NaN | The C library then leaves the x87 with rounding to the nearest until the block of code ends (`EELNearest`). |
 | EEL numbers | The x87 cuts results to 24 bits, toward 0. So a result that is too large stops at the largest number and is not infinite. Only a division by 0 gives infinity, and `=` stores that as 0. `pow` rounds twice. `asin` and `acos` go through `atan2`. Gamma is limited to 0…8 and echo zoom to 0.001…1000 after the per-frame code. |
 | Forms of a number in EEL | `12`, `1.5`, `1.5e3` and hexadecimal `1fh`. The exponent needs a point before it and has no sign: `1.5e-3` is 1.5 minus 3. `1e3` is a number and a name, which is an error in the block. No preset of the corpus has these forms. The rule comes from the lexer table of NS-EEL2, and one preset with `6.1e-05` confirmed it. |
-| Basic wave | `wave_mode` is cut like `(int)` in C, so -0.36 is mode 0 (preset 396, frame 155). Then comes `% 8`. A mode below 0 puts all points in the center. During a transition, the circle of mode 0 stays open, the break between the two lines of mode 7 also breaks the new wave, and the old mode is used without `% 8`. The transition rules come from the source of the original. No pictures of transitions were compared. |
+| Basic wave | `wave_mode` is cut like `(int)` in C, so -0.36 is mode 0 (preset 396, frame 155). Then comes `% 8`. A mode below 0 puts all points in the center. During a transition, the circle of mode 0 stays open, the break between the two lines of mode 7 also breaks the new wave, and the old mode is used without `% 8`. See [Transitions between presets](#transitions-between-presets). |
 | Lines at the edge of the picture | Direct3D 9 cuts lines at the edge after it adds the half pixel. A place counts as inside when its 1/256 pixel is on the edge. Triangles are not cut there. |
 | Colors | Vertex colors are 32-bit integers and wrap around when out of range. The conversion runs in 32-bit floats. The alpha of a frame is always 1. |
 | Frame buffer | A color is cut to 1/4096 and then rounded to 8 bits. The fixed composite draws gamma and echo as separate additive passes, and each pass is rounded. |
@@ -114,8 +114,26 @@ These rules were measured on original MilkDrop 2.25c (Direct3D 9, RTX 5080, 256�
 | Noise mip levels | Made by the driver. The mean of four texels, a half is rounded down, except when the sum is below 508 and `sum % 64 == 62`. |
 | Blur | It reads the previous frame. The geometry and the edge strip follow the original. A blur level that no shader reads is not drawn. |
 | Wrap mode | The preset's wrap setting applies to the warp pass. It is set back to WRAP after a warp shader. |
-| Shader variables without `static` | The original's compiler makes them constants of the shader and drops their values. MilkDrop never sets them, so they read what the passes before left in their register: the warp shader, the blur passes or the composite. `ConstantRegisters` calculates the same values (66 files). Registers that no pass of the preset sets keep the value of the preset before in the original. MusicSync starts them with 0, as the original does after its start. |
+| Shader variables without `static` | The original's compiler makes them constants of the shader and drops their values. MilkDrop never sets them, so they read what the passes before left in their register: the warp shader, the blur passes or the composite. `ConstantRegisters` calculates the same values (66 files). Registers that no pass of the preset sets keep the value of the preset before. The last frame of each preset is remembered for that (`RegisterWrites`). |
 | Rejected shaders | When Direct3D 9 rejects a shader, the original uses its files `warp_ps.fx` (`ret = main - 0.004`) and `comp_ps.fx` (`ret = main`), not the shaders for presets without one (`DefaultShaders.fallback`). Three rules decide this for the corpus. Shader model 2.0 (`PSVERSION=2`) takes 64 instructions: nine shaders have 65 (indices 2600, 2964–2970, 3201), known by their text because only the compiler of Direct3D 9 can count them. `tex2Dlod` needs `PSVERSION=4` (3478). The output assignment goes before the last brace, so a shader body that ends earlier does not compile (6255, 6262). |
+
+### Transitions between presets
+
+The rules of `Render/SceneSimulation.swift` and `Render/BlendPattern.swift`, from the source of the original and from comparisons with it.
+
+| Topic | Rule |
+|---|---|
+| Pattern | One of three patterns with random numbers in the order of the original: a wipe, plasma or a radial. It gives each point of the mesh its share of the new preset. The share goes to the GPU as `Int(share * 255) / 255`. |
+| Passes | A preset without a shader takes part by its numbers only, so two presets without shaders need one pass. With a shader in one or both, there are two passes: the first covers all, the second is mixed over it. If only the old preset has a composite shader, the fixed composite is first and the GPU uses `1 - alpha` for the old one (`PassCover.old`). |
+| Numbers | First, the file values of the new preset move in a straight line from the values on screen, before its per-frame code runs. Then the results of both presets are mixed with a cosine. |
+| Switches | They change at half of the time. With one composite shader, `brighten`, `darken`, `solarize` and `invert` are those of the preset without the shader. |
+| Motion vectors | If the new preset has none, the vectors keep the place, the number and the color of the old one. That stays so after the blend, and it also changes the old preset. |
+| Init code | In a blend, the init code of the new preset finds 0 in every variable of the preset, because the original loads the values into the preset still on screen. With a hard cut, it finds the values of the file. |
+| Order of drawing | The shapes of the new preset, the shapes of the old one, the waves of the new one, the waves of the old one. |
+| Blur | The number of blur passes comes from the shaders of the frame. The composite of a new preset counts one frame later. |
+| New change in a blend | The preset that was coming in becomes the old one. The one before it is dropped at once. |
+
+Checked with 458 changes of random and difficult presets, with 256×192 pixels and with every frame from 2 before the change to 6 after the blend. All frames are the same on Direct3D 11 and on OpenGL ES in the exact profile. 150 of the changes start a second one in the middle of the blend, 95 are hard cuts. The test programs take `MILKDROP_PREVIOUS`, `MILKDROP_LEAD`, `MILKDROP_BLEND`, `MILKDROP_NEXT`, `MILKDROP_GAP` and `MILKDROP_SEED`.
 
 ### Shaders of known presets
 
@@ -131,9 +149,11 @@ The driver of Direct3D 9 changes the code once more. These rules were found with
 | Short forms | `x*(x + 1)` is one joined operation. `1/(1/x)` is x, and `x*((1/x)*w)` is w (500). `1/exp2(x)` is `exp2(-x)`, and `1/pow(x, y)` is `pow(x, -y)`, if nothing else reads the power. `(x*c1)*c2` is `x*(c1*c2)` for two constants in the code, but not for a uniform. `mad(a, b, 0)` with the number 0 is a product, and the next sum can join it. So `x + 0`, `0*y + x` and a dot product with zeros are copies, and `x*0 + 0.6` is the number 0.6 (7546). The driver of Direct3D 11 does the ones with 0 by itself. |
 | Interpolation | `lrp(s, a, b)` is `d = a - b` and `d*s + b` with one rounding. The rules for sums apply to `d`: a product in `a` joins it, also if something else reads it after (6515), and `(b + a) - b` is a. |
 | Sums | `1 - (1 - x)` is x, and `(a + b) - (c + b)` is `a - c`. `(x - 1) + 0.996` is `x - 0.004` for two constants in the code if nothing else reads the first sum. The driver of Direct3D 11 does not do this by itself. The error is about 2^-25, so it showed as 1 or 2 pixels in some frames of 1920×1088, and never in the frames of 256×192. |
+| Sums with a fraction | The driver of Direct3D 11 makes `(x + 1) - frac(x)` a `floor(x) + 1`, also with `precise`, and so it skips the rounding of `x + 1`. That of Direct3D 9 calculates the sum. `int(1 + treb_att)` in 9 presets has this form (05517 and others of its family): one pixel in 2 of 180 frames was one step off. The code for Direct3D 11 hides the fraction from the driver. |
 | Copies | The driver looks through `mov`, also with a minus. A product that is copied and then added is still one joined operation. |
+| Several readers | A product that only sums read joins each of them. `mad(a, 1, b)` and `mad(a, -1, b)` count as sums (236). |
 | Roots | `rsq(x)` is `min(1/sqrt(abs(x)), 1e19)`. Its inverse is 0 for x = 0. |
-| Infinity | `1/0`, `log2(0)`, a large `exp2` and `pow(0, -1)` are infinite. `frac` of infinity is NaN, but `x - frac(x)` is a floor and keeps infinity. The inverse of a number that is made of constants of the code only is finite. The translation uses 1e30 for infinity, and the product of two such numbers is the true infinity, so a later product with it has the test for `0 × NaN`. Where a sum can have one infinity with both signs, the translation calculates with infinity itself and tests each product for `0 × NaN`. `x*(c ? 0 : 1)` has the sign of x there (3583). The test for the product of two infinities is only in the OpenGL text: in Direct3D 11 it changes which operations the driver joins, and 4400 was then wrong. |
+| Infinity | `1/0`, `log2(0)`, a large `exp2` and `pow(0, -1)` are infinite. `frac` of infinity is NaN, but `x - frac(x)` is a floor and keeps infinity. The inverse of a number that is made of constants of the code only is finite. The translation uses 1e30 for infinity, and the product of two such numbers is the true infinity, so a later product with it has the test for `0 × NaN`. Where a sum can have one infinity with both signs, the translation calculates with infinity itself and tests each product for `0 × NaN`. `x*(c ? 0 : 1)` has the sign of x there (3583). The test for the product of two infinities is different on the two platforms, because in Direct3D 11 it changes which operations the driver joins. The OpenGL text has it for all that is made of such a product. The Direct3D 11 text has it only for what is infinite itself. A root or an inverse of it is 0 and has no test (4400 was wrong with one). Without any test, `(1 - i*i) * 0` with i = 1e30 was NaN and not 0, so 18 pixels of 09435 were black and not blue. |
 | NaN | `0 × NaN = 0`. `min` and `max` give the other number. A `_sat` result is 0. `cmp` takes the third operand. |
 | Coordinates | The texture unit gets the coordinate as it is, also a huge one. A mesh can give finite places of 1e35. |
 
@@ -209,9 +229,9 @@ The original was measured on an NVIDIA RTX 5080. Its shader text alone does not 
    - If all exponents are equal, compare the sign and the mantissa as one number of 24 bits. The axis with the higher different bit decides, and y wins a draw.
    - The vertex with the smaller number on this axis is first. A comparison of exponents ignores the sign.
 6. *Start value.* It is moved to a block of 4 x 4 pixels. The block is the one of the highest vertex (then the left one), limited to the picture: `C = v + A * dx + B * dy`. Each row of these two products is cut to 2^-27 of the product. Then `v` and the products are cut to `2^(max exponent - 28)`, added, and cut to 24 bits.
-7. *Pixel.* The last place is `k = 2^max(max(ex(A), ex(B)) - 29, ex(C) - 41)`. The slopes lose what is below `2^-13 k`, toward zero. `X` and `Y` are the center of the quad of 2 x 2 pixels, counted from the block. `A * X` and `B * Y` are each rounded down to `k`, and `C` is cut to `k` toward zero. Each pixel then adds or subtracts half a slope, and that is half of the slope cut to `16 k` toward zero. A negative sum of `n` last places becomes `~n`, with a minus. The result is cut to 24 bits. If both slopes are 0, the value is `C`.
+7. *Pixel.* The last place is `k = 2^max(max(ex(A), ex(B)) - 29, ex(C) - 41)`. A slope below `2^-13 k` (its exponent is less than `log2(k) - 13`) counts as 0, and a larger one keeps all its 24 bits. `X` and `Y` are the center of the quad of 2 x 2 pixels, counted from the block. `A * X` and `B * Y` are each rounded down to `k`, and `C` is cut to `k` toward zero. Each pixel then adds or subtracts half a slope, and that is half of the slope cut to `16 k` toward zero. A negative sum of `n` last places becomes `~n`, with a minus. The result is cut to 24 bits. If both slopes are 0, the value is `C`.
 
-There were no errors on about 31 million values: meshes of four sizes, random triangles, triangles that go over the edges of the screen, very small slopes, start values up to 2^40 times larger than the slope, and the pixels outside a triangle that its quads need. The values of the Mali-G31 have errors up to 2^-16, and they depend on the order of the vertices.
+There were no errors on about 31 million values: meshes of four sizes, random triangles, triangles that go over the edges of the screen, very small slopes, start values up to 2^40 times larger than the slope, and the pixels outside a triangle that its quads need. The same is true for about 46 million values on meshes where one vertex is up to 10^12 times larger than the others. Preset 06907 makes such a mesh in frame 177, and an older version of rule 7 gave 2 wrong pixels there. The values of the Mali-G31 have errors up to 2^-16, and they depend on the order of the vertices.
 
 **Mip levels and volumes.** The fraction `f` between two levels (or between two slices of a volume) splits the weight first: `T = 256 - f` for the first level, and `f` for the second.
 
@@ -239,7 +259,7 @@ There were no wrong pixels and no wrong values on about 4000 lines.
 - The color of a line of more than 2^50 pixels with two different ends can be one last place of a 32-bit float off. Its pixels are right.
 - Values on triangles with sides of more than about 30000 pixels can differ, because the precision of their determinant is not known.
 
-**Use in the GLES renderer.** With `MILKDROP_EXACT=1`, `Renderer/GLESFixed.hpp` calculates all these rules in the shaders, and `Renderer/GPUModel.hpp` calculates the planes of triangles and lines on the CPU. The driver only selects the pixels of triangles. Lines are drawn as points on the calculated pixels. Every GPU then gives the picture of the original. This costs 45 to 135 ms for a frame of 256×192 on the Mali-G31 and is not made faster yet. `Renderer/Tests/GLESFixed.cpp` compares the shaders with the GPU. On the RTX 5080 all 236 tests give the same results, and the Mali-G31 gives the same hashes.
+**Use in the GLES renderer.** With `MILKDROP_EXACT=1`, `Renderer/GLESFixed.hpp` calculates all these rules in the shaders, and `Renderer/GPUModel.hpp` calculates the planes of triangles and lines on the CPU. The driver only selects the pixels of triangles. Lines are drawn as points on the calculated pixels. Every GPU then gives the picture of the original. This costs 45 to 135 ms for a frame of 256×192 on the Mali-G31 and is not made faster yet. `Renderer/Tests/GLESFixed.cpp` compares the shaders with the GPU. On the RTX 5080 all 236 tests give the same results, and the Mali-G31 gives the same hashes. `Renderer/Tests/GLESFixed.cpp` prints a hash of each result: they are the same on NVIDIA and on the Mali-G31. Mesa in software (llvmpipe) has other hashes for textures, because it reads an 8-bit color with an error in the last bit.
 
 A compiler of NVIDIA (driver 621.47) mixes `floatBitsToInt(-x)` up with `-floatBitsToInt(x)` in some large shaders. `md_bits` reads the bits of `abs(x)` and adds the sign.
 
@@ -261,7 +281,7 @@ There were no errors on 2 million random numbers for each function, and none on 
 
 `Web/` compiles the same renderer to WebAssembly. WebGL 2 (GLSL ES 3.00) has no `precise` and no `fma`, so compilers may join a product with a sum, move the parts of a sum and drop what a number "cannot be". `gles::fixed::keepsOrder()` and the exact profile replace both:
 
-- `MD_KEEP(x)` hides a result: `intBitsToFloat(floatBitsToInt(x) ^ md_zero)`, where the uniform `md_zero` is always 0. No compiler looks through that. `fixed::keep` puts it around each line of the original's code. It costs nothing that can be measured.
+- `MD_KEEP(x)` hides a result: `intBitsToFloat(floatBitsToInt(x) ^ md_zero)`, where the uniform `md_zero` is always 0. No compiler looks through that. `fixed::keep` puts it around each line of the original's code. It costs nothing that can be measured. A line has one operation, except the whole part `a * b - fract(a * b)`, whose product has a `MD_KEEP` of its own: without it, 19 of the 490 presets with that formula differed (542).
 - `MD_JOIN(a, b, c)` is `a * b + c` with both parts hidden. The GPU then rounds once by itself. `joinsItself()` draws one pixel to check that. Where it fails, whole numbers do the work (`joining`, 0 errors on 1,048,576 numbers). A driver for Vulkan can calculate one line twice, once with one rounding and once with two (1405), so Vulkan always takes the whole numbers.
 
 Mistakes of the layers below WebGL, found on an RTX 5080:
@@ -276,6 +296,24 @@ Mistakes of the layers below WebGL, found on an RTX 5080:
 | NVIDIA, Vulkan | `log2(0.) * 1.5` is 0 and not minus infinity where it sees both (6012) | `MD_KEEP` also around functions |
 
 `textureGather` is also missing, so `md_four` reads four texels and wraps only the images that repeat. `Web/README.md` has the results. The profile without the exact functions differs from the original only through the functions and filters of the graphics card: 9762 differs by 2 in 266 pixels, the same on every backend.
+
+### Metal
+
+Checked on 2026-12-25 on an M4 Pro with macOS 27, in the exact profile: 2,096 of 2,096 presets have the same pixels as the original on the frames 1, 10 and 60, and 458 of 458 transitions have them on every frame. The `Renderer` of the app gives the same pictures as the capture program: 101 of 101 presets and 40 of 40 transitions equal to the original, and 40 of 40 presets equal to the capture program in each of the profile `performance`, the mode `projectm` and the mode `butterchurn`.
+
+The Mac and the iPad draw with `GLES.hpp`. `Renderer/Metal/GL.mm` gives it the OpenGL ES functions. These rules keep the pixels:
+
+- **`MTLMathModeSafe` still joins a product and a sum** of one expression into one rounding. The exact texts start with `#pragma METAL fp contract(off)`. The C++ on the Mac needs `#pragma clang fp contract(off)` too, because clang joins them on ARM and does not on x86.
+- **`fract` of Metal stays below 1**, and that of GLSL and HLSL can be 1 for a small negative number. The translator has its own.
+- **`pow`** becomes `powr`. `pow` tests whether the exponent is whole and gives other last bits.
+- **The GPU merges groups of 2×2 pixels at the common side of two triangles of an indexed draw.** The derivative of a texture coordinate then comes from both triangles, and the mip level differs in single pixels along the lines of the mesh. A fragment shader that writes `[[sample_mask]]` keeps the triangles apart. Every fragment shader here does.
+- **A clipped triangle has other edges.** The exact profile uses a viewport of 4,096 pixels, so that few triangles reach its border.
+- **Points** of a variable size are quads with four corners. Metal's own points have another rule for the pixels at the edge.
+- **The first row** of a window's texture is the top one, and that of a frame buffer in OpenGL is the bottom one. `present` turns the picture.
+
+### Blur ranges
+
+`GetSafeBlurMinMax` of the original computes the ranges of the blurs with `float`, not `double`. When a range is narrower than 0.1, both ends become the same number: the middle minus 0.05. (The original means plus for the upper end.) `Blur.ranges(_:)` computes the same numbers in `Float`, in the same order. Six of the 10,347 presets show it: 2325, 3395, 6163, 6164, 7608 and 8820.
 
 ## Speed on a mobile GPU
 
@@ -300,7 +338,7 @@ What made it faster. All of this except the joined draws gives the renderers the
 - Linked programs stay on the disk (`GLESPrograms.hpp`). A program is 4 to 16 kB, or 37 kB in the exact profile, and loads in 2 ms. The driver needs 0.3 s for the two programs of a preset, and seconds in the exact profile.
 - The blur passes come after the shapes, and a pass that covers its whole target says so. A mobile GPU otherwise stores the picture and reads it again.
 
-**The fast profile is the performance profile.** On Android it is the default, and the option "Exact picture (slow)" selects the other one. It differs from the original in these points:
+**The fast profile is the performance profile.** On Android it is the default, and the setting "Render profile" can select `exact`. It differs from the original in these points:
 
 - a mesh of 32×24 cells,
 - the mean of both sides in presets with a mirror (`mobileWarp`),
@@ -316,6 +354,27 @@ What did not help, so do not try it again:
 - `glDrawRangeElements` fails with `GL_OUT_OF_MEMORY` and leaves the draw out. `glDrawElements` works.
 
 How to measure: another app that draws makes single frames wait for the display, and many times are then near 33 ms. Use batches (`MILKDROP_BENCH=640x360x60x20`), and look at the error output. A draw that the driver leaves out looks like a fast one. The same preset differs by up to 6 ms between runs.
+
+## Speed on a Mac
+
+Measured on 25 December 2026 on an M4 Pro at 1920×1080 with the `Renderer` of the app, 300 frames after 60 frames of warm-up, with a wait for the GPU after each. Medians in ms. "Before" is the Swift renderer for Metal that the app had until then.
+
+| Preset | Before | `performance` | `exact` |
+|---|---|---|---|
+| Airhandler (Last Breath) | 1.13 | 1.14 | 4.16 |
+| Trippy rotation v2 | 0.60 | 0.69 | 1.76 |
+| Daydreamer | 0.99 | 1.02 | 4.29 |
+| 00453, glowsticks v2 | 1.00 | 0.98 | 14.93 |
+| 01778, Scanazoic | 1.51 | 1.50 | 7.54 |
+| 03913, nicklepenultim | 1.98 | 2.36 | 12.23 |
+| 06453, Funny Madness | 0.65 | 0.69 | 3.12 |
+| 08453, betelguese | 0.72 | 0.67 | 3.03 |
+
+- A preset that the Mac did not see before loads in 200 to 270 ms on other threads (350 to 490 ms in the exact profile), and one that it knows in 3 to 6 ms. macOS keeps the compiled shaders.
+- The first renderer after an update of the app needs 1 s for the shaders of the engine, and each other one 5 ms.
+- A new pipeline in the middle of a frame costs 6 to 30 ms. The Metal layer remembers which pipelines its programs needed (`Shapes`), so the next program has its own before the first draw.
+
+**The variant for corners without a place.** A few presets have a warp mesh with NaN, and only they need another variant of the warp shader. Its compiler needs 0.3 s, and the frame waited for it on every platform. Now the profiles for playback draw with the usual shader until the variant is there. The exact profile and the captures for a comparison still wait. The first frame of 03913 went from 306 to 7 ms.
 
 ## Speed against the other engines
 

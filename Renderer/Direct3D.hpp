@@ -3,6 +3,7 @@
 #include "DXBC.hpp"
 #include "D3DShaders.hpp"
 #include "D3DCache.hpp"
+#include "D3DButterchurn.hpp"
 #include "D3DProjectM.hpp"
 #include <cmath>
 #include <future>
@@ -16,20 +17,25 @@ struct Programs {
         PixelShader shader;
         std::array<std::shared_ptr<Asset>, textureCount> assets{};
         bool hue = false;  // the default composite, which needs `hueVS`
+        std::string library;  // the file of its shader in `cache::folder`; empty without a folder
         // The text of the variant for a mesh with corners that have no place, and the shader once a frame needed it.
         mutable std::string missingSource;
         mutable PixelShader missing;
+        mutable std::future<PixelShader> made;  // `missing`, until its compiler has an answer
     } passes[2];
     std::map<fs::path, std::shared_ptr<Asset>> cache;
     std::string log;
     /// See `Preset::load`.
     bool later = false;
     std::future<PixelShader> waiting[2];
-    /// The shaders and the pictures of a preset in projectM's mode.
+    /// The shaders and the pictures of a preset in projectM's mode, and the pictures of the preset before it until its first frame.
     projectm::Shaders layers;
-    std::unique_ptr<projectm::Canvas> canvas;
-    std::future<projectm::Code> layered[2];
+    std::shared_ptr<projectm::Canvas> canvas, before;
+    /// The same in butterchurn's mode.
+    butterchurn::Shaders churn;
+    std::future<Code> layered[2], churned[2];
     explicit Programs(ID3D11Device* d) : device(d) {}
+    void follow(const Programs& last) { before = last.canvas ? last.canvas : last.before; }
     static Dimensions size(const Asset& asset) { return {asset.image.width, asset.image.height}; }
     /// Waits for the shaders. false: one of them does not compile.
     bool finish() {
@@ -40,14 +46,16 @@ struct Programs {
             catch (const std::exception& e) { log = e.what(); good = false; }
         }
         for (int stage = 0; stage < 2; ++stage) {
-            if (!layered[stage].valid()) continue;
-            try { layers.stages[stage].code = layered[stage].get(); }
-            catch (const std::exception& e) { log = e.what(); good = false; }
+            try {
+                if (layered[stage].valid()) layers.stages[stage].code = layered[stage].get();
+                if (churned[stage].valid()) churn.stages[stage].code = churned[stage].get();
+            } catch (const std::exception& e) { log = e.what(); good = false; }
         }
         return good;
     }
     bool layer(int stage, const MDLayerShader& source) {
         try {
+            if (source.mode == MD_MODE_BUTTERCHURN) return churnLayer(stage,source.text);
             auto& shader = layers.stages[stage];
             const bool known = shader.describe(source,[this](const std::string& name,bool any) {
                 milk::projectm::Texture result;
@@ -57,27 +65,42 @@ struct Programs {
             },layers.randoms,log);
             if (!known) return false;
             layered[stage] = {};
-            if (later) layered[stage] = std::async(std::launch::async,[this,text=shader.hlsl] { return projectm::Code(device.Get(),text); });
-            else shader.code = projectm::Code(device.Get(),shader.hlsl);
+            if (later) layered[stage] = std::async(std::launch::async,[this,stage,text=shader.glsl] { return projectm::compile(device.Get(),text,stage); });
+            else shader.code = projectm::compile(device.Get(),shader.glsl,stage);
             return true;
         } catch (const std::exception& e) { log = e.what(); return false; }
+    }
+    bool churnLayer(int stage, const char* text) {
+        auto& shader = churn.stages[stage];
+        if (!shader.describe(stage,text,log)) return false;
+        for (const auto& name : shader.images) {
+            const auto path = directories.exact(name);
+            if (auto asset = find(path)) churn.sources[name] = std::move(asset);
+        }
+        churned[stage] = {};
+        if (later) churned[stage] = std::async(std::launch::async,[this,stage,glsl=shader.glsl] { return butterchurn::compile(device.Get(),glsl,stage); });
+        else shader.code = butterchurn::compile(device.Get(),shader.glsl,stage);
+        return true;
     }
     bool compile(int stage, const char* source) {
         try {
             auto& pass = passes[stage];
             pass.hue = std::strstr(source,"float3 hue_a : TEXCOORD3");
             pass.assets = {};
+            pass.made = {};
             pass.missing.Reset();
             pass.missingSource = stage == MD_WARP && std::strstr(source,"#ifdef MD_MISSING") ? std::string("#define MD_MISSING 1\n") + source : "";
             waiting[stage] = {};
-            if (later) waiting[stage] = std::async(std::launch::async,[this,text=std::string(source)] { return make(text.c_str()); });
-            else pass.shader = make(source);
+            const milk::d3d::cache::Entry entry(source);
+            pass.library = entry.file.filename().string();
+            if (later) waiting[stage] = std::async(std::launch::async,[this,entry,text=std::string(source)] { return make(text.c_str(),entry); });
+            else pass.shader = make(source,entry);
             return true;
         } catch (const std::exception& e) { log = e.what(); return false; }
     }
-    PixelShader make(const char* source) const {
+    PixelShader make(const char* source) const { return make(source,milk::d3d::cache::Entry(source)); }
+    PixelShader make(const char* source, const milk::d3d::cache::Entry& entry) const {
         PixelShader shader;
-        milk::d3d::cache::Entry entry(source);
         if (entry.read(device.Get(),shader.ReleaseAndGetAddressOf())) return shader;
         auto code = compileShader(source,"main","ps_5_0");
         if (std::strstr(source,"// original code")) dxbc::loosen(static_cast<uint8_t*>(code->GetBufferPointer()),code->GetBufferSize());
@@ -85,10 +108,11 @@ struct Programs {
         entry.store(code.Get());
         return shader;
     }
-    /// The shader of a pass for this mesh. Few presets ever have corners without a place (NaN), so their variant waits for them.
+    /// The shader of a pass for this mesh. Few presets ever have corners without a place (NaN), so their variant waits for them. Its compiler
+    /// needs 0.3 s, and the frames until then have the usual shader. Captures for a comparison wait.
     const PixelShader& shader(int stage, const float* vertices, int count) const {
         const auto& pass = passes[stage];
-        if (stage != MD_WARP || (pass.missingSource.empty() && !pass.missing)) return pass.shader;
+        if (stage != MD_WARP || (pass.missingSource.empty() && !pass.made.valid() && !pass.missing)) return pass.shader;
         constexpr int stride = MD_MESH_STRIDE / sizeof(float), place = 2;
         bool missing = false;
         for (int i = 0; i < count && !missing; ++i) {
@@ -97,8 +121,9 @@ struct Programs {
         }
         if (!missing) return pass.shader;
         if (!pass.missing) {
-            try { pass.missing = make(pass.missingSource.c_str()); } catch (const std::exception&) { pass.missing = pass.shader; }
-            std::string().swap(pass.missingSource);
+            if (!pass.made.valid()) pass.made = std::async(std::launch::async,[this,text=std::exchange(pass.missingSource,{})] { return make(text.c_str()); });
+            if (!directories.referenceMode && pass.made.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return pass.shader;
+            try { pass.missing = pass.made.get(); } catch (const std::exception&) { pass.missing = pass.shader; }
         }
         return pass.missing;
     }
@@ -129,7 +154,7 @@ class GPU {
     PixelShader shapePixel, blurPixel, backdropPixel, copyPixel, mixPixel, limitPixel, levelPixel;
     ComPtr<ID3D11InputLayout> meshLayout, shapeLayout, pointLayout;
     ComPtr<ID3D11RasterizerState> raster;
-    ComPtr<ID3D11BlendState> blend[2];
+    ComPtr<ID3D11BlendState> blend[3];
     ComPtr<ID3D11SamplerState> sampler[4];
     ComPtr<ID3D11Buffer> index[2];
     UINT indexCount[2]{};
@@ -301,15 +326,15 @@ public:
         desc.CullMode = D3D11_CULL_NONE;
         desc.DepthClipEnable = TRUE;
         check(d.device->CreateRasterizerState(&desc,&raster));
-        for (int i=0; i<2; ++i) {
+        for (int i=0; i<3; ++i) {
             D3D11_BLEND_DESC bs{};
             auto& b = bs.RenderTarget[0];
             b.BlendEnable = TRUE;
-            b.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+            b.SrcBlend = i == 2 ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_SRC_ALPHA;
             // The alpha of a frame stays 1, as in the original's X8R8G8B8 textures.
             b.SrcBlendAlpha = D3D11_BLEND_ZERO;
             b.DestBlendAlpha = D3D11_BLEND_ONE;
-            b.DestBlend = i ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
+            b.DestBlend = i == 2 ? D3D11_BLEND_SRC_ALPHA : i ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
             b.BlendOp = b.BlendOpAlpha = D3D11_BLEND_OP_ADD;
             b.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
             check(d.device->CreateBlendState(&bs,&blend[i]));
@@ -382,7 +407,8 @@ public:
         static constexpr float clear[4]{0,0,0,1};
         ctx->ClearRenderTargetView(target->draw.Get(),clear);
     }
-    void mesh(const Programs& shaders, int stage, bool wrap, bool last, const float* vertices, int count, const void* uniforms) {
+    /// `rest`: alpha is the share of the picture that stays.
+    void mesh(const Programs& shaders, int stage, bool rest, bool wrap, bool last, const float* vertices, int count, const void* uniforms) {
         const auto& pass = shaders.passes[stage];
         meshBuffer.write(d,vertices,count * MD_MESH_STRIDE,D3D11_BIND_VERTEX_BUFFER);
         frameBuffer.write(d,uniforms,MD_UNIFORM_BYTES,D3D11_BIND_CONSTANT_BUFFER);
@@ -402,7 +428,7 @@ public:
         for (int i=9; i<textureCount; ++i)
             views[i] = pass.assets[i] ? pass.assets[i]->image.read.Get() : images[4]->read.Get();
         ctx->PSSetShaderResources(0,textureCount,views);
-        ctx->OMSetBlendState(blend[0].Get(),nullptr,UINT_MAX);
+        ctx->OMSetBlendState(blend[rest ? 2 : 0].Get(),nullptr,UINT_MAX);
         half();
         ctx->DrawIndexed(indexCount[stage],0,0);
         whole();
@@ -488,16 +514,33 @@ public:
         if (shifted) whole();
     }
     std::unique_ptr<projectm::Painter> painter;
-    /// A frame in projectM's mode (D3DProjectM.hpp).
-    void layers(Programs& shaders, const MDLayers& picture, int w, int h, bool mixed) {
-        if (!painter) painter = std::make_unique<projectm::Painter>(d,shaders.directories.referenceMode);
-        if (!shaders.canvas) shaders.canvas = std::make_unique<projectm::Canvas>();
-        const auto& result = painter->draw(*shaders.canvas,shaders.layers,picture,w,h);
+    std::unique_ptr<butterchurn::Painter> churnPainter;
+    std::unique_ptr<butterchurn::Canvas> churnCanvas;
+    const Image* newer = nullptr;  // the picture of the new preset, until the old one's comes
+    /// A frame in projectM's mode (D3DProjectM.hpp) or in butterchurn's (D3DButterchurn.hpp).
+    void layers(Programs& shaders, Programs* old, const MDLayers& picture, int w, int h, bool mixed) {
+        const Image* result = nullptr;
+        LayerPainter* used = nullptr;
+        if (picture.mode == MD_MODE_BUTTERCHURN) {
+            if (!churnPainter) churnPainter = std::make_unique<butterchurn::Painter>(d,shaders.directories.referenceMode);
+            if (!churnCanvas) churnCanvas = std::make_unique<butterchurn::Canvas>();
+            result = &churnPainter->draw(*churnCanvas,shaders.churn,old ? &old->churn : nullptr,picture,w,h);
+            used = churnPainter.get();
+        } else {
+            if (!painter) painter = std::make_unique<projectm::Painter>(d,shaders.directories.referenceMode);
+            if (!shaders.canvas) shaders.canvas = std::make_shared<projectm::Canvas>();
+            result = &painter->draw(*shaders.canvas,shaders.layers,picture,w,h,shaders.before.get());
+            shaders.before.reset();
+            used = painter.get();
+        }
+        if (picture.effect && !picture.old) {
+            newer = result;
+            return;
+        }
         if (w != width || h != height) resize(w,h);
-        const bool over = !picture.old && picture.share < 1;
-        if (!over) compose(mixed);
-        else drawTo(composed(mixed),width,height);
-        painter->present(result,over ? picture.share : 1);
+        compose(mixed);
+        if (picture.effect) painter->present(*result,*newer,picture);
+        else used->present(*result);
     }
     static constexpr bool mixes = true;
     static constexpr bool coarse() { return false; }  // see MDResources

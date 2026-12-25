@@ -53,8 +53,8 @@ import Testing
     @Test func measuresARealPreset() async throws {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let entry = try #require(PresetLibrary(folders: []).entries.values.sorted { $0.name < $1.name }.first)
-        let compiled = try await CompiledPreset.compile(PresetFile.load(entry.url), device: device, screenFormat: MilkDropController.screenFormat)
-        let result = try PresetMeasurer.measure(compiled, device: device, noise: nil)
+        let compiled = try await CompiledPreset.compile(PresetFile.load(entry.url), device: device)
+        let result = try PresetMeasurer.measure(compiled, device: device)
         #expect(result.look.brightness > 0)
         #expect(0...1 ~= result.mood.arousal && 0...1 ~= result.mood.valence && 0...1 ~= result.mood.tension)
     }

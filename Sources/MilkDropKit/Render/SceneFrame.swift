@@ -5,16 +5,16 @@ import WASILibc
 #else
 import Foundation
 #endif
-#if !canImport(Metal)
 import MilkDropABI
-#endif
 
 /// Everything the GPU passes of one frame need, in drawing order. The computer that computed it can send it to a
 /// projector (`SceneCodec`), which draws it the same way as its own frames.
 struct SceneFrame {
-    /// A warp or composite pass. While two presets blend, the old one's comes first.
+    /// A warp or composite pass. While two presets blend there can be two, and the second covers a part of the first.
     struct Pass {
+        /// With the shader of the old preset.
         var old = false
+        var cover = PassCover.all
         /// `sampler_main` wraps.
         var wrap = false
         /// The composite samples the last frame, not the new one.
@@ -87,8 +87,8 @@ struct SceneFrame {
     var titles: [Title] = []
     var comps: [Pass] = []
 
-    /// Two presets are on screen.
-    var blends: Bool { warps.count > 1 }
+    /// Shaders of two presets draw it.
+    var blends: Bool { warps.count > 1 || comps.count > 1 }
 }
 
 extension SceneFrame {
@@ -103,32 +103,30 @@ extension SceneFrame {
           sampleRate: Double, now: Double, desktop: Bool, composes: Bool = true) {
         guard let current = engine.current else { return nil }
         let plan = engine.beginFrame(current, left: left(), right: right(), sampleRate: sampleRate, now: now, desktop: desktop)
-        let (mins, maxs) = Blur.ranges(plan.mixed)
         mesh = engine.mesh
         compSize = engine.grid.comp
         vectors = engine.geometry.vectors.rest
 
-        func pass(_ active: SceneSimulation.Active, old: Bool, comp: Bool) -> Pass {
-            let values = old ? active.equations.values : plan.mixed, preset = active.compiled.preset
-            var uniforms = ShaderUniforms(engine.shaderFrame(values, active, mins: mins, maxs: maxs, user: active.compiled.sizes[comp ? 1 : 0]))
+        func pass(_ plan: SceneSimulation.FramePlan, _ pass: SceneSimulation.FramePlan.Pass, comp: Bool) -> Pass {
+            let active = pass.active, preset = active.compiled.preset
+            var uniforms = ShaderUniforms(engine.shaderFrame(pass.values, active, user: active.compiled.sizes[comp ? 1 : 0]))
             // Against flicker on projectors. The original does not have it, so only the coarse mesh gets it, and comparisons leave it out.
             if !comp && !engine.isReference && engine.grid.warp == SceneSimulation.Grid.projector.warp && plan.old == nil && preset.warp.isEmpty && engine.mesh.reflectsHorizontally { uniforms.compB.z = 1 }
             let aspect = engine.followsRegisters ? SIMD2(uniforms.aspect.x, uniforms.aspect.y) : nil
             engine.bindRegisters(active, comp: comp, &uniforms)
-            return Pass(old: old, wrap: !comp ? preset.wrapsWarp(values) : !preset.comp.isEmpty || active.geometry.wraps(preset, values),
+            return Pass(old: pass.old, cover: pass.cover, wrap: !comp ? preset.wrapsWarp(pass.values) : !preset.comp.isEmpty || plan.wraps,
                         last: comp && active.compiled.composesLastFrame, uniforms: uniforms, aspect: aspect,
-                        corners: comp ? engine.corners(active, values: values) : nil)
+                        corners: comp ? engine.corners(active) : nil)
         }
-        let shown = (plan.old.map { [($0, true)] } ?? []) + [(current, false)]
-        warps = shown.map { pass($0, old: $1, comp: false) }
-        let (scale, bias) = Blur.scaleAndBias(mins: mins, maxs: maxs)
-        let edge = Float(current.equations.values["blur1_edge_darken"] ?? 0.25)
+        warps = plan.warps.map { pass(plan, $0, comp: false) }
+        let ranges = Blur.ranges(plan.mixed), (scale, bias) = Blur.scaleAndBias(mins: ranges.mins, maxs: ranges.maxs)
+        let edge = Float(plan.mixed["blur1_edge_darken"] ?? 0.25)
         engine.blurRegisters(scale: scale, bias: bias, edge: edge)
-        blurs = (0..<min(current.compiled.blurLevel, 3)).map { i in
+        blurs = (0..<plan.blurLevel).map { i in
             BlurLevel(scale: scale[i], bias: bias[i], edge: i == 0 ? edge : 0)
         }
         engine.geometry.build(current: (current.geometry, current.equations), previous: plan.old.map { ($0.geometry, $0.equations) },
-                              blendProgress: min(1, plan.progress), mixed: plan.mixed, frame: plan.globals, audio: engine.audio)
+                              blendProgress: plan.progress, mixed: plan.mixed, wraps: plan.wraps, frame: plan.globals, audio: engine.audio)
         pieces = engine.geometry.batch.pieces
         for i in pieces.indices { pieces[i].join() }
         geometry = engine.geometry.batch.rest
@@ -143,23 +141,21 @@ extension SceneFrame {
             if t >= 1 { engine.announcement = nil }
         }
         // A step that is not shown still writes the registers of its composite.
-        if composes || engine.followsRegisters { comps = shown.map { pass($0, old: $1, comp: true) } }
+        if composes || engine.followsRegisters { comps = plan.comps.map { pass(plan, $0, comp: true) } }
         if !composes { comps = []; titles.removeAll { !$0.feedback } }
         if engine.globals.budget.exhausted { return nil }
     }
 
-    #if !canImport(Metal)
     /// Sends the passes to a backend. `pixels`: the size it draws at.
     func draw(_ output: MDFrame, pixels: SIMD2<Int>) {
         func draw(_ pass: Pass) {
             let aspect = pass.aspect ?? SIMD2(pass.uniforms.aspect.x, pass.uniforms.aspect.y)
-            let blend = blends && !pass.old
-            let vertices = pass.corners?.vertices(size: compSize, pixels: pixels, aspect: aspect, blend: blend ? mesh : nil,
+            let vertices = pass.corners?.vertices(size: compSize, pixels: pixels, aspect: aspect, mesh: mesh, cover: pass.cover,
                                                       echo: SIMD2(pass.uniforms.compA.z, pass.uniforms.compB.x))
-                ?? mesh.vertices(alpha: blend, pixels: pixels, aspect: aspect)
+                ?? mesh.vertices(alpha: pass.cover != .all, pixels: pixels, aspect: aspect)
             vertices.withUnsafeBufferPointer { buffer in
                 withUnsafePointer(to: pass.uniforms) {
-                    output.mesh?(output.user, pass.corners == nil ? 0 : 1, pass.old ? 1 : 0, pass.wrap ? 1 : 0, pass.last ? 1 : 0,
+                    output.mesh?(output.user, pass.corners == nil ? 0 : 1, pass.cover == .old ? 2 : pass.old ? 1 : 0, pass.wrap ? 1 : 0, pass.last ? 1 : 0,
                                  buffer.baseAddress, Int32(buffer.count / WarpMesh.floatsPerVertex), $0)
                 }
             }
@@ -199,5 +195,4 @@ extension SceneFrame {
         comps.forEach(draw)
         title(feedback: false)
     }
-    #endif
 }

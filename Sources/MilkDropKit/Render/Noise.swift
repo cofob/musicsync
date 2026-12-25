@@ -1,6 +1,3 @@
-#if canImport(Metal)
-import Metal
-#endif
 #if os(Android)
 import Android
 #elseif os(WASI)
@@ -121,44 +118,4 @@ public enum Noise {
         }
     }
 
-    #if canImport(Metal)
-    /// noise_lq, noise_mq, noise_hq (256², with mipmaps) and noisevol_lq, noisevol_hq (32³, without).
-    public struct Textures: @unchecked Sendable {
-        let lq, mq, hq, volumeLQ, volumeHQ: MTLTexture
-    }
-
-    public static func makeTextures(device: MTLDevice, queue: MTLCommandQueue) -> Textures? {
-        makeTextures(device: device, queue: queue, RandomStreams { .random(in: 0..<1) })
-    }
-
-    static func makeTextures(device: MTLDevice, queue: MTLCommandQueue, _ random: RandomStreams) -> Textures? {
-        guard let lq = texture(device, plane(size: 256, zoom: 1, random: random.stream(.noise(0))), size: 256),
-              let mq = texture(device, plane(size: 256, zoom: 4, random: random.stream(.noise(2))), size: 256),
-              let hq = texture(device, plane(size: 256, zoom: 8, random: random.stream(.noise(3))), size: 256),
-              let vlq = texture(device, volume(size: 32, zoom: 1, random: random.stream(.noise(4))), size: 32, depth: 32),
-              let vhq = texture(device, volume(size: 32, zoom: 4, random: random.stream(.noise(5))), size: 32, depth: 32) else { return nil }
-        return Textures(lq: lq, mq: mq, hq: hq, volumeLQ: vlq, volumeHQ: vhq)
-    }
-
-    private static func texture(_ device: MTLDevice, _ bytes: [UInt8], size: Int, depth: Int = 1) -> MTLTexture? {
-        let d = MTLTextureDescriptor()
-        d.textureType = depth > 1 ? .type3D : .type2D
-        d.pixelFormat = .rgba8Unorm
-        (d.width, d.height, d.depth) = (size, size, depth)
-        d.mipmapLevelCount = depth > 1 ? 1 : Int(log2(Double(size))) + 1
-        d.usage = .shaderRead
-        guard let t = device.makeTexture(descriptor: d) else { return nil }
-        bytes.withUnsafeBytes {
-            t.replace(region: MTLRegionMake3D(0, 0, 0, size, size, depth), mipmapLevel: 0, slice: 0,
-                      withBytes: $0.baseAddress!, bytesPerRow: size * 4, bytesPerImage: size * size * 4)
-        }
-        var (level, width) = (bytes, size)
-        for i in 1..<max(1, d.mipmapLevelCount) {
-            level = halved(level, size: width)
-            width /= 2
-            t.replace(region: MTLRegionMake2D(0, 0, width, width), mipmapLevel: i, withBytes: level, bytesPerRow: width * 4)
-        }
-        return t
-    }
-    #endif
 }

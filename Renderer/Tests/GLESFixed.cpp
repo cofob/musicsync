@@ -237,8 +237,9 @@ vec2 crossing() {
     // The values between the vertices of a mesh like that of the warp.
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     const std::string meshShader = std::string("#version 300 es\n") + milk::gles::placeVS;
-    // A place far away has slopes that are small against it.
-    for (const float away : {0.f, 1003.7f, -30011.3f, 2.5e6f}) for (const auto& size : {std::array{256, 192}, std::array{1024, 576}, std::array{853, 477}}) {
+    // A place far away has slopes that are small against it. A spike is a vertex with values near 10^spike: one slope is then much larger.
+    for (const auto& [away, spike] : {std::pair{0.f, 0}, {1003.7f, 0}, {-30011.3f, 0}, {2.5e6f, 0}, {0.f, 4}, {0.f, 7}, {0.f, 10}, {0.f, 13}})
+        for (const auto& size : {std::array{256, 192}, std::array{1024, 576}, std::array{853, 477}}) {
         constexpr int columns = 48, rows = 36;
         std::vector<float> vertices;
         std::vector<uint32_t> indices;
@@ -247,6 +248,8 @@ vec2 crossing() {
             const float u = float(x) / columns, v = float(y) / rows;
             for (float f : {u * 2 - 1, 1 - v * 2, // A smooth zoom, a noise and a strong noise. The slopes of a smooth one differ much in size.
                          u * .98f + .004f * v * v + away, v * 1.02f - .003f * u - away, u, v, u + part() * .01f + away, v + part() * .01f, part(), part() * 6 - 3, part(), 1.f}) vertices.push_back(f);
+            if (spike && random() % 6 == 0)
+                for (float* f = &vertices.back() - 9; f < &vertices.back(); ++f) *f *= std::pow(10.f, float(spike) + part() * 2 - 1);
         }
         for (uint32_t y = 0; y < rows; ++y) for (uint32_t x = 0; x < columns; ++x) {
             const uint32_t a = y * (columns + 1) + x, b = a + 1, c = a + columns + 1, d = c + 1;
@@ -288,7 +291,7 @@ vec2 crossing() {
                 }
                 want[i + 2] = got[i + 2];
             }
-            compare(("planes " + std::string(values) + (away == 0 ? " " : " away " + std::to_string(int(away)) + ' ') + std::to_string(size[0]) + 'x' + std::to_string(size[1])).c_str(), got, want);
+            compare(("planes " + std::string(values) + (away == 0 ? " " : " away " + std::to_string(int(away)) + ' ') + (spike ? "spike " + std::to_string(spike) + ' ' : "") + std::to_string(size[0]) + 'x' + std::to_string(size[1])).c_str(), got, want);
         }
     }
     // Lines, also with ends far outside of the picture. A pixel has the number of the last line on it.

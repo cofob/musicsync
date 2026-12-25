@@ -22,7 +22,7 @@ final class BasicWave {
     private var old = [SIMD2<Float>](repeating: .zero, count: 512), old2 = [SIMD2<Float>](repeating: .zero, count: 512)
 
     /// `values`: the (mixed) per-frame values; `blendProgress`: the new preset's linear share while blending, else nil.
-    func add(to batch: GeometryBatch, values: [String: Double], blendProgress: Double?, frame: FrameGlobals, audio: AudioLevels) {
+    func add(to batch: GeometryBatch, values: [String: Double], blendProgress: Float?, frame: FrameGlobals, audio: AudioLevels) {
         func v(_ name: String) -> Float { Float(values[name] ?? 0) }
         let volume = (Float(frame.bass) + Float(frame.mid) + Float(frame.treb)) * 0.333
         Self.process(audio.alignedWaveLeft, values, into: &left)
@@ -41,7 +41,7 @@ final class BasicWave {
         var lines = mode == 7 ? [positions[..<count], positions2[..<count]] : [positions[..<count]]
         if let blendProgress, oldMode != mode, case let (oldCount, oldAlpha) = Self.generate(oldMode, p, left, right, &old, &old2, closed: false),
            oldCount > 0 {
-            let mix = Float(0.5 - 0.5 * cos(blendProgress * .pi)), keep = 1 - mix
+            let mix = SceneSimulation.eased(blendProgress), keep = 1 - mix
             alpha = mix * newAlpha + keep * oldAlpha
             let from = oldMode == 7 ? old[..<oldCount] + old2[..<oldCount] : old[..<oldCount]
             var to = Array(lines.joined()), end = lines.count == 2 ? count : to.count

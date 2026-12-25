@@ -45,7 +45,7 @@ public struct BrokenPresets: Sendable {
     }
 
     /// Reads the file only when a broken preset has its name.
-    func defects(_ url: URL, digest: (URL) -> String? = Self.digest) -> [PresetDefect] {
+    public func defects(_ url: URL, digest: (URL) -> String? = BrokenPresets.digest) -> [PresetDefect] {
         guard names.contains(Self.plain(url.deletingPathExtension().lastPathComponent)) else { return [] }
         return digest(url).flatMap { reasons[$0] } ?? []
     }
@@ -57,7 +57,7 @@ public struct BrokenPresets: Sendable {
     }
 
     /// The first 16 hex digits of the file's SHA-256.
-    static func digest(_ url: URL) -> String? {
+    public static func digest(_ url: URL) -> String? {
         #if canImport(CryptoKit)
         guard let data = try? Data(contentsOf: url) else { return nil }
         return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()

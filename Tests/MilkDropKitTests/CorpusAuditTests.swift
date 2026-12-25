@@ -82,7 +82,7 @@ struct CorpusAuditTests {
                     var issues: [String] = []
                     var blur: Int?
                     var missing: [String] = []
-                    for (label, language) in [("Metal", ShaderLanguage.metal), ("Direct3D", .d3d), ("GLES", .gles)] {
+                    for (label, language) in [("Direct3D", ShaderLanguage.d3d), ("GLES", .gles)] {
                         do {
                             let shader = try HLSLTranslator.native(code, stage: stage, language: language)
                             blur = shader.blurLevel

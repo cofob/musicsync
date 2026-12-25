@@ -413,7 +413,7 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
             m_writer.WriteLine(0, "float %s(float x, out float ip) { return modf(x, ip); }", m_modfFunction);
         }
     }
-    if (m_tree->NeedsFunction("acos"))
+    if (!(m_options.flags & Flag_ConverterText) && m_tree->NeedsFunction("acos"))
     {
         /* The shader model 3 implementation of acos and asin extends beyond the [-1,1]
          * range. We need to mimic the behavior of the function outside of this defined
@@ -431,7 +431,7 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
         m_writer.WriteLine(0, "vec3 %s(vec3 x) { vec3 ret; ret.x = %s(x.x); ret.y = %s(x.y); ret.z = %s(x.z); return ret; }", m_acosFunction, m_acosFunction, m_acosFunction, m_acosFunction);
         m_writer.WriteLine(0, "vec4 %s(vec4 x) { vec4 ret; ret.x = %s(x.x); ret.y = %s(x.y); ret.z = %s(x.z); ret.w = %s(x.w); return ret; }", m_acosFunction, m_acosFunction, m_acosFunction, m_acosFunction, m_acosFunction);
     }
-    if (m_tree->NeedsFunction("asin"))
+    if (!(m_options.flags & Flag_ConverterText) && m_tree->NeedsFunction("asin"))
     {
         m_writer.WriteLine(0, "float %s(float x) { if (abs(x) > 1.0) { return 0.39269908169872415*sign(x)*(abs(x) - 3.0)*(abs(x) - 3.0); } else { return asin(x); } }", m_asinFunction);
         m_writer.WriteLine(0, "vec2 %s(vec2 x) { vec2 ret; ret.x = %s(x.x); ret.y = %s(x.y); return ret; }", m_asinFunction, m_asinFunction, m_asinFunction);
@@ -654,7 +654,8 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             {
                 // Don't use printf directly so that we don't use the system locale.
                 char buffer[64];
-                String_FormatFloat(buffer, sizeof(buffer), literalExpression->fValue);
+                if (m_options.flags & Flag_ConverterText) String_FormatDecimals(buffer, sizeof(buffer), literalExpression->fValue);
+                else String_FormatFloat(buffer, sizeof(buffer), literalExpression->fValue);
                 m_writer.Write("%s", buffer);
             }
             break;
@@ -708,8 +709,19 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
 
 		//
 		bool vectorExpression = IsVectorType( binaryExpression->expression1->expressionType ) || IsVectorType( binaryExpression->expression2->expressionType );
-        if (binaryExpression->binaryOp == HLSLBinaryOp_Mod &&
-            baseTypeDescriptions[binaryExpression->expressionType.baseType].numericType == NumericType_Float)
+        const bool isFloatRemainder = binaryExpression->binaryOp == HLSLBinaryOp_Mod &&
+            baseTypeDescriptions[binaryExpression->expressionType.baseType].numericType == NumericType_Float;
+        if (isFloatRemainder && (m_options.flags & Flag_ConverterText))
+        {
+            // The converter makes whole numbers of both sides. It leaves out the outer type, which many places need.
+            const HLSLType whole(HLSLBaseType_Int);
+            m_writer.Write("%s((", GetTypeName(binaryExpression->expressionType));
+            OutputExpression(binaryExpression->expression1, &whole);
+            m_writer.Write(" %% ");
+            OutputExpression(binaryExpression->expression2, &whole);
+            m_writer.Write("))");
+        }
+        else if (isFloatRemainder)
         {
             // HLSL permits floating-point remainder; GLSL's % only accepts integers.
             // mod agrees with HLSL % in its defined domain (operands of the same sign).
@@ -934,6 +946,7 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
 
         // Handle intrinsic funtions that are different between HLSL and GLSL.
         bool handled = false;
+        const bool hasAbsolutes = !(m_options.flags & Flag_ConverterText);
         const char* functionName = functionCall->function->name;
 
         if (String_Equal(functionName, "mul"))
@@ -976,8 +989,14 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
                 return;
             }
             m_writer.Write("clamp(");
-            OutputExpression(argument[0]);
             HLSLBaseType baseType = argument[0]->expressionType.baseType;
+            if (baseType == HLSLBaseType_Bool && (m_options.flags & Flag_ConverterText))
+            {
+                const HLSLType number(HLSLBaseType_Float);
+                OutputExpression(argument[0], &number);
+                baseType = HLSLBaseType_Float;
+            }
+            else OutputExpression(argument[0]);
             switch (baseType) {
             case HLSLBaseType_Float:
             case HLSLBaseType_Float2:
@@ -1003,6 +1022,13 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             }
             handled = true;
         }
+        else if (!hasAbsolutes && String_Equal(functionName, "rsqrt"))
+        {
+            m_writer.Write("inversesqrt(");
+            OutputExpressionList(functionCall->argument, functionCall->function->argument);
+            m_writer.Write(")");
+            handled = true;
+        }
         else if (String_Equal(functionName, "rsqrt"))
         {
             /* The documentation says that these functions return NaN for negative
@@ -1016,9 +1042,9 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             m_writer.Write("))");
             handled = true;
         }
-        else if (String_Equal(functionName, "sqrt") ||
+        else if (hasAbsolutes && (String_Equal(functionName, "sqrt") ||
             String_Equal(functionName, "log") ||
-            String_Equal(functionName, "log2"))
+            String_Equal(functionName, "log2")))
         {
             /* See rsqrt above */
             m_writer.Write("%s(abs(", functionName);
@@ -1034,7 +1060,7 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             m_writer.Write("))/log(10.0))");
             handled = true;
         }
-        else if (String_Equal(functionName, "pow"))
+        else if (hasAbsolutes && String_Equal(functionName, "pow"))
         {
             HLSLExpression* argument[2];
             if (GetFunctionArguments(functionCall, argument, 2) != 2)
@@ -1223,11 +1249,11 @@ void GLSLGenerator::OutputIdentifier(const char* name)
     {
         name = m_modfFunction;
     }
-    else if (String_Equal(name, "acos"))
+    else if (!(m_options.flags & Flag_ConverterText) && String_Equal(name, "acos"))
     {
         name = m_acosFunction;
     }
-    else if (String_Equal(name, "asin"))
+    else if (!(m_options.flags & Flag_ConverterText) && String_Equal(name, "asin"))
     {
         name = m_asinFunction;
     }
@@ -1290,7 +1316,7 @@ void GLSLGenerator::OutputStatements(int indent, HLSLStatement* statement, const
             if (declaration->type.baseType != HLSLBaseType_Texture)
             {
                 bool skipAssignment = true;
-                if (indent != 0)
+                if (indent != 0 || (m_options.flags & Flag_ConverterText))
                 {
                     skipAssignment = false;
                 }
@@ -2117,6 +2143,11 @@ void GLSLGenerator::OutputDeclaration(HLSLDeclaration* declaration, const bool s
             {
                 globalVarsAssignments.push_back(declaration);
             }
+        }
+        else if ((m_options.flags & Flag_ZeroedVariables) && !declaration->type.array && !(declaration->type.flags & HLSLTypeFlag_Uniform) &&
+                 (IsScalarType(declaration->type) || IsVectorType(declaration->type) || IsMatrixType(declaration->type.baseType)))
+        {
+            m_writer.Write(" = %s(0)", GetTypeName(declaration->type));
         }
 
 		lastDecl = declaration;

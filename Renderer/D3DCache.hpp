@@ -18,11 +18,12 @@ namespace milk::d3d::cache {
 namespace fs = std::filesystem;
 using Digest = std::array<unsigned char,32>;
 inline std::once_flag initialized;
-inline fs::path folder;
+/// `folder` gets what this program compiles. `installed` has files of the preset cache, and is only read.
+inline fs::path folder, installed;
 inline std::atomic<uint64_t> hits{0};
 
-inline void configure(const wchar_t* location) {
-    std::call_once(initialized,[&] { folder = location; });
+inline void configure(const wchar_t* location, const wchar_t* library = nullptr) {
+    std::call_once(initialized,[&] { folder = location; if (library) installed = library; });
 }
 
 inline bool digest(const void* data, size_t count, Digest& result) {
@@ -33,7 +34,7 @@ inline bool digest(const void* data, size_t count, Digest& result) {
 }
 
 struct Entry {
-    fs::path file;
+    fs::path file, ready;
     static constexpr size_t limit = 1024*1024;
 
     explicit Entry(const char* source) noexcept {
@@ -45,15 +46,21 @@ struct Entry {
             std::string name;
             name.reserve(69);
             for (auto byte : key) { name += digits[byte>>4]; name += digits[byte&15]; }
-            file = folder / (name + ".dxbc");
+            name += ".dxbc";
+            file = folder / name;
+            if (!installed.empty()) ready = installed / name;
         } catch (...) { file.clear(); }
     }
 
     /// `bytes` gets the code too, for its reflection.
     bool read(ID3D11Device* device, ID3D11PixelShader** shader, ID3DBlob** bytes = nullptr) const noexcept {
-        if (file.empty()) return false;
+        return read(ready,device,shader,bytes) || read(file,device,shader,bytes);
+    }
+
+    static bool read(const fs::path& path, ID3D11Device* device, ID3D11PixelShader** shader, ID3DBlob** bytes) noexcept {
+        if (path.empty()) return false;
         try {
-            std::ifstream input(file,std::ios::binary | std::ios::ate);
+            std::ifstream input(path,std::ios::binary | std::ios::ate);
             auto count = static_cast<std::streamoff>(input.tellg()) - static_cast<std::streamoff>(sizeof(Digest));
             if (count < 32 || count > static_cast<std::streamoff>(limit)) return false;
             input.seekg(0);

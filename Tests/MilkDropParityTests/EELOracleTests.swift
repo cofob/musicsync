@@ -4,7 +4,7 @@ import JavaScriptCore
 import Testing
 
 /// Runs the presets that butterchurnPresets.min.js holds as compiled JavaScript next to the same bundled .milk files,
-/// with fixed inputs and random, and compares every variable.
+/// with fixed inputs and random, and compares every variable of the Butterchurn mode.
 @Suite struct EELOracleTests {
     private static let visualizer = Bundle.module.url(forResource: "Reference", withExtension: nil)!
     /// Its .milk has the typo `wave_mysyery`; butterchurn's copy does not.
@@ -20,8 +20,6 @@ import Testing
         let end = try #require(butterchurn.range(of: ",e}", range: memcpy.upperBound..<butterchurn.endIndex))
         context.evaluateScript("var window = this, self = this; Math.random = function () { return 0.5 };")
         context.evaluateScript(String(butterchurn[start.lowerBound..<end.upperBound]))
-        // MilkDrop's rand(n) is not rounded (butterchurn floors it); compare against MilkDrop's.
-        context.evaluateScript("window.randint = function (t) { return Math.random() * Math.max(Math.floor(t), 1) };")
         context.evaluateScript(try String(contentsOf: visualizer.appending(path: "butterchurnPresets.min.js"), encoding: .utf8))
         context.evaluateScript("""
         function setUp(p, keys) {
@@ -48,37 +46,38 @@ import Testing
         var mismatches: [String] = []
         for name in names where !Self.knownDifferences.contains(name) {
             guard let text = presets[name + ".milk"] else { continue }
-            let blocks = milkCodeBlocks(text)
+            let file = BCFile(text)
             context.setObject(name, forKeyedSubscript: "name" as NSString)
             context.evaluateScript("var p = butterchurnPresets.getPresets()[name];")
-            var units = [("p", ["init_eqs_str", "frame_eqs_str", "pixel_eqs_str"], ["per_frame_init", "per_frame", "per_pixel"])]
+            var units = [("p", ["init_eqs_str", "frame_eqs_str", "pixel_eqs_str"], file.main)]
             for i in 0..<4 {
-                units.append(("p.waves[\(i)]", ["init_eqs_str", "frame_eqs_str", "point_eqs_str"], ["wave_\(i)_init", "wave_\(i)_per_frame", "wave_\(i)_per_point"]))
-                units.append(("p.shapes[\(i)]", ["init_eqs_str", "frame_eqs_str"], ["shape_\(i)_init", "shape_\(i)_per_frame"]))
+                units.append(("p.waves[\(i)]", ["init_eqs_str", "frame_eqs_str", "point_eqs_str"], file.waves[i]))
+                units.append(("p.shapes[\(i)]", ["init_eqs_str", "frame_eqs_str"], file.shapes[i]))
             }
-            for (object, jsKeys, milkKeys) in units {
+            for (object, jsKeys, part) in units {
                 let keyList = jsKeys.map { "'\($0)'" }.joined(separator: ",")
                 guard context.evaluateScript("setUp(\(object), [\(keyList)])").toInt32() > 0 else { continue }
                 let label = "\(name) \(object)"
-                let scope = EELScope(memory: EELMemory(), globals: EELGlobals(), random: { 0.5 })
-                for key in try #require(context.evaluateScript("numberKeys()").toArray() as? [String]) {
-                    scope[key] = context.evaluateScript("a['\(key)']").toDouble()
-                }
-                guard let programs = try? milkKeys.map({ try scope.compile(blocks[$0] ?? "") }) else {
+                let names = BCNames(), budget = EELBudget()
+                guard let programs = try? [part.start, part.frame, part.point].map({ try BCCode(BCFile.code($0), isOld: file.isOld, names: names) }) else {
                     mismatches.append("\(label): does not compile")
                     continue
                 }
+                let keys = try #require(context.evaluateScript("numberKeys()").toArray() as? [String]), time = names.slot("time"), counter = names.slot("frame")
+                for key in keys { _ = names.slot(key) }
+                var state = BCState(names.count, memory: BCMemory(budget: budget), globals: BCMemory(budget: budget))
+                for key in keys { state.values[names.slot(key)] = context.evaluateScript("a['\(key)']").toDouble() }
                 context.evaluateScript("run[0](a)")
-                scope.run(programs[0])
+                programs[0].run(&state) { 0.5 }
                 for frame in 1...3 {
                     context.evaluateScript("a.frame = \(frame); a.time = 1 + \(frame) / 60; for (var i = 1; i < run.length; i++) run[i](a);")
-                    scope["frame"] = Double(frame)
-                    scope["time"] = 1 + Double(frame) / 60
-                    programs.dropFirst().forEach(scope.run)
+                    state.values[counter] = Double(frame)
+                    state.values[time] = 1 + Double(frame) / 60
+                    for program in programs.dropFirst() { program.run(&state) { 0.5 } }
                 }
                 compared += 1
                 for key in try #require(context.evaluateScript("numberKeys()").toArray() as? [String]) {
-                    let js = context.evaluateScript("a['\(key)']").toDouble(), ours = scope[key]
+                    let js = context.evaluateScript("a['\(key)']").toDouble(), ours = state.values[names.slot(key)]
                     if js.isNaN && ours.isNaN { continue }
                     if !(abs(js - ours) <= 1e-6 * max(1, abs(js))) { mismatches.append("\(label): \(key) js \(js) ours \(ours)") }
                 }

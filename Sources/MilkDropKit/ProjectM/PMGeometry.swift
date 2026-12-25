@@ -12,13 +12,17 @@ struct PMVertex {
     var color = SIMD4<Float>(1, 1, 1, 1)
 }
 
-/// What projectM draws over the warped picture, and its composite without a shader.
+/// What projectM draws over the warped picture, and its composite without a shader. butterchurn uses the same lists.
 struct PMBatch {
     /// The numbers of the C interface.
-    enum Primitive: Int32 { case points = 0, lines = 1, lineStrip = 2, fan = 5, lineLoop = 6, strip = 7 }
+    enum Primitive: Int32 { case points = 0, lines = 1, lineStrip = 2, triangles = 3, fan = 5, lineLoop = 6, strip = 7 }
     enum Blend: Int32 { case mix = 0, add, replace, sum, inverse, square, darkInverse, double }
     /// The texture of a draw. Others are images of shapes, counted from `image`.
     static let plain: Int32 = 0, picture: Int32 = 1, image: Int32 = 2
+    /// butterchurn: the first corner has the color of all.
+    static let flat: Int32 = -1
+    /// butterchurn: the picture as the preset that fades out reads it.
+    static let oldPicture: Int32 = 2
 
     struct Draw {
         var primitive: Primitive, first: Int, count: Int, blend: Blend, texture = PMBatch.plain, pointSize: Float = 1

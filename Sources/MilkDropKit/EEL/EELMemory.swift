@@ -12,11 +12,7 @@ final class EELBudget {
 
 /// 8M doubles in sparse blocks. Unwritten cells read zero.
 public final class EELMemory {
-    #if canImport(Metal)
-    static let blockSize = 65536
-    #else
     static let blockSize = 4096
-    #endif
     static let blockCount = 8_388_608 / blockSize
     private static let blockBytes = blockSize * MemoryLayout<Double>.stride
     private let budget: EELBudget?

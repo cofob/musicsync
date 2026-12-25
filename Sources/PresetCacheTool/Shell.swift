@@ -21,15 +21,25 @@ enum Shell {
         return (process.terminationStatus, output, (try? String(contentsOf: errors, encoding: .utf8)) ?? "")
     }
 
-    /// Compiles MSL to a `.metallib` for "macos" or "ios"; false when the compiler rejects it.
-    static func metallib(_ source: String, platform: String, to url: URL) -> Bool {
-        let file = url.deletingPathExtension().appendingPathExtension("metal")
-        guard (try? source.write(to: file, atomically: true, encoding: .utf8)) != nil else { return false }
-        defer { try? FileManager.default.removeItem(at: file) }
+    /// The offline compiler, without the search of `xcrun` for each file.
+    private static let metal = Dictionary(uniqueKeysWithValues: ["macosx", "iphoneos"].map { sdk in
+        (sdk, String(decoding: run("/usr/bin/xcrun", ["-sdk", sdk, "-f", "metal"]).output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    })
+    private static let roots = Dictionary(uniqueKeysWithValues: ["macosx", "iphoneos"].map { sdk in
+        (sdk, String(decoding: run("/usr/bin/xcrun", ["-sdk", sdk, "--show-sdk-path"]).output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    })
+
+    /// Compiles a Metal file to a `.metallib` for "macos" or "ios"; false when the compiler rejects it. The options are those of
+    /// `Renderer/Metal/GL.mm`, where the profiles that keep the order of the operations begin their texts with a pragma.
+    static func metallib(_ file: URL, platform: String, to url: URL) -> Bool {
+        let made = url.appendingPathExtension(UUID().uuidString)  // another preset can have the same shader
+        defer { try? FileManager.default.removeItem(at: made) }
         let (sdk, version) = platform == "ios" ? ("iphoneos", "-mios-version-min=18.0") : ("macosx", "-mmacosx-version-min=15.0")
-        let result = run("/usr/bin/xcrun", ["-sdk", sdk, "metal", version, "-o", url.path, file.path])
+        let isExact = (try? String(contentsOf: file, encoding: .utf8))?.hasPrefix("#pragma METAL fp contract(off)") == true
+        let math = isExact ? ["-fmetal-math-mode=safe", "-fmetal-math-fp32-functions=precise"] : ["-fmetal-math-mode=fast", "-fmetal-math-fp32-functions=fast"]
+        let result = run(metal[sdk]!, ["-isysroot", roots[sdk]!, version] + math + ["-o", made.path, file.path])
         if result.code != 0 { print("  \(platform) shader does not compile: \(result.errors.split(separator: "\n").prefix(2).joined(separator: " / "))") }
-        return result.code == 0
+        return result.code == 0 && rename(made.path, url.path) == 0
     }
 }
 
@@ -82,7 +92,7 @@ struct Storage {
 
     private static func redact(_ text: String) -> String {
         let env = ProcessInfo.processInfo.environment
-        let secrets = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_ENDPOINT_URL", "RCLONE_S3_ENDPOINT"].compactMap { env[$0] }.filter { !$0.isEmpty }
+        let secrets = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ENDPOINT_URL", "RCLONE_S3_ENDPOINT"].compactMap { env[$0] }.filter { !$0.isEmpty }
         let hosts = secrets.compactMap { URL(string: $0)?.host }
         return (secrets + hosts).reduce(text) { $0.replacingOccurrences(of: $1, with: "***") }
     }

@@ -17,11 +17,11 @@ public struct UserTexture: Codable, Sendable, Hashable {
     }
 }
 
-/// MSL source made from one preset shader, plus what the renderer must bind for it.
+/// Source made from one preset shader, plus what the renderer must bind for it.
 public struct TranslatedShader: Sendable {
-    /// Complete MSL: preamble, globals, vertex function `md_vertex` and fragment function `md_fragment`.
+    /// Complete HLSL with the function `main`, or GLSL.
     public var source: String
-    /// Bound at texture(9), (10), ... in this order.
+    /// Bound after the built-in ones (`MSLPreamble.textures`) in this order.
     public var userTextures: [UserTexture]
     /// 0...3: highest blur texture the shader samples.
     public var blurLevel: Int
@@ -32,19 +32,6 @@ public struct TranslatedShader: Sendable {
 
     /// Made from the code of the original's compiler (`OriginalCode`).
     var isOriginal: Bool { source.contains(OriginalCode.marker) }
-
-    /// What the renderer binds, without the source.
-    public var info: ShaderInfo { ShaderInfo(textures: userTextures, blur: blurLevel, registers: readsRegisters ? true : nil) }
-}
-
-/// What the renderer binds for a compiled shader: kept with it in the preset cache, so the shader is not translated again.
-public struct ShaderInfo: Codable, Hashable, Sendable {
-    public var textures: [UserTexture]
-    public var blur: Int
-    /// `TranslatedShader.readsRegisters`; nil for false.
-    public var registers: Bool?
-
-    public init(textures: [UserTexture], blur: Int, registers: Bool? = nil) { (self.textures, self.blur, self.registers) = (textures, blur, registers) }
 }
 
 /// A shader the translator cannot handle, with the source line when known.

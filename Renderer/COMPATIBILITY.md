@@ -1,6 +1,6 @@
 # Engine differences for the compatibility modes
 
-`Compatibility` (`Sources/MilkDropKit/Preset/Compatibility.swift`) has the modes `original`, `projectM` and `butterchurn`. `projectM` works with OpenGL ES. Direct3D, Metal and the `butterchurn` mode still give the picture of the original. This file lists the differences.
+`Compatibility` (`Sources/MilkDropKit/Preset/Compatibility.swift`) has the modes `original`, `projectM` and `butterchurn`. All of them work with OpenGL ES, Direct3D 11, Metal and in the web library. This file lists the differences.
 
 ## The projectM mode
 
@@ -11,9 +11,23 @@ The reference is projectM 4.1.8 built with `ENABLE_GLES=ON`, clang and libstdc++
 | Preset file, code, audio, shapes and waves | `Sources/MilkDropKit/ProjectM/` |
 | Text of the shaders before the translation | `Sources/MilkDropKit/ProjectM/PMShader.swift` |
 | HLSL to GLSL. The sources of `hlslparser` (MIT) that projectM ships | `Renderer/HLSLParser/` |
-| Drawing | `Renderer/GLESProjectM.hpp` |
+| Drawing, and the shaders that projectM's GLSL compiler refuses | `Renderer/ProjectM.hpp`, `Renderer/GLESProjectM.hpp`, `Renderer/D3DProjectM.hpp` |
+| GLSL to HLSL for Direct3D 11 | `Adapter` in `Renderer/D3DProjectM.hpp` |
 
 Checked on 2026-12-25: 727 presets, chosen at random and by the features of their shaders, frames 1, 2, 3, 10 and 60 at 256 × 192. 722 are equal in each pixel. projectM refuses to load the other 5 because of errors in their code, and so does the mode. 200,000 random programs give the same numbers in both interpreters.
+
+**Direct3D 11.** The mode translates the finished GLSL, not the text of the preset, so the picture keeps what projectM's translator does: `pow`, `sqrt` and `log` of absolute values, `mod` that rounds down, `(int)(a)*b` as `int(a*b)`, products with 0 that are 0 also for infinity. An index outside a vector reads its last component, as the drivers do. HLSL would read 0. Of 4,790 shader texts, Mesa refuses 38 and the mode refuses the same 38, which get the plain shader.
+
+**Precision.** The GLES build of projectM asks for `mediump` in its vertex shaders and its own passes. Mesa and NVIDIA then calculate with 16 bits, and a border can be up to 1/32 of a pixel away at a width of 256. Desktop OpenGL ignores the word and calculates with 32 bits.
+
+| Renderer | Precision |
+|---|---|
+| OpenGL ES, Android, web | `mediump`, as projectM on OpenGL ES |
+| Direct3D 11 | 32 bits, as projectM on desktop OpenGL |
+
+**Drivers.** Between two drivers projectM's own picture differs in the last bits of its functions and filters, and a preset with feedback lets such a bit grow. The Direct3D picture was therefore compared with our OpenGL picture with 32 bits on the same card. First frame of the 722 presets: 648 with no pixel more than 2 of 255 away, all with a mean error under 1. Frame 60: 600 with a mean error under 1. The web library in Chrome differs from both by about the same amount: 35 of 40 presets are within that error of the Direct3D picture on frame 60, 27 of 40 of the OpenGL one, and the two native pictures agree on 28 of 40.
+
+**Projector and computed frames.** The packets of **Compute on this PC** have no place for the pictures of other engines. In the modes `projectM` and `butterchurn` the projector computes the preset itself or gets a video.
 
 Behaviour that is easy to miss, and that the mode repeats:
 
@@ -26,10 +40,93 @@ Differences that are left:
 
 | Topic | projectM | Mode `projectM` |
 |---|---|---|
-| Change of presets | One of six effects | Both presets are drawn and mixed |
 | `shapecode_N_image` | Texture of a shape | Ignored. None of the 10,347 presets of the test has it |
 | `progress` | Its own random length of a preset | The length that the application uses |
 | Random images and noise | Random | Random in the applications. A reference run uses the generator of libstdc++ with a fixed seed |
+
+**Changes between presets.** A new preset starts from the last picture of the old one, also without a blend. With a blend both presets run, each with its own feedback, and one of the six effects of projectM mixes the finished pictures: a circle, clouds, a fade, a line at any angle, a fold and a blur to the middle (`ProjectM/PMEffect.swift`, `effectSource` in `ProjectM.hpp`). Checked against projectM on Mesa on every frame from the one before a change to six after it, at 256×192:
+
+| Change | Pairs of presets | Equal pixels on all frames | Largest difference |
+|---|---|---|---|
+| At once | 42 | 42 | 0 |
+| Within 0.5 s, all six effects | 80 | 27 | 1 of 255 |
+| A new change after 0.2 s | 14 | 0 | 1 of 255 |
+
+projectM's shaders for the effects ask for `mediump` numbers. A phone and Mesa then calculate with 16 bits, where the random numbers of the circle, the clouds and the line overflow, so projectM itself draws them wrong there. We calculate with 32 bits, as projectM on a computer, and so does the reference build. The clouds use the sine of large numbers, so their shape depends on the graphics card, in projectM too. Direct3D 11, Chrome and Metal have the same effects as OpenGL ES.
+
+**Metal.** The mode runs the same C++ and the same GLSL as OpenGL ES. Checked on 2026-12-25 on an M4 Pro against our web module in Chrome on the same Mac, 198 presets: 195 have the same pixels on frame 1 and 142 on frame 60, and 186 have a mean error under 0.1 of 255 on frame 60. projectM itself does not run on Metal. Of the shaders of 1,000 presets, Metal refuses the same 33 as Mesa. Presets with a random texture (`rand00`, for example 5295 and 4108) can select another image in the web library, because the list of its images has another order.
+
+## The butterchurn mode
+
+The reference is butterchurn 2.6.7 with the presets that its converter (`milkdrop-preset-converter`) makes. The mode has its own path, as that of projectM:
+
+| Part | File |
+|---|---|
+| Preset file, code, audio, shapes and waves | `Sources/MilkDropKit/Butterchurn/` |
+| HLSL to GLSL, as the converter writes it | `Sources/MilkDropKit/Butterchurn/BCShader.swift` |
+| Drawing | `Renderer/Butterchurn.hpp`, `Renderer/GLESButterchurn.hpp`, `Renderer/D3DButterchurn.hpp` |
+| GLSL to HLSL for Direct3D 11 | `Adapter` in `Renderer/D3DLayers.hpp` |
+
+Checked on 2026-12-25 against butterchurn in Chrome on Direct3D 11, with the frames 1, 2, 3, 10 and 60 at 256 × 192:
+
+| What | Equal in each pixel |
+|---|---|
+| Web library, `.milk` files | 530 of 530 |
+| Web library, the presets of `butterchurn-presets` 2.4.7 | 1,731 of 1,731 |
+| Direct3D 11, `.milk` files | 530 of 530 |
+
+Presets that butterchurn itself cannot show are not in these numbers. What the code of the presets calculates was also compared without drawing, with butterchurn in Chrome 159: all 10,126 presets that the converter takes give the same numbers in these frames.
+
+**Last bits.** Chrome 159 gives the nearest number for sine, cosine, tangent, their inverses, the exponent and the logarithm. The C libraries of the systems do not, and neither do other JavaScript engines: butterchurn in Node 26 calculates other numbers than in Chrome for 47 presets. A preset that puts a result into its next step many times, such as `Packs` 5959, then draws another picture. So the mode has its own functions (`ExactMath.swift`), which are the same on all systems. For 20,000 values of each function they are equal to those of Chrome. Only `pow` differs in 4 of 20,000 values: Chrome takes the second nearest number there, and the mode the nearest.
+
+**Direct3D 11.** Chrome on Windows draws with Direct3D 11 through ANGLE, which rewrites the shaders. The mode writes the same HLSL: constants folded with 32 bits, an own register for each uniform, `atan(0, 0)` as `atan2(0, 1)`, matrix products in ANGLE's order, `pow(x, 9)` as products. Of the 4,508 different shaders of the test that Chrome accepts, 4,475 compile to the same instructions. The pictures of the others were compared where there is a reference, and they are equal.
+
+**Drivers.** On OpenGL the picture is equal to that of butterchurn in Chrome on the same OpenGL (59 of 59). A program without ANGLE, such as the projector, gives the text to the driver as it is. The first frame then differs by one or two levels of 255 in a few pixels, and a preset with feedback can let that grow.
+
+Behaviour that is easy to miss, and that the mode repeats:
+
+- `rand(x)` gives whole numbers for a file without `MILKDROP_PRESET_VERSION=201` after `[preset00]`. That is nearly every file, because the line is before the section. Otherwise it gives fractions.
+- Conditions without brackets do not have the levels of C. The converter takes them in pairs from the left: `a > b && c == d` is `a > ((b && c) == d)`, and `a > b && c` is `(a > b) && c`. The first `|` or `&` takes the value before it, and a later one all from there on: `a > b & c > d & e` is `a > (((b & c) > d) & e)`.
+- `a * (b > c) && (d > e)` is `a * ((b > c) && (d > e))`.
+- Whole numbers in the code do not end at 2³¹, unlike in MilkDrop.
+- It writes constants in shaders with at most six decimals.
+- An unknown image gets the picture `clouds2`.
+- Motion vectors are lines of one pixel. The thick border of a shape is the same line four times, at one place.
+- The shader of points does not set their size. Direct3D then draws none, and OpenGL what the driver likes.
+- `texsize_<image>` does not exist. A shader that asks for it does not compile.
+
+Differences that are left:
+
+| Topic | Butterchurn | Mode `butterchurn` |
+|---|---|---|
+| A shader that does not compile | Draws nothing, or stops | Tries the text of the file without the added parentheses, then the shader of a preset without one |
+| Chains of conditions with conditions in brackets between them, such as `a > (b == c) > d` | May drop the brackets, because its grammar does not need them in pairs | Keeps the brackets |
+
+The last row matters for 3 of 100 random expressions of this kind. All 91 statements of the 10,347 presets with two or more conditions give the same results as with the converter.
+
+A preset of `butterchurn-presets` is JavaScript and GLSL. `Web/src/convert/` writes its code back as equations, and the renderer takes its shaders as they are. The file then has the line `shader_language=glsl`.
+
+**Metal.** The mode runs the same C++ and the same GLSL as OpenGL ES. Checked on 2026-12-25 on an M4 Pro against butterchurn 2.6.7 in Chrome on the same Mac, 258 presets for which butterchurn gives a picture:
+
+| Frame | The same pixels | Mean error under 0.1 of 255 |
+|---|---|---|
+| 1 | 258 | 258 |
+| 60 | 229 | 254 |
+
+Chrome allows Metal to change the order of the operations, and so does the mode. The compiler then sees other texts, so single bits differ, and feedback adds them up. Only `Packs` preset 7243 looks different on frame 60: its shader compares numbers that are almost equal. Our web module has the same difference to butterchurn in Chrome on this Mac.
+
+**Changes between presets.** The mode has the three patterns of butterchurn, its random numbers for them, its mixed and switched values and its wrong `solarize` (`Butterchurn/BCBlend.swift`). Checked against butterchurn on every frame from two before a change to six after it, at 256×192:
+
+| Where | Pairs of presets | With equal pixels on all frames |
+|---|---|---|
+| Web module, Chrome on Direct3D 11 | 214 | 214 |
+| Web module, Chrome on OpenGL | 44 | 44 |
+| Windows renderer, Direct3D 11 | 24 | 24 |
+| Mac renderer, Metal | 24 | 19. The other five differ in a few pixels by at most 11 of 255 |
+
+Before the first preset butterchurn shows a gray wave from a preset of its own, and a first change with a duration starts from it. The butterchurn adapter of the web module does the same (12 of 12 first changes equal). The apps show their first preset at once.
+
+**Shaders that butterchurn refuses.** WebGL and Mesa refuse some GLSL texts of the converter, for example those that mix whole numbers and fractions in ways GLSL ES 3.00 forbids. Of the shaders of 1,000 presets, Mesa refuses 78 and Metal 15. Direct3D 11 accepts the additional ones as well. There the mode shows the preset, where butterchurn itself shows none.
 
 ## Largest visible differences
 
@@ -351,7 +448,7 @@ Hook: `Render/SceneSimulation.swift` `advanceTime`, `frameGlobals`, `shaderFrame
 
 ## Transitions
 
-Hook: `Render/SceneSimulation.swift` `show`, `mix`; `Render/BlendPattern.swift`; `Library/PresetCycler.swift`.
+Hook: `Render/SceneSimulation.swift` `show`, `mix`; `Render/BlendPattern.swift`; `Butterchurn/BCBlend.swift`; `ProjectM/PMEffect.swift`; `Library/PresetCycler.swift`. The rules of the original are in `PARITY.md`, "Transitions between presets". The butterchurn mode has those of butterchurn, see "Changes between presets" above. The projectM mode has the six effects of projectM, see "Changes between presets" there.
 
 | Topic | Original | projectM | Butterchurn | Visible effect | Status |
 |---|---|---|---|---|---|
@@ -502,16 +599,16 @@ The converter can move code that uses `hue_shader` out of the main function. `hu
 
 ## Match with the original on the whole corpus
 
-All 10,335 presets that the original draws, seed 1, 256×192, 60 frames per second. A preset matches when the mean error after 4×4 averaging is not more than 1 of 255. A preset that an engine does not draw counts as no match.
+All 10,347 presets on 25 December 2026, seed 1, 256×192, 60 frames per second, 3 seconds of music. 91 frames of each preset are compared: the first one and each second one. An equal frame has the same value in each pixel. In the columns of the single frames a preset matches when the mean error after 4×4 averaging is not more than 1 of 255. A preset that an engine does not draw counts as no match.
 
-| Engine | Frame 1 | Frame 10 | Frame 60 | Not drawn |
-|---|---|---|---|---|
-| MusicSync, Direct3D 11 (24 December) | 100 % | 100 % | 100 % | 0 |
-| MusicSync, OpenGL ES | 99.66 % | 98.75 % | 94.05 % | 0 |
-| projectM 4.1.8 | 56.53 % | 7.79 % | 3.82 % | 78 |
-| Butterchurn | 33.79 % | 5.44 % | 2.80 % | 1,423 |
+| Engine | Equal presets | Equal frames | Frame 1 | Frame 10 | Frame 180 | Not drawn |
+|---|---|---|---|---|---|---|
+| MusicSync, Direct3D 11 | 10,347 | 100 % | 100 % | 100 % | 100 % | 0 |
+| MusicSync, OpenGL ES, exact profile | 10,347 | 100 % | 100 % | 100 % | 100 % | 0 |
+| projectM 4.1.8 | 25 | 1.52 % | 56.48 % | 7.78 % | 3.31 % | 78 |
+| Butterchurn 2.6.7 | 31 | 1.25 % | 33.79 % | 5.43 % | 2.36 % | 1,424 |
 
-The Direct3D 11 engine is equal in each pixel, not only in the mean. The other rows are from 23 December, before the engine used the code of the original's compiler.
+In 12 presets the original refuses a shader. The reference there is a build of the original that draws its plain shader instead. The renderers of MusicSync ran on an RTX 5080. The first pass found 7 presets with small differences. Their causes are corrected (`PARITY.md`), and the renderer drew 10 presets again with a newer build. The newer build was then checked on 1,000 random presets on each platform, and on all presets whose shader text changed last.
 
 projectM and Butterchurn have their own random generators, which explains only a part. On 170 presets of a random sample that use no random values, projectM matches on 4.7 % and Butterchurn on 5.9 % at frame 60.
 
@@ -519,5 +616,4 @@ projectM and Butterchurn have their own random generators, which explains only a
 
 - The half-pixel softness of the projectM composite is from source only. It was not measured.
 - Parts marked "not checked" or "?" above, most of all: uninitialised shader globals, `float1`, implicit truncation, matrix order and division by zero in projectM and Butterchurn.
-- Butterchurn has only nine captures. Most of its rows are from source only.
 - The mean difference between the projectM and original captures is large for most presets, but one capture rarely proves one cause. Only the rows marked V were matched to a cause.

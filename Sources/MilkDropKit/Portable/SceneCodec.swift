@@ -27,7 +27,7 @@ enum SceneCodec {
     static let packetLimit = 384 * 1024, bodyLimit = 2 * 1024 * 1024
     /// Raise it with every change of the layout or of the meaning of a field, such as the size of a mesh. The desktop
     /// and the projector are updated separately, and only equal versions understand each other.
-    static let version: UInt32 = 4
+    static let version: UInt32 = 5
     private static let mostSteps = 4
     private static let magic: UInt32 = 0x3043_534D + version << 24
 
@@ -131,12 +131,12 @@ enum SceneCodec {
 
     private static func write(_ frame: SceneFrame, to body: inout Writer) {
         for value in [frame.mesh.size.x, frame.mesh.size.y, frame.compSize.x, frame.compSize.y,
-                      frame.warps.count, frame.blurs.count, frame.titles.count] { body.put(UInt8(clamping: value)) }
+                      frame.warps.count, frame.comps.count, frame.blurs.count, frame.titles.count] { body.put(UInt8(clamping: value)) }
         body.columns(frame.mesh.uvs)
         if frame.blends { body.columns(frame.mesh.alphas) }
         let passes = frame.warps + frame.comps
         for pass in passes {
-            body.put(UInt8((pass.old ? 1 : 0) | (pass.wrap ? 2 : 0) | (pass.last ? 4 : 0) | (pass.corners?.fixed == true ? 8 : 0)))
+            body.put(UInt8((pass.old ? 1 : 0) | (pass.wrap ? 2 : 0) | (pass.last ? 4 : 0) | (pass.corners?.fixed == true ? 8 : 0)) | pass.cover.rawValue << 4)
             pass.corners?.colors.forEach { body.put($0) }
         }
         // The passes of a frame share most values.
@@ -265,22 +265,22 @@ enum SceneCodec {
 
     private static func frame(_ r: inout Reader, _ grid: SceneSimulation.Grid, composes: Bool) throws -> SceneFrame {
         let size = try SIMD2(Int(r.get(UInt8.self)), Int(r.get(UInt8.self))), comp = try SIMD2(Int(r.get(UInt8.self)), Int(r.get(UInt8.self)))
-        let warps = Int(try r.get(UInt8.self)), blurs = Int(try r.get(UInt8.self)), titles = Int(try r.get(UInt8.self))
-        guard size == grid.warp, comp == grid.comp, (1...2).contains(warps), blurs <= 3, titles <= 2 else { throw Invalid() }
+        let warps = Int(try r.get(UInt8.self)), comps = Int(try r.get(UInt8.self)), blurs = Int(try r.get(UInt8.self)), titles = Int(try r.get(UInt8.self))
+        guard size == grid.warp, comp == grid.comp, (1...2).contains(warps), (composes ? 1...2 : 0...0).contains(comps), blurs <= 3, titles <= 2 else { throw Invalid() }
         let points = (size.x + 1) * (size.y + 1)
         let uvs = try r.columns(points, SIMD2<Float>.zero)
-        let alphas = warps == 2 ? try r.columns(points, Float(0)) : [Float](repeating: 1, count: points)
+        let alphas = warps == 2 || comps == 2 ? try r.columns(points, Float(0)) : [Float](repeating: 1, count: points)
         var result = SceneFrame(mesh: WarpMesh(size: size, uvs: uvs, alphas: alphas), compSize: comp)
-        let flags = try (0..<(composes ? 2 : 1) * warps).map { i -> (UInt8, CompCorners?) in
-            let flags = try r.get(UInt8.self)
-            guard flags < 16, (flags & 1 != 0) == (warps == 2 && i % 2 == 0) else { throw Invalid() }
+        let flags = try (0..<warps + comps).map { i -> (UInt8, CompCorners?) in
+            let flags = try r.get(UInt8.self), isSecond = i == 1 && warps == 2 || i == warps + 1
+            guard flags < 48, (flags >> 4 != 0) == isSecond else { throw Invalid() }
             return (flags, i < warps ? nil : CompCorners(fixed: flags & 8 != 0, colors: try (0..<CompCorners.count(fixed: flags & 8 != 0)).map { _ in try r.get(Float.self) }))
         }
         var first: [UInt32] = []
         for (i, (flags, corners)) in flags.enumerated() {
             var words = try r.columns(MemoryLayout<ShaderUniforms>.size / 4, UInt32(0))
             if i == 0 { first = words } else { for k in words.indices { words[k] ^= first[k] } }
-            let pass = SceneFrame.Pass(old: flags & 1 != 0, wrap: flags & 2 != 0, last: flags & 4 != 0,
+            let pass = SceneFrame.Pass(old: flags & 1 != 0, cover: PassCover(rawValue: flags >> 4) ?? .all, wrap: flags & 2 != 0, last: flags & 4 != 0,
                                        uniforms: words.withUnsafeBytes { $0.loadUnaligned(as: ShaderUniforms.self) }, corners: corners)
             if i < warps { result.warps.append(pass) } else { result.comps.append(pass) }
         }

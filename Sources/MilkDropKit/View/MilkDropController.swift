@@ -20,8 +20,9 @@ import Observation
 
     @ObservationIgnored private var library: PresetLibrary
     @ObservationIgnored private var cycler = PresetCycler()
+    @ObservationIgnored private var profile = RenderProfile.performance
     /// Renders off the main thread; `device` and `hasRenderer` are the main thread's view of it.
-    @ObservationIgnored private let loop = RenderLoop()
+    @ObservationIgnored let loop = RenderLoop()
     @ObservationIgnored private var device: MTLDevice?
     @ObservationIgnored private var hasRenderer = false
     /// A frame is still drawing on the render queue: the next draw skips, so frames never queue up.
@@ -60,10 +61,12 @@ import Observation
 
     private var now: Double { let d = clock.now - start; return Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18 }
 
-    public func configure(_ options: PresetCycler.Options) {
+    /// `profile`: only for `Compatibility.original`, as the other engines have one.
+    public func configure(_ options: PresetCycler.Options, profile: RenderProfile = .performance) {
         let lists = options.builtIn != cycler.options.builtIn || options.reduceFlashing != cycler.options.reduceFlashing
             || options.broken != cycler.options.broken
-        let restyle = options.compatibility != cycler.options.compatibility
+        let restyle = options.compatibility != cycler.options.compatibility || profile != self.profile
+        self.profile = profile
         let previous = cycler.upcoming
         let change = cycler.follow(options, now: now)
         if restyle {
@@ -175,11 +178,12 @@ import Observation
         let name = change.name, blend = current == nil ? 0 : change.blend, loop = loop
         current = name
         waiting = nil
-        compiled = compiled.filter { $0.key == name || $0.key == cycler.upcoming }
+        // A renderer takes it.
+        compiled = compiled.filter { $0.key == cycler.upcoming && $0.key != name }
         prepare(cycler.upcoming)
         // In order with the frames; equations that do not compile drop the preset.
         loop.queue.async {
-            do { try loop.renderer?.show(preset, blend: blend) } catch { Task { @MainActor in self.fail(name) } }
+            do { try loop.show(preset, blend: blend) } catch { Task { @MainActor in self.fail(name) } }
         }
     }
 
@@ -188,23 +192,29 @@ import Observation
         guard let name, compiled[name] == nil, !compiling.contains(name), let entry = library.entries[name],
               let device = device ?? MTLCreateSystemDefaultDevice() else { return }
         compiling.insert(name)
-        let compatibility = cycler.options.compatibility
+        let compatibility = cycler.options.compatibility, profile = profile, folders = textureFolders
         Task.detached(priority: .utility) {
-            let result = try? await CompiledPreset.compile(PresetFile.load(entry.url, compatibility: compatibility), device: device, screenFormat: Self.screenFormat)
-            await self.compiled(name, result)
+            let result = try? await CompiledPreset.compile(PresetFile.load(entry.url, compatibility: compatibility), device: device,
+                                                           profile: profile, textureFolders: folders)
+            await self.compiled(name, result, compatibility, profile)
         }
     }
 
-    private func compiled(_ name: String, _ result: CompiledPreset?) {
+    private func compiled(_ name: String, _ result: CompiledPreset?, _ compatibility: Compatibility, _ profile: RenderProfile) {
         compiling.remove(name)
+        // The settings changed while it compiled.
+        guard (compatibility, profile) == (cycler.options.compatibility, self.profile) else {
+            if name == waiting?.name || name == cycler.upcoming { prepare(name) }
+            return
+        }
         if let entry = library.entries[name], let index {
             index.record(entry, ok: result != nil)
             Task.detached(priority: .utility) { index.save() }  // all records as JSON: ~40 ms with thousands
         }
         guard let result else { return fail(name) }
         // A projector-only session can cycle indefinitely before the first local draw.
-        guard name == waiting?.name || name == current || name == cycler.upcoming else { return }
-        compiled = compiled.filter { $0.key == waiting?.name || $0.key == current || $0.key == cycler.upcoming }
+        guard name == waiting?.name || name == cycler.upcoming else { return }
+        compiled = compiled.filter { $0.key == waiting?.name || $0.key == cycler.upcoming }
         compiled[name] = result
         if waiting?.name == name, let waiting, hasRenderer { show(result, waiting) }
     }
@@ -231,8 +241,7 @@ import Observation
         if !hasRenderer {
             hasRenderer = true
             self.device = device
-            let folders = textureFolders
-            loop.queue.async { loop.renderer = Renderer(device: device, textureFolders: folders) }
+            loop.queue.async { loop.renderer = Renderer(device: device) }
             if let (text, seconds) = pendingTitle { pendingTitle = nil; title(text, seconds: seconds) }
         }
         if let waiting, let ready = compiled[waiting.name] { show(ready, waiting) }
@@ -270,7 +279,14 @@ import Observation
 
 /// The renderer and all its state, used only on `queue`: its CPU work (equations, meshes, encoding) would
 /// otherwise take the main thread at every frame.
-private final class RenderLoop: @unchecked Sendable {
+final class RenderLoop: @unchecked Sendable {
     let queue = DispatchQueue(label: "MilkDrop.render", qos: .userInteractive)
     var renderer: Renderer?
+
+    /// A preset of another profile needs another renderer, which starts with a black picture.
+    func show(_ preset: CompiledPreset, blend: Double) throws {
+        guard let old = renderer else { return }
+        if old.profile != preset.profile { renderer = Renderer(device: old.device, profile: preset.profile) }
+        try renderer?.show(preset, blend: old.profile == preset.profile ? blend : 0)
+    }
 }

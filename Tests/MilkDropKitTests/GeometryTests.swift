@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(Metal)
-import Metal
-#endif
 @testable import MilkDropKit
 import Testing
 
@@ -91,19 +88,16 @@ import Testing
         let levels = audio()
         for round in 0..<4 {
             let threads = GeometryBatch(), one = GeometryBatch()
-            geometry.add(to: threads, eq: eq, frame: frame, audio: levels, alpha: 1)
+            geometry.add(to: threads, eq: eq, frame: frame, audio: levels, alpha: 1, wraps: true)
             for shape in serial.shapes { shape.add(to: one, q: eq.q, wrap: true, frame: frame, alpha: 1) }
             for wave in serial.waves { wave.add(to: one, q: eq.q, waveScale: 1, frame: frame, audio: levels, alpha: 1) }
-            #if !canImport(Metal)
             #expect(threads.pieces.isEmpty == (round == 0))  // the first frame does not know the counts
-            #endif
             #expect(Self.bits(threads.pieces + [threads.rest]) == Self.bits([one.rest]))
             let whole = SceneFrame.Batch(threads.pieces + [threads.rest])
             #expect(Self.bits([whole]) == Self.bits([one.rest]))
         }
     }
 
-    #if !canImport(Metal)
     /// `GeometryBatch.joins`: few draws, the same triangles of the shapes, and outlines as triangles.
     @Test func weakProcessorsGetFewDraws() throws {
         let (eq, geometry) = try setup(Self.crowd), (_, plain) = try setup(Self.crowd)
@@ -112,8 +106,8 @@ import Testing
         for _ in 0..<2 {
             joined.reset(pixels: SIMD2(320, 200))
             other.reset(pixels: SIMD2(320, 200))
-            geometry.add(to: joined, eq: eq, frame: frame, audio: levels, alpha: 1, joins: true)
-            plain.add(to: other, eq: eq, frame: frame, audio: levels, alpha: 1)
+            geometry.add(to: joined, eq: eq, frame: frame, audio: levels, alpha: 1, wraps: true, joins: true)
+            plain.add(to: other, eq: eq, frame: frame, audio: levels, alpha: 1, wraps: true)
         }
         let all = joined.pieces + [joined.rest], before = other.pieces + [other.rest]
         #expect(before.reduce(0) { $0 + $1.draws.count } > 3000)
@@ -148,7 +142,6 @@ import Testing
         batch.drawFan(GeometryVertex(position: .zero, color: .zero), ring[...], additive: false, sampling: .none)
         #expect(batch.draws.isEmpty)
     }
-    #endif
 
     @Test func waveLifetimes() throws {
         let (eq, geometry) = try setup("""
@@ -216,13 +209,15 @@ import Testing
 
     /// After its own warp shader MilkDrop always repeats textures, even if the shader reads the frame clamped.
     @Test func texturedShapesRepeatAfterAShader() throws {
-        func wraps(_ text: String, blurs: Bool = false) throws -> Bool {
-            let preset = PresetFile.parse(text, name: "T")
-            return try PresetGeometry(preset, blurs: blurs, globals: EELGlobals(), frame: frame).wraps(preset, preset.values)
+        func wraps(_ text: String) throws -> Bool {
+            let engine = try SceneCodecTests.engine(text)
+            return try #require(engine.plan(0)).wraps
         }
-        let shader = "MILKDROP_PRESET_VERSION=201\nPSVERSION=2\nPSVERSION_WARP=2\n[preset00]\nbTexWrap=0\nwarp_1=`shader_body { ret = tex2D(sampler_fc_main, uv); }\n"
-        #expect(try wraps(shader))
-        #expect(try !wraps(shader, blurs: true))
+        func shader(_ image: String) -> String {
+            "MILKDROP_PRESET_VERSION=201\nPSVERSION=2\nPSVERSION_WARP=2\n[preset00]\nbTexWrap=0\nwarp_1=`shader_body { ret = tex2D(sampler_\(image), uv); }\n"
+        }
+        #expect(try wraps(shader("fc_main")))
+        #expect(try !wraps(shader("blur1")))
         #expect(try !wraps("[preset00]\nbTexWrap=0\n"))
         #expect(try wraps("[preset00]\nbTexWrap=1\n"))
     }
@@ -315,14 +310,9 @@ import Testing
         let mesh = WarpMesh(size: SIMD2(4, 4)), n = WarpMesh.floatsPerVertex
         let v = mesh.vertices(alpha: false, pixels: SIMD2(64, 64), aspect: SIMD2(1, 1))
         guard WarpMesh.hasStrip else { return }
-        #if canImport(Metal)
-        let half: Float = 1 / 64
-        #else
-        let half: Float = 0
-        #endif
-        #expect((0..<6 * 5).map { v[$0 * n] }.min() == -1 + half && (0..<6 * 5).map { v[$0 * n + 1] }.max() == 1 - half)
+        #expect((0..<6 * 5).map { v[$0 * n] }.min() == -1 && (0..<6 * 5).map { v[$0 * n + 1] }.max() == 1)
         let strip = 6 * 5..<v.count / n
-        #expect(strip.map { v[$0 * n] }.min() == -1 + half - 0.25 / 64 && strip.map { v[$0 * n + 1] }.max() == 1 - half + 0.25 / 64)
+        #expect(strip.map { v[$0 * n] }.min() == -1 - 0.25 / 64 && strip.map { v[$0 * n + 1] }.max() == 1 + 0.25 / 64)
     }
 
     /// The levels of the noise as the driver made them for the original: 4 pixels with these sums.
@@ -387,7 +377,7 @@ import Testing
 
     @Test func basicWaveCutsTheModeLikeC() {
         let wave = BasicWave(), levels = audio()
-        func batch(_ mode: Double, progress: Double? = nil) -> [GeometryVertex] {
+        func batch(_ mode: Double, progress: Float? = nil) -> [GeometryVertex] {
             let batch = GeometryBatch(), values = PresetKeys.preset.merging(["wave_mode": mode, "old_wave_mode": 0]) { $1 }
             wave.add(to: batch, values: values, blendProgress: progress, frame: frame, audio: levels)
             return batch.vertices
@@ -440,56 +430,6 @@ import Testing
         MotionVectors.add(to: batch, values: values, mesh: mesh, frame: frame)
         #expect(batch.vertices.count == 2 * 11 * 8)  // the last row and column fall on the edge
     }
-
-    #if canImport(Metal)
-    @Test func pipelinesCompile() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { return }
-        let library = try FixedShaders.library(device: device, extra: [])
-        #expect(FrameGeometry(device: device, library: library) != nil)
-    }
-
-    @Test func bundledPresetsDrawAFrame() throws {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return }
-        let library = try FixedShaders.library(device: device, extra: [])
-        let geometry = try #require(FrameGeometry(device: device, library: library))
-        let targets = try #require(Targets(device: device, size: SIMD2(320, 200)))
-        let folder = try #require(MilkDropResources.presets)
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "milk" }
-        let globals = EELGlobals(), levels = audio()
-        var mesh = WarpMesh(size: SIMD2(48, 36))
-        var previous: FrameGeometry.Part?
-        let arenas = FrameArenas(device: device)
-        var cpu = 0.0, slowest = (0.0, "")
-        for file in files.sorted(by: { $0.path < $1.path }) {
-            var preset = try PresetFile.load(file)
-            preset.values["old_wave_mode"] = previous?.equations.preset.values["wave_mode"] ?? 0
-            let eq = try PresetEquations(preset, globals: globals, frame: frame)
-            let part = (try PresetGeometry(preset, globals: globals, frame: frame), eq)
-            eq.runFrame(frame)
-            previous?.equations.runFrame(frame)
-            mesh.update(eq, time: frame.time, aspect: frame.aspect)
-            let buffer = try #require(queue.makeCommandBuffer())
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = targets.target
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].storeAction = .store
-            let encoder = try #require(buffer.makeRenderCommandEncoder(descriptor: pass))
-            arenas.begin(buffer)
-            let start = Date()
-            geometry.encode(encoder, arena: arenas, prev: targets.prev, current: part, previous: previous, blendProgress: 0.4,
-                            mixed: eq.values, frame: frame, audio: levels)
-            let took = Date().timeIntervalSince(start)
-            cpu += took
-            if took > slowest.0 { slowest = (took, file.lastPathComponent) }
-            encoder.endEncoding()
-            buffer.commit()
-            buffer.waitUntilCompleted()
-            #expect(buffer.status == .completed, "\(file.lastPathComponent): \(String(describing: buffer.error))")
-            previous = part
-        }
-        print("geometry CPU for \(files.count) blended frames: \(cpu) s, slowest \(slowest)")
-    }
-    #endif
 
     /// `cosf` and `sinf` of a 32-bit program of Microsoft's compiler. A preset rotates by `pow(1 + rad, 194)` after a silence.
     @Test func sinesOfLargeAnglesAreThoseOfThe32BitLibrary() {

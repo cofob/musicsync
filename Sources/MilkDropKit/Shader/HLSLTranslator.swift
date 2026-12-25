@@ -1,51 +1,21 @@
-/// Translates MilkDrop 2 preset shaders (HLSL ps_2_0/ps_3_0) to Metal Shading Language.
-public enum HLSLTranslator {
-    /// `hlsl` is the text of the `warp_N` or `comp_N` lines joined with "\n": global code, then `shader_body { ... }`.
-    public static func translate(_ hlsl: String, stage: ShaderStage) throws -> TranslatedShader {
-        try translate(hlsl, stage: stage, allowInternal: false)
-    }
-
-    /// For presets without a shader (and as a fallback): butterchurn's default warp; as comp, MilkDrop 2's
-    /// `ShowToUser_NoShaders`, which draws presets without a comp shader by fixed-function passes into the 8-bit
-    /// back buffer: echo layers added `gammaAdj` times (at least once each with echo), then brighten, darken,
-    /// solarize and invert as D3D blends of the clamped picture.
-    public static func defaultShader(_ stage: ShaderStage) -> TranslatedShader { stage == .warp ? defaultWarpShader : defaultCompShader }
-
-    // The default sources are fixed and tested, so they always translate.
-    private static let defaultWarpShader = try! translate(defaultWarp, stage: .warp, allowInternal: true)
-    private static let defaultCompShader = try! translate(defaultComp(.metal), stage: .comp, allowInternal: true)
-
-    private static func translate(_ hlsl: String, stage: ShaderStage, allowInternal: Bool) throws -> TranslatedShader {
-        let generator = MSLGenerator(allowInternal: allowInternal, stage: stage)
-        let source = try generator.generate(try HLSLParser.parse(hlsl))
-        return TranslatedShader(source: source, userTextures: generator.userTextures, blurLevel: generator.blurLevel, readsRegisters: generator.readsRegisters)
-    }
-
+/// Translates MilkDrop 2 preset shaders (HLSL ps_2_0/ps_3_0): the `warp_N` or `comp_N` lines joined with "\n", global code, then
+/// `shader_body { ... }`. See `native` in NativeShader.swift.
+enum HLSLTranslator {
     static let defaultWarp = "shader_body { ret = tex2D(sampler_main, uv).rgb * decay; }"
 
+    /// For presets without a comp shader: `ShowToUser_NoShaders` of MilkDrop 2, which draws them by fixed-function passes
+    /// into the 8-bit back buffer: echo layers added `gammaAdj` times (at least once each with echo), then brighten,
+    /// darken, solarize and invert as D3D blends of the clamped picture.
+    ///
     /// The hue has a color in each corner of the picture. `hue_a`...`hue_d`: these colors of the four passes here. As in the
     /// original, the GPU interpolates them between the vertices (`hueVS` in D3DShaders.hpp, `meshVS` in GLES.hpp): a
-    /// formula in the shader has other last bits, and some pixels get another step. Metal still has the formula.
-    static func defaultComp(_ language: ShaderLanguage) -> String {
-        let corners = language != .metal ? "" : """
-            float3 hue_a = 1.0, hue_b = 1.0, hue_c = 1.0, hue_d = 1.0;
-            if (has_hue) {
-                float low = min(uv.x, uv.y);
-                float4 share = float4(uv.y - low, low, 1.0 - max(uv.x, uv.y), uv.x - low);
-        \("abcd".map { "        hue_\($0) = (share.x*pass_\($0)1 + share.y*pass_\($0)2 + share.z*pass_\($0)3 + share.w*pass_\($0)4).rgb;" }.joined(separator: "\n"))
-            }
-
-        """
-        return defaultComp.replacingOccurrences(of: "// corners\n", with: corners)
-    }
-
-    private static let defaultComp = """
+    /// formula in the shader has other last bits, and some pixels get another step.
+    static let defaultComp = """
     // What a frame buffer of 8 bits keeps of a pass. GPUs cut to 1/4096 first.
     float3 written(float3 c) { return floor(floor(c * 4096.0) * (255.0 / 4096.0) + 0.4999); }
     shader_body {
         // The colors of the passes, see SceneSimulation.fixedPasses. Each pass and each blend rounds to 8 bits. Most
         // presets need one or two passes of one color. See FixedPart for the conditions.
-    // corners
         float3 first = pass_a1.rgb, last = pass_b1.rgb;
         if (has_hue) {
             first = hue_a;

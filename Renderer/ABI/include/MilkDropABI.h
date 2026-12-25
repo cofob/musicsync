@@ -31,9 +31,14 @@ typedef struct {
     int32_t coarse;
 } MDResources;
 
-// A shader for MDFrame.layers: HLSL with the function PS, and the names of its samplers without "sampler_", each with a line end.
-// Those of the picture end in "main", those of its blurs in "blur1"..."blur3".
+// Whose picture MDFrame.layers makes. The numbers of md_set_compat.
+enum { MD_MODE_PROJECTM = 1, MD_MODE_BUTTERCHURN = 2 };
+// A shader for MDFrame.layers.
+// projectM: HLSL with the function PS, and the names of its samplers without "sampler_", each with a line end. Those of the picture end in
+// "main", those of its blurs in "blur1"..."blur3".
+// Butterchurn: HLSL with the function main_shader_sentinel, or an empty text for the fixed shader. No names.
 typedef struct {
+    int32_t mode;
     const char* text;
     const char* samplers;
 } MDLayerShader;
@@ -54,23 +59,31 @@ typedef struct {
     float falloff, scale;
 } MDClassic;
 
-// A frame of a preset in projectM's mode (ProjectM/PMScene.swift). The backend keeps the pictures of each preset itself.
+// A frame of a preset in projectM's mode (ProjectM/PMScene.swift) or in butterchurn's (Butterchurn/BCScene.swift). The backend keeps the
+// pictures of each preset itself.
 enum { MD_TRIANGLES_FAN = 5, MD_LINE_LOOP = 6, MD_TRIANGLES_STRIP = 7 };
 enum { MD_LAYER_MIX = 0, MD_LAYER_ADD, MD_LAYER_REPLACE, MD_LAYER_SUM, MD_LAYER_INVERSE, MD_LAYER_SQUARE, MD_LAYER_DARK, MD_LAYER_DOUBLE };
 enum { MD_WARP_STRIDE = 56, MD_GRID_STRIDE = 40 };
 // rand_frame, rand_preset, _c0..._c13, _qa..._qh, and then 24 rotations of 12 numbers from rot_s1 to rot_rand4.
 enum { MD_LAYER_VECTORS = 24, MD_LAYER_MATRICES = 24, MD_LAYER_VALUES = 384 };
 typedef struct {
-    // texture: 0 for none, 1 for the picture.
+    // texture: 0 for none, 1 for the picture. butterchurn: 2 for the picture with `oldWrap`, -1 for the color of the first corner everywhere.
     int32_t primitive, first, count, blend, texture;
-    float pointSize;
+    float pointSize; // butterchurn: 0 when its shader does not set one
 } MDLayer;
 
+// butterchurn: rand_frame, rand_preset, _qa..._qh, slow_roam_cos, roam_cos, slow_roam_sin, roam_sin, aspect, texsize; then single numbers:
+// bass, mid, treb, vol, the same four with _att, time, frame, fps, decay, the least and the most of each blur, scale1...scale3,
+// bias1...bias3, gammaAdj, echo_zoom, echo_alpha, echo_orientation, fShader, invert, brighten, darken, solarize.
+enum { MD_CHURN_VECTORS = 16, MD_CHURN_VALUES = 97 };
 typedef struct {
-    // While two presets blend, the old one's frame comes first, and share is that of the new one.
-    int32_t old;
-    float share;
+    int32_t mode;
+    // projectM: while two presets change, the new one's frame comes first, and the old one's shows both with this effect, from 1 to 6.
+    // progress goes from 0 to 1, and effectNumbers are those of effectSource in ProjectM.hpp. butterchurn has one frame of both and no effect.
+    int32_t old, effect;
+    float progress, effectNumbers[3];
     // Of each corner of the mesh: place, radius, angle, zoom, its exponent, rotation, warp, center, shift, stretch.
+    // butterchurn: only where it reads the last picture, and how much the new preset covers there.
     const float* mesh;
     int32_t columns, rows, wrap;
     float aspect[4], warpFactors[4], warpTime, warpScale, decay;
@@ -78,22 +91,30 @@ typedef struct {
     const float* vectors;
     int32_t vectorCount;
     float vectorColor[4], vectorLength, vectorMinimum;
-    float blurScale[3], blurBias[3], blurEdge;
+    // `blurRest` is 1 - blurEdge, rounded only once. butterchurn only.
+    float blurScale[3], blurBias[3], blurEdge, blurRest;
     // Place, texture coordinates and color of each corner. The draws of the composite follow those over the warped picture.
     const float* vertices;
     int32_t vertexCount;
     const MDLayer* draws;
     int32_t drawCount, compositeCount;
     // MD_LAYER_VALUES numbers for each shader of the preset, NULL without the shader. With one for the composite, there are no draws of it.
+    // butterchurn: MD_CHURN_VALUES, always for both.
     const float *warpValues, *compValues;
     // The mesh of the composite: place, color, texture coordinates, radius and angle.
+    // butterchurn: the colors of the corners of 32 x 24 cells, without an order.
     const float* grid;
     const uint32_t* gridOrder;
     int32_t gridCount, gridOrderCount;
+    // butterchurn: the numbers and the colors of the preset that fades out, NULL without one. Its shaders draw first, and those of the new one over them.
+    const float *oldWarpValues, *oldCompValues, *oldGrid;
+    // butterchurn: `wrap` is that of the new preset's shaders and of the blur, `ownWrap` that of its shapes, `oldWrap` that of the old preset.
+    int32_t oldWrap, ownWrap;
 } MDLayers;
 
 typedef struct {
     void* user;
+    // oldPreset: 1 draws with the old preset, 2 draws with it over the picture of the new one, which `1 - alpha` covers.
     // last: the composite samples the last frame, not the new one.
     void (*mesh)(void*, int32_t stage, int32_t oldPreset, int32_t wrap, int32_t last, const float* vertices,
                  int32_t count, const void* uniforms);
@@ -106,7 +127,7 @@ typedef struct {
                     int32_t drawCount);
     // Ends a step without a composite. The passes that follow are the next step's.
     void (*step)(void*);
-    // A whole frame in projectM's mode, in place of the others.
+    // A whole frame in projectM's or butterchurn's mode, in place of the others.
     void (*layers)(void*, const MDLayers* frame);
 } MDFrame;
 
@@ -156,7 +177,8 @@ int32_t md_measure_end(void* clip, double* output7);
 int32_t md_match(const double* candidates, int32_t count, const double* partAndSong, double random);
 #endif
 // The noise of MDFrame.layers as RGBA: noise_lq_lite (32 x 32), noise_lq, noise_mq and noise_hq (256 x 256), noisevol_lq and
-// noisevol_hq (32 x 32 x 32). reference: the same numbers each time.
+// noisevol_hq (32 x 32 x 32). reference: the same numbers each time. butterchurn's follow them: noise_lq, noise_lq_lite and the
+// others, and then its image for a missing one (128 x 128).
 enum { MD_LAYER_NOISES = 6 };
 void md_layer_noise(int32_t index, int32_t reference, uint32_t* rgba);
 void md_title(void* engine, double seconds);

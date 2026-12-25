@@ -54,7 +54,7 @@ import Testing
 
     @Test func boolsKeepTheirTypeInArithmetic() throws {
         // The Waltra and suksma presets use -(lum(ret)<0.5). The compiler of Direct3D 9 makes false of it.
-        for language in [ShaderLanguage.metal, .d3d, .gles] {
+        for language in [ShaderLanguage.d3d, .gles] {
             #expect(try result("-(t < 0.5)*v", language).contains("false"))
             #expect(try result("((t < 0.5) + (t > 0.7))*v", language).contains("||"))
             #expect(try result("((t < 0.5) * (t > 0.2))*v", language).contains("&&"))
@@ -95,7 +95,7 @@ import Testing
     @Test func compositeGridMatchesMilkDrop() {
         let size = SceneSimulation.Grid.desktop.comp, n = WarpMesh.floatsPerVertex
         let corners = CompCorners(fixed: false, colors: [Float](repeating: 1, count: CompCorners.count(fixed: false)))
-        let grid = corners.vertices(size: size, pixels: SIMD2(256, 192), aspect: SIMD2(1, 0.75), blend: nil)
+        let grid = corners.vertices(size: size, pixels: SIMD2(256, 192), aspect: SIMD2(1, 0.75), mesh: WarpMesh(size: SIMD2(48, 36)), cover: .all)
         #expect(size == SIMD2(31, 23) && grid.count == 32 * 24 * n)
         func vertex(_ col: Int, _ row: Int) -> [Float] { Array(grid[(row * 32 + col) * n..<(row * 32 + col + 1) * n]) }
         // The first and last lines are on the edges, two lines share the middle, and the angle jumps between two rows.
@@ -108,7 +108,7 @@ import Testing
 
     @Test func commaBeforeImplicitShaderOutput() throws {
         // Royal - Mashup (287) relies on MilkDrop appending _return_value.
-        for language in [ShaderLanguage.metal, .d3d, .gles] {
+        for language in [ShaderLanguage.d3d, .gles] {
             for stage in [ShaderStage.warp, .comp] {
                 let prefix = "shader_body { ret = uv.x, ret += uv.y"
                 let comma = try HLSLTranslator.native(prefix + ", // output\n}", stage: stage, language: language)
@@ -128,7 +128,7 @@ import Testing
         float outer(float x) { return inner(x); }
         shader_body { ret = outer(uv.x); }
         """
-        for language in [ShaderLanguage.metal, .d3d, .gles] {
+        for language in [ShaderLanguage.d3d, .gles] {
             let shader = try HLSLTranslator.native(code, stage: .comp, language: language)
             #expect(!shader.source.contains("fn_incomplete"))
             #expect(shader.source.contains("fn_inner"))
@@ -139,8 +139,6 @@ import Testing
     @Test func signedRootsInPresetShaders() throws {
         let root = try #require(MilkDropResources.presets)
         let beast = try PresetFile.load(root.appendingPathComponent("martin - the beast.milk"))
-        let metal = try HLSLTranslator.translate(beast.comp, stage: .comp)
-        #expect(metal.source.contains("sqrt(abs("))
         for target in [ShaderLanguage.d3d, .gles] {
             let code = try HLSLTranslator.native(beast.comp, stage: .comp, language: target).source
             #expect(code.contains("sqrt(abs("))
@@ -151,7 +149,7 @@ import Testing
         }
     }
 
-    @Test func parityWithMetalTranslation() throws {
+    @Test func bothLanguagesReadTheSameTextures() throws {
         let root = try #require(MilkDropResources.presets)
         let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension.lowercased() == "milk" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -164,16 +162,11 @@ import Testing
             for stage in [ShaderStage.warp, .comp] {
                 let text = stage == .warp ? preset.warp : preset.comp
                 guard unique.insert("\(stage) " + text).inserted else { continue }
-                let reference: TranslatedShader
-                if text.isEmpty { reference = HLSLTranslator.defaultShader(stage) }
-                else if let result = try? HLSLTranslator.translate(text, stage: stage) { reference = result }
-                else { unsupported += 1; continue }
+                guard let reference = try? HLSLTranslator.native(text, stage: stage, language: .d3d) else { unsupported += 1; continue }
                 for target in [ShaderLanguage.d3d, .gles] {
                     let result = try HLSLTranslator.native(text, stage: stage, language: target)
                     #expect(result.userTextures == reference.userTextures)
                     #expect(result.blurLevel == reference.blurLevel)
-                    #expect(!result.source.contains("metal_stdlib"))
-                    #expect(!result.source.contains(".sample("))
                     if let dump {
                         let name = String(translated) + (target == .gles ? ".frag" : ".hlsl")
                         try result.source.write(to: dump.appendingPathComponent(name), atomically: true, encoding: .utf8)
@@ -185,18 +178,18 @@ import Testing
                 translated += 1
             }
         }
-        print("Native shader pairs \(translated) from \(files.count) presets, Metal parser fallbacks \(unsupported)")
+        print("Native shader pairs \(translated) from \(files.count) presets, refused \(unsupported)")
         #expect(translated > 10)
     }
 
     /// The compiler of D3D9 makes products of the exponents 1, 3 and 5, so the sign stays.
     @Test func constantOddPowersKeepTheSign() throws {
         func code(_ power: String) throws -> String {
-            let source = try HLSLTranslator.translate("shader_body { float n = uv.x - 1; ret = \(power); }", stage: .comp).source
+            let source = try HLSLTranslator.native("shader_body { float n = uv.x - 1; ret = \(power); }", stage: .comp, language: .d3d).source
             return String(source.split(separator: "\n").last { $0.contains("ret = ") } ?? "")
         }
-        #expect(try code("pow(n, 1)").contains("(n)") && !code("pow(n, 1)").contains("pow"))
-        #expect(try code("pow(n, 3.0f)").contains("md_pow3((n))") || code("pow(n, 3.0f)").contains("md_pow3(n)"))
+        #expect(try code("pow(n, 1)").contains("(p_n)") && !code("pow(n, 1)").contains("pow"))
+        #expect(try code("pow(n, 3.0f)").contains("md_pow3((p_n))") || code("pow(n, 3.0f)").contains("md_pow3(p_n)"))
         #expect(try code("pow(n, -1)").contains("md_div("))
         #expect(try code("pow(ret, float3(.6, .95, 1))").contains("md_powSigned("))
         #expect(try !code("pow(ret, float3(3, 2, 5))").contains("Signed"))
@@ -208,7 +201,7 @@ import Testing
     /// The compiler of D3D9 drops samples that change nothing, and MilkDrop blurs only what a shader still reads.
     @Test func deadBlurSamplesDoNotCount() throws {
         func level(_ body: String, _ globals: String = "") throws -> Int {
-            try HLSLTranslator.translate("\(globals) shader_body { \(body) }", stage: .warp).blurLevel
+            try HLSLTranslator.native("\(globals) shader_body { \(body) }", stage: .warp, language: .d3d).blurLevel
         }
         #expect(try level("ret = GetBlur2(uv);") == 2)
         #expect(try level("uv += .0 * lum(GetBlur1(uv)); ret = GetPixel(uv);") == 0)
@@ -284,7 +277,7 @@ import Testing
     }
 
     @Test func powersAreBounded() {
-        for language in [ShaderLanguage.metal, .d3d, .gles] {
+        for language in [ShaderLanguage.d3d, .gles] {
             let lines = ShaderMath.source(language).split(separator: "\n").filter { $0.contains(" md_pow0(") || $0.contains(" md_powSigned(") }
             #expect(lines.count == 8 && lines.allSatisfy { $0.contains("md_exp2(") })
         }
@@ -295,7 +288,7 @@ import Testing
         let layout = ConstantLayout(try HLSLParser.parse(source))
         // The largest first, and what nobody reads gets no register.
         #expect(layout.constants.first?.name == "samples" && layout.unset.map(\.name) == ["samples"] && layout.slot(of: "s") == nil && layout.blurLevel == 1)
-        for language in [ShaderLanguage.metal, .d3d, .gles] {
+        for language in [ShaderLanguage.d3d, .gles] {
             #expect(try HLSLTranslator.native(source, stage: .comp, language: language).source.contains(ConstantLayout.marker))
             #expect(try !HLSLTranslator.native("static float s = 4; shader_body { ret = s; }", stage: .comp, language: language).source.contains(ConstantLayout.marker))
         }

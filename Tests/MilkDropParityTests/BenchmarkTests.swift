@@ -31,7 +31,7 @@ struct BenchmarkTests {
         var webRows: [String: [String: Double]] = [:], compiled: [String: [String: Double]] = [:]
         for file in files {
             let text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
-            let milk = ParityTests.referenceMilk(text, try PresetFile.load(file))
+            let milk = HLSLPrinter.referenceMilk(text, try PresetFile.load(file))
             guard let r = try? await reference.bench(milk, width: Self.width, height: Self.height, frames: Self.frames) else { continue }
             if !r.failure.contains("cannot link") { compiled[file.path] = r.times }
             if r.failure.isEmpty { webRows[file.path] = r.times }
@@ -49,7 +49,7 @@ struct BenchmarkTests {
         queue.makeCommandBuffer().map { $0.commit(); $0.waitUntilCompleted() }
         let baseMemory = Self.footprint()
         t = Date()
-        let renderer = try #require(Renderer(device: device, random: { 0.5 }))
+        let renderer = try #require(Renderer(device: device, seed: 1))
         let nativeCreate = Date().timeIntervalSince(t) * 1000
         let rendererMemory = Self.footprint() - baseMemory
         let screen = try #require(Self.screen(device))
@@ -65,7 +65,7 @@ struct BenchmarkTests {
             let preset = try PresetFile.load(file)
             parse.append(Date().timeIntervalSince(t) * 1000)
             t = Date()
-            let compiled = try await CompiledPreset.compile(preset, device: device, screenFormat: .bgra8Unorm)
+            let compiled = try await CompiledPreset.compile(preset, device: device)
             warm.append(Date().timeIntervalSince(t) * 1000)
             t = Date()
             try renderer.show(compiled, blend: 0)
@@ -120,22 +120,12 @@ struct BenchmarkTests {
         return name.padding(toLength: 44, withPad: " ", startingAt: 0) + String(format: "%8.2f %8.2f", p(0.5), p(0.95))
     }
 
-    /// Translates and compiles both shaders at once, as `CompiledPreset` does, the preset's own with a unique comment
-    /// added, so Metal's shader cache (keyed by source text) cannot help: what a preset costs the first time it shows.
+    /// Compiles the preset with another number in its shaders, so Metal's shader cache (keyed by source text) cannot help: what a
+    /// preset costs the first time it shows.
     static func compileCold(_ preset: Preset, device: MTLDevice) async throws {
-        async let warp: Void = compile(preset.warp, .warp, device)
-        async let comp: Void = compile(preset.comp, .comp, device)
-        _ = try await (warp, comp)
-    }
-
-    private static func compile(_ hlsl: String, _ stage: ShaderStage, _ device: MTLDevice) async throws {
-        let shader = try hlsl.isEmpty ? HLSLTranslator.defaultShader(stage) : HLSLTranslator.translate(hlsl, stage: stage)
-        let library = try await device.makeLibrary(source: shader.source + (hlsl.isEmpty ? "" : "\n// \(UUID())\n"), options: nil)
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: "md_vertex")
-        d.fragmentFunction = library.makeFunction(name: "md_fragment")
-        d.colorAttachments[0].pixelFormat = stage == .warp ? Targets.format : .bgra8Unorm
-        _ = try await device.makeRenderPipelineState(descriptor: d)
+        let line = "ret += \(Double.random(in: 1e-9..<2e-9));"
+        let text = preset.source.replacingOccurrences(of: "shader_body", with: "#define md_cold \(line)\nshader_body")
+        _ = try await CompiledPreset.compile(PresetFile.parse(text, name: preset.name), device: device)
     }
 
     static func screen(_ device: MTLDevice) -> MTLTexture? {

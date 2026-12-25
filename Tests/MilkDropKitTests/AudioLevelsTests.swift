@@ -3,12 +3,11 @@ import Foundation
 import Testing
 
 @Suite struct AudioLevelsTests {
-    #if !canImport(Metal)
     @Test func desktopAnalyzesAt60WhileRenderingAt120() throws {
-        let engine = Renderer()
+        let engine = SceneSimulation()
         let preset = PresetFile.parse("[preset00]\nper_frame_1=ticks=ticks+1;", name: "Clock")
         let shader = TranslatedShader(source: "", userTextures: [], blurLevel: 0)
-        try engine.show(CompiledPreset(preset, shader, shader, sizes: [[], []], hasFallback: false), blend: 0)
+        try engine.show(TranslatedPreset(preset, shader, shader, sizes: [[], []], hasFallback: false), blend: 0)
         let current = try #require(engine.current)
         let initialTicks = current.equations.scope["ticks"]
         let tone = sine(120), silence = [Float](repeating: 0, count: 1024)
@@ -43,10 +42,10 @@ import Testing
     func undrawnStepsKeepTheBeat(rate: Double) throws {
         let preset = PresetFile.parse("[preset00]\nper_frame_1=energy=energy+bass;", name: "Pulse")
         let shader = TranslatedShader(source: "", userTextures: [], blurLevel: 0)
-        let compiled = CompiledPreset(preset, shader, shader, sizes: [[], []], hasFallback: false)
-        let desktop = Renderer(), projector = Renderer()
+        let compiled = TranslatedPreset(preset, shader, shader, sizes: [[], []], hasFallback: false)
+        let desktop = SceneSimulation(), projector = SceneSimulation()
         let silence = [Float](repeating: 0, count: 1024)
-        func draw(_ engine: Renderer, _ samples: [Float], _ now: Double) throws {
+        func draw(_ engine: SceneSimulation, _ samples: [Float], _ now: Double) throws {
             let current = try #require(engine.current)
             _ = engine.beginFrame(current, left: samples, right: samples, sampleRate: rate, now: now)
         }
@@ -79,10 +78,10 @@ import Testing
     @Test func effectsAreAsStrongOnEveryDisplay() throws {
         let shader = TranslatedShader(source: "", userTextures: [], blurLevel: 0)
         let preset = PresetFile.parse("[preset00]\nper_frame_1=zoom=1.02;", name: "Zoom")
-        let compiled = CompiledPreset(preset, shader, shader, sizes: [[], []], hasFallback: false)
+        let compiled = TranslatedPreset(preset, shader, shader, sizes: [[], []], hasFallback: false)
         let silence = [Float](repeating: 0, count: 4096)
         func zoom(_ hz: Double, _ rate: Double) throws -> Double {
-            let engine = Renderer()
+            let engine = SceneSimulation()
             try engine.show(compiled, blend: 0)
             var sum = 0.0
             for i in 0..<Int(4 * hz) {
@@ -101,7 +100,6 @@ import Testing
         #expect(abs(try zoom(60, 30) / usual - 0.5) < 0.01)
         #expect(abs(try zoom(120, 0) / usual - 2) < 0.01)
     }
-    #endif
 
     private func sine(_ hz: Double, rate: Double = 44100, amplitude: Float = 0.5) -> [Float] {
         (0..<AudioLevels.sampleCount).map { amplitude * Float(sin(2 * .pi * hz * Double($0) / rate)) }

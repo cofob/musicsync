@@ -21,3 +21,16 @@ struct ButterchurnTextTests {
         }
     }
 }
+
+extension HLSLPrinter {
+    /// The .milk text for butterchurn, with the shaders that parse printed in full parentheses.
+    static func referenceMilk(_ milk: String, _ preset: Preset) -> String {
+        var lines = milk.components(separatedBy: .newlines)
+        for (prefix, hlsl) in [("warp_", preset.warp), ("comp_", preset.comp)] {
+            guard let text = parenthesized(hlsl) else { continue }
+            lines.removeAll { $0.lowercased().hasPrefix(prefix) }
+            lines += text.split(separator: "\n").enumerated().map { "\(prefix)\($0.offset + 1)=`\($0.element)" }
+        }
+        return lines.joined(separator: "\n")
+    }
+}

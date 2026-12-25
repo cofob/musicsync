@@ -76,14 +76,10 @@ struct MeshPlaces: Sendable {
                 polarHere -= (polar(col, row - 1) - polar(col, row)) * out8.y
             }
             original += half
-            #if !canImport(Metal)
             // The renderer adds the half pixel. Added here, it gives triangles with other rounding in all they interpolate.
             var place = SIMD2(x[col], y[row])
             if left { place.x -= 2 * out8.x / Float(size.x) }
             if top { place.y += 2 * out8.y / Float(size.y) }
-            #else
-            let place = SIMD2(original.x * 2 - 1, 1 - original.y * 2)
-            #endif
             out += [place.x, place.y, 0, 0, original.x, original.y, polarHere.x, polarHere.y, 1, 1, 1, 1]
         }
         for line in 0..<lines {

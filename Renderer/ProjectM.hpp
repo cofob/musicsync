@@ -162,6 +162,63 @@ struct Source {
     }
 };
 
+/// The six ways in which projectM goes from one preset to the next, in GLSL and in HLSL with its names for the types. `older` and `newer`
+/// read the pictures. `place`: the pixel, counted from the bottom left. `n`: from PMEffect.swift.
+inline constexpr char effectSource[] = R"(
+vec3 both(vec2 at, float share) { return mix(older(at), newer(at), share); }
+float grain(vec2 cell, float rate) { return fract(abs(sin(cell.x * 180. + cell.y * 3077.) * rate)); }
+// Smooth noise from -1 to 1.
+float cloud(vec2 at, float rate) {
+    vec2 cell = floor(at), part = fract(at);
+    part = part * part * (3. - 2. * part);
+    float lower = mix(grain(cell, rate), grain(cell + vec2(1., 0.), rate), part.x);
+    float upper = mix(grain(cell + vec2(0., 1.), rate), grain(cell + vec2(1., 1.), rate), part.x);
+    return mix(lower, upper, part.y) * 2. - 1.;
+}
+vec3 change(vec2 place, vec2 size, int effect, float progress, vec3 n) {
+    vec2 at = place / size, middle = at - .5;
+    float slope = size.y / size.x;
+    if (effect == 1) {
+        // A circle with a soft edge. The new picture grows from the middle, or the old one shrinks to it.
+        float outside = clamp((length(vec2(middle.x / slope, middle.y)) - length(vec2(.5 / slope, .5)) * n.z) / n.y, 0., 1.);
+        return both(at, n.x > 0. ? 1. - outside : outside);
+    }
+    if (effect == 2) {
+        // Clouds that cover more and more.
+        float sum = 0., weight = 1.;
+        for (int i = 1; i <= 16; ++i) {
+            sum += cloud(vec2(at.x, at.y * slope) * (float(i) * n.y), n.x) * weight;
+            weight *= .5;
+        }
+        float share = clamp((progress + .1 - (sum * .25 + .5)) * 5., 0., 1.);
+        return both(at, share * share * (3. - 2. * share));
+    }
+    if (effect == 4) {
+        // A soft line that crosses the picture at any angle.
+        float along = (dot(middle, n.xy) + .5) / (1. + 2. * n.z) + n.z;
+        return both(at, 1. - smoothstep(progress, progress + n.z, along));
+    }
+    if (effect == 5) {
+        // The new picture unfolds from one side, and the old one folds.
+        float side = n.x < 1. ? at.x : n.x < 2. ? 1. - at.x : n.x < 3. ? at.y : 1. - at.y;
+        float share = smoothstep(0., 1., progress * 2. + side - 1.);
+        return mix(older(middle * (1. - share) + .5), newer(middle * share + .5), share);
+    }
+    if (effect == 6) {
+        // Both pictures blur to the middle.
+        float shift = fract(sin(dot(vec3(place, .5), vec3(12.9898, 78.233, 151.7182))) * 43758.5453) * .5, total = 0.;
+        vec3 sum = vec3(0., 0., 0.);
+        for (int i = 0; i <= 20; ++i) {
+            float part = (float(i) + shift) / 20., weight = part - part * part;
+            sum += both(at - middle * part * n.y, n.x) * weight;
+            total += weight;
+        }
+        return sum / total;
+    }
+    return both(at, progress);
+}
+)";
+
 /// How many blurs a frame needs.
 template<class Stage> int blurs(const Stage (&stages)[2], const MDLayers& frame) {
     return std::max(frame.warpValues ? stages[MD_WARP].blurs : 0, frame.compValues ? stages[MD_COMP].blurs : 0);

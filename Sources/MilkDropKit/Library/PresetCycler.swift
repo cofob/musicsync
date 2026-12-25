@@ -21,7 +21,7 @@ public struct PresetCycler: Sendable {
         /// Show presets whose files are broken too (`PresetDefect`).
         public var broken = false
         public var compatibility = Compatibility.original
-        /// Ease jumps of the picture's brightness (`BrightnessLimiter`).
+        /// Ease jumps of the picture's brightness.
         public var limitBrightness = false
         /// Render scale: 0.5 low, 1 normal, 2 every screen pixel.
         public var quality = 1.0

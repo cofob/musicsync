@@ -20,7 +20,7 @@ import Testing
 
     /// Renders `frames` frames of a loud sine with `preset`; returns the mean brightness of the last one.
     static func render(_ preset: Preset, frames: Int, renderer: Renderer, screen: MTLTexture) async throws -> Double {
-        let compiled = try await CompiledPreset.compile(preset, device: renderer.device, screenFormat: .bgra8Unorm)
+        let compiled = try await CompiledPreset.compile(preset, device: renderer.device)
         try renderer.show(compiled, blend: 0)
         for i in 0..<frames {
             let tone = (0..<1024).map { Float(0.6 * sin(Double(i * 1024 + $0) * 0.05)) }
@@ -59,9 +59,9 @@ import Testing
         #expect(try await Self.render(preset, frames: 1, renderer: renderer, screen: screen) < 0.5)
     }
 
-    /// A comp shader that tiles the frame reads its smaller mip levels: they must be of this frame, not black ones
-    /// left from two frames ago.
-    @Test func compReadsMipsOfThisFrame() async throws {
+    /// A comp shader that tiles the frame reads its smaller mip levels. In the original (checked with it) they are of the
+    /// frame before, and still black in the first one.
+    @Test func compReadsMipsOfTheFrameBefore() async throws {
         guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
         let renderer = try #require(Renderer(device: device))
         let preset = PresetFile.parse("""
@@ -72,7 +72,8 @@ import Testing
             warp_1=`shader_body { ret = 0.5; }
             comp_1=`shader_body { ret = tex2D(sampler_main, uv*4).xyz; }
             """, name: "T")
-        #expect(abs(try await Self.render(preset, frames: 1, renderer: renderer, screen: screen) - 128) < 3)
+        #expect(try await Self.render(preset, frames: 1, renderer: renderer, screen: screen) == 0)
+        #expect(abs(try await Self.render(preset, frames: 2, renderer: renderer, screen: screen) - 127) < 2)
     }
 
     /// Without a comp shader MilkDrop 2 uses fixed-function passes (`ShowToUser_NoShaders`): with echo, gamma adds
@@ -101,6 +102,73 @@ import Testing
         #expect(try await Self.render(preset(1), frames: 120, renderer: renderer, screen: screen) > 250)
     }
 
+    /// With the limit, a flash of one frame becomes one step, and a lasting change arrives after more of them.
+    @Test func flashBecomesFade() async throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
+        let renderer = try #require(Renderer(device: device))
+        renderer.limitsBrightness = true
+        let preset = PresetFile.parse("""
+            [preset00]
+            MILKDROP_PRESET_VERSION=201
+            PSVERSION_WARP=0
+            fWaveAlpha=0
+            mv_a=0
+            per_frame_1=n = n + 1; q1 = equal(n, 2) + above(n, 3);
+            comp_1=`shader_body { ret = q1; }
+            """, name: "T")
+        try renderer.show(try await CompiledPreset.compile(preset, device: device), blend: 0)
+        var levels: [Double] = []
+        for i in 0..<90 {
+            let buffer = try #require(renderer.queue.makeCommandBuffer())
+            renderer.render(into: screen, buffer: buffer, size: SIMD2(320, 200), left: [], right: [], sampleRate: 44100, now: Double(i) / 60)
+            buffer.commit()
+            await buffer.completed()
+            levels.append(Self.brightness(screen) / 255)
+        }
+        #expect(levels[0] < 0.01 && abs(levels[1] - 0.8 / 60) < 0.005 && levels[2] < 0.01)
+        #expect(zip(levels[3...], levels[4...]).allSatisfy { $1 >= $0 - 0.01 && $1 - $0 < 0.03 } && levels[89] > 0.99)
+    }
+
+    /// The composite has the size of the screen, and only the frames inside have another one.
+    @Test func compositeHasTheSizeOfTheScreen() async throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device, 640, 400) else { return }
+        // Stripes of one pixel of the screen. At half the size they would be one gray.
+        let preset = PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=0\nfWaveAlpha=0\ncomp_1=`shader_body { ret = frac(uv.x * 320) < 0.6; }", name: "T")
+        for profile in RenderProfile.allCases {
+            let renderer = try #require(Renderer(device: device, profile: profile, seed: 1))
+            try renderer.show(try await CompiledPreset.compile(preset, device: device, profile: profile), blend: 0)
+            let buffer = try #require(renderer.queue.makeCommandBuffer())
+            renderer.render(into: screen, buffer: buffer, size: SIMD2(320, 200), left: [], right: [], sampleRate: 44100, now: 0)
+            buffer.commit()
+            await buffer.completed()
+            var row = [UInt8](repeating: 0, count: 640 * 4)
+            screen.getBytes(&row, bytesPerRow: 640 * 4, from: MTLRegionMake2D(0, 200, 640, 1), mipmapLevel: 0)
+            let values = Set((10..<630).map { row[$0 * 4] })
+            #expect(profile == .exact ? values.count == 1 : values == [0, 255], "\(profile): \(values)")
+        }
+    }
+
+    /// Every mode of `Compatibility` draws, and a preset can show a second time.
+    @Test(arguments: Compatibility.allCases) func modesDraw(_ mode: Compatibility) async throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
+        let file = try #require(MilkDropResources.presets?.appendingPathComponent("Aderrasi - Airhandler (Principle of Sharing).milk"))
+        let renderer = try #require(Renderer(device: device, seed: 1))
+        let compiled = try await CompiledPreset.compile(PresetFile.load(file, compatibility: mode), device: device, reference: 1)
+        #expect(compiled.fallbacks.isEmpty)
+        for _ in 0..<2 {
+            try renderer.show(compiled, blend: 0)
+            for i in 0..<20 {
+                let buffer = try #require(renderer.queue.makeCommandBuffer())
+                renderer.render(into: screen, buffer: buffer, size: SIMD2(320, 200), left: DemoTrack.samples(frame: i), right: DemoTrack.samples(frame: i),
+                                sampleRate: 44100, now: Double(i) / 60)
+                buffer.commit()
+                await buffer.completed()
+                #expect(buffer.status == .completed)
+            }
+            #expect(Self.brightness(screen) > 2)
+        }
+    }
+
     /// A global without initializer is a uniform nothing sets, 0 as in D3D9 ("martin - organic light" reads `uv3` so).
     @Test func globalWithoutInitializerIsZero() async throws {
         guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
@@ -115,7 +183,7 @@ import Testing
         let folder = try #require(MilkDropResources.presets)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "milk" }
         _ = try await Self.render(PresetFile.load(files[0]), frames: 5, renderer: renderer, screen: screen)
-        let next = try await CompiledPreset.compile(PresetFile.load(files[1]), device: device, screenFormat: .bgra8Unorm)
+        let next = try await CompiledPreset.compile(PresetFile.load(files[1]), device: device)
         try renderer.show(next, blend: 0.5)
         renderer.showTitle("Artist - Title", seconds: 0.3)
         for i in 0..<40 {
@@ -132,9 +200,9 @@ import Testing
     /// `ang` jumps from π to −π on the line from the center up; from the vertices it smeared there into a streak.
     @Test func angleIsPerPixel() async throws {
         guard let device = MTLCreateSystemDefaultDevice(), let screen = RendererTests.screen(device, 320, 200) else { return }
-        let renderer = try #require(Renderer(device: device, random: { 0.5 }))
+        let renderer = try #require(Renderer(device: device, seed: 1))
         let preset = PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_COMP=2\ncomp_1=`shader_body { ret = abs(ang) / 3.1416; }\n", name: "seam")
-        try renderer.show(try await CompiledPreset.compile(preset, device: device, screenFormat: .bgra8Unorm), blend: 0)
+        try renderer.show(try await CompiledPreset.compile(preset, device: device), blend: 0)
         let buffer = try #require(renderer.queue.makeCommandBuffer())
         renderer.render(into: screen, buffer: buffer, size: SIMD2(320, 200), left: [], right: [], sampleRate: 44100, now: 0)
         buffer.commit()
