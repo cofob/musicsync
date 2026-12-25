@@ -33,7 +33,7 @@ extension MilkDropController {
     }
 
     @MainActor private static var cacheManifest: Task<PresetCacheManifest?, Never>?
-    @MainActor private static var builtInFetch: Task<Void, Never>?
+    @MainActor private static var fetches: [PresetVariant: Task<Void, Never>] = [:]
 
     /// The preset cache's set for this build (`PresetCDN`), fetched once per launch; nil when there is none or it
     /// cannot be reached. Without the user's consent: nil, and `ask` asks for it.
@@ -44,14 +44,23 @@ extension MilkDropController {
         return await task.value
     }
 
-    /// Pictures, measures and compiled shaders of the built-in presets from the preset cache, once per launch, so
-    /// that they are not made here.
+    /// The mode and the profile that this device shows.
+    static var variant: PresetVariant {
+        let d = UserDefaults.app
+        return PresetVariant(Compatibility(rawValue: d.integer(forKey: VisualizerSettings.compatibility)) ?? .original,
+                             (d.object(forKey: VisualizerSettings.renderProfile) as? Int).flatMap(RenderProfile.init) ?? VisualizerSettings.defaultRenderProfile)
+    }
+
+    /// Pictures and measures of the built-in presets from the preset cache, and the compiled shaders of all installed ones for the
+    /// current mode and profile, so that they are not made here. Once per launch for each mode and profile.
     @MainActor static func fetchBuiltIn() async {
-        let task = builtInFetch ?? Task {
+        let variant = variant
+        let task = fetches[variant] ?? Task {
             guard let manifest = await cachedPresets() else { return }
-            _ = try? await PresetCDN().install([PresetLibrary.builtInCategory], from: manifest, into: cachePlaces)
+            _ = try? await PresetCDN().install([PresetLibrary.builtInCategory], variant, shadersOf: Set(PresetPack.installed(in: downloadedFolder).keys),
+                                               from: manifest, into: cachePlaces)
         }
-        builtInFetch = task
+        fetches[variant] = task
         await task.value
     }
 
@@ -85,7 +94,7 @@ struct MilkDropView: View {
     /// The samples that play now, from the player's tap or a capture.
     static func samples(_ input: VisualizerInput) -> () -> (left: [Float], right: [Float], rate: Double) {
         {
-            let s = input.latest(AudioLevels.sampleCount)
+            let s = input.latest(Renderer.sampleCount)
             return (s.left, s.right, input.tap.sampleRate)
         }
     }

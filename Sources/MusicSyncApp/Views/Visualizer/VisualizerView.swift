@@ -45,6 +45,7 @@ struct VisualizerView: View {
     @AppStorage(VisualizerSettings.builtIn, store: .app) private var builtIn = true
     @AppStorage(VisualizerSettings.broken, store: .app) private var broken = false
     @AppStorage(VisualizerSettings.compatibility, store: .app) private var compatibility = Compatibility.original
+    @AppStorage(VisualizerSettings.renderProfile, store: .app) private var renderProfile = VisualizerSettings.defaultRenderProfile
     @AppStorage(VisualizerSettings.quality, store: .app) private var quality = 1.0
     @AppStorage(VisualizerSettings.effectRate, store: .app) private var effectRate = 60.0
     @AppStorage(VisualizerSettings.wrapTitles, store: .app) private var wrapTitles = false
@@ -146,8 +147,10 @@ struct VisualizerView: View {
             if let window = fullScreenWindow, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
             #endif
         }
-        .onChange(of: config, initial: true) { milkDrop.configure(config) }
-        .onChange(of: ObjectIdentifier(milkDrop)) { milkDrop.configure(config) }
+        .onChange(of: config, initial: true) { configure() }
+        .onChange(of: renderProfile) { configure() }
+        .onChange(of: MilkDrop.variant, initial: true) { if mode == .milkdrop { Task { await MilkDrop.fetchBuiltIn() } } }
+        .onChange(of: ObjectIdentifier(milkDrop)) { configure() }
         .onReceive(NotificationCenter.default.publisher(for: VisualizerSettings.presetsChanged)) { _ in milkDrop.loadUserPresets() }
         // MilkDrop draws the song title and the lyrics into the preset, as it announced songs in Winamp.
         // Only moving on into the next part counts, not a seek.
@@ -349,6 +352,8 @@ struct VisualizerView: View {
         options.wrapTitles = wrapTitles
         return options
     }
+
+    private func configure() { milkDrop.configure(config, profile: backdrop ? .performance : renderProfile) }
 
     private var reducesFlashing: Bool { reduceFlashingSetting ?? VisualizerSettings.systemReducesMotion }
     private var limitsBrightness: Bool { limitBrightnessSetting ?? VisualizerSettings.systemReducesMotion }

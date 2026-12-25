@@ -12,7 +12,7 @@ import SwiftUI
     private(set) var error: String?
     /// The preset cache's set (`PresetCDN`), nil until it comes or when there is none.
     private(set) var cache: PresetCacheManifest?
-    var categories: [PresetPack.Category] { cache.map(PresetCDN.categories) ?? PresetPack.categories }
+    var categories: [PresetPack.Category] { cache.map { PresetCDN.categories($0, MilkDrop.variant) } ?? PresetPack.categories }
     private var task: Task<Void, Never>?
 
     func refresh() {
@@ -30,7 +30,7 @@ import SwiftUI
             do {
                 let progress: @Sendable (Double) -> Void = { value in Task { @MainActor in self.progress = value } }
                 if let manifest = await MilkDrop.cachedPresets(ask: true) {
-                    try await PresetCDN().install(categories, from: manifest, into: MilkDrop.cachePlaces, progress: progress)
+                    try await PresetCDN().install(categories, MilkDrop.variant, from: manifest, into: MilkDrop.cachePlaces, progress: progress)
                 } else if await NetworkConsent.request(.presetArchive) {
                     _ = try await PresetPack.download(categories, to: MilkDrop.downloadedFolder, progress: progress)
                 }

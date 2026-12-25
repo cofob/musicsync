@@ -169,9 +169,14 @@ import Support
         let profile = d.object(forKey: "projectorProfile") as? Int ?? -1
         let avoid = d.object(forKey: "projectorAvoid") as? Bool ?? true
         let automatic = d.bool(forKey: "projectorAuto")
-        let computes = (automatic ? moved : d.bool(forKey: "projectorCompute")) && server.drawsScenes
+        let compatibility = Compatibility(rawValue: d.integer(forKey: VisualizerSettings.compatibility)) ?? .original
+        // The other engines have one profile.
+        let renderProfile = compatibility == .original ? RenderProfile(rawValue: d.integer(forKey: VisualizerSettings.projectorRenderProfile)) ?? .performance : .performance
+        // Computed frames have no place for the pictures of other engines, and their mesh is coarser than the original's.
+        let computable = server.drawsScenes && compatibility == .original && renderProfile == .performance
+        let computes = (automatic ? moved : d.bool(forKey: "projectorCompute")) && computable
         // Presets too slow for the projector alone can be fast when this Mac computes them.
-        let key = "projector.1.MilkDropKit.\(server.pin).\(profile).\(avoid)" + (automatic ? ".auto" : computes ? ".mac" : "")
+        let key = "projector.1.MilkDropKit.\(server.pin).\(profile).\(avoid)" + (automatic ? ".auto" : computes ? ".mac" : "") + (compatibility == .original ? "" : ".\(compatibility)") + (renderProfile == .performance ? "" : ".\(renderProfile)")
         if historyKey != key {
             historyKey = key
             history = avoid ? (d.dictionary(forKey: key) as? [String:String] ?? [:]) : [:]
@@ -188,6 +193,7 @@ import Support
         options.shuffle = d.object(forKey: VisualizerSettings.shuffle) as? Bool ?? true
         options.builtIn = d.object(forKey: VisualizerSettings.builtIn) as? Bool ?? true
         options.broken = d.bool(forKey: VisualizerSettings.broken)
+        options.compatibility = compatibility
         options.favorites = PresetFavorites.shared.rotation
         if case .server(let song)? = player.current {
             options.preferred = SongPresets.name(for: [song.title, song.album, song.artist])
@@ -203,7 +209,8 @@ import Support
                     MilkDrop.precompiler.compileAll(finished: { self.controller.reload() }, progress: { self.controller.reload() })
                 }
             }
-            controller.configure(options)
+            // The visualizer window shares the controller.
+            controller.configure(options, profile: RenderProfile(rawValue: d.object(forKey: VisualizerSettings.renderProfile) as? Int ?? -1) ?? VisualizerSettings.defaultRenderProfile)
             lastOptions = options
         }
         let newTrack = track != player.current?.id
@@ -254,7 +261,7 @@ import Support
         let sends = computes && mode == "milkdrop" && !fallback && (digest.isEmpty || digest != refused)
         if !computes {
             if scene != nil { resetScene() }
-            sceneReport = automatic ? "The projector computes this preset." : d.bool(forKey: "projectorCompute") ? "Update MusicSync on the projector and this Mac to the same release to compute presets here." : ""
+            sceneReport = automatic || server.drawsScenes ? "The projector computes this preset." : d.bool(forKey: "projectorCompute") ? "Update MusicSync on the projector and this Mac to the same release to compute presets here." : ""
         } else if scene == nil {
             scene = ProjectorScene(send: { [weak self] in self?.server.scene($0, at: $1) },
                                    refuse: { [weak self] in self?.refused = $0 })
@@ -270,14 +277,16 @@ import Support
             scene?.aim(sceneTarget)
         }
         silent = sends && server.drawsSilently
-        let moves = automatic && !moved && server.drawsScenes && !digest.isEmpty
+        let moves = automatic && !moved && computable && !digest.isEmpty
         let state: [String: Any] = [
             "scene":sends ? 1 : 0, "moves":moves,
             "floor":moves && profile < 0 && d.integer(forKey: "projectorPriority") == 1 ? 2 : 0,
             "type":"state", "playing":playing, "mode":fallback ? "spectrum" : mode, "profile":profile,
             "idle":d.object(forKey: "projectorIdle") as? Int ?? 60,
             "awake":d.object(forKey: "projectorAwake") as? Bool ?? true, "caption":caption, "captionSeconds":captionSeconds, "line":line,
-            "wrap":d.bool(forKey: VisualizerSettings.wrapTitles),
+            "wrap":d.bool(forKey: VisualizerSettings.wrapTitles), "compat":compatibility.rawValue,
+            // `exact` is for receivers that do not know `renderProfile`. `profile` is the resolution.
+            "renderProfile":renderProfile.rawValue, "exact":renderProfile == .exact,
             "audio":audible != "desktop" && audioError.isEmpty, "volume":1.0, "id":digest,
             "blend":options.blend, "effect":Int(options.effectRate), "limit":limit, "peaks":d.object(forKey: VisualizerSettings.peaks) as? Bool ?? true,
             "segmented":d.object(forKey: VisualizerSettings.segmented) as? Bool ?? true,

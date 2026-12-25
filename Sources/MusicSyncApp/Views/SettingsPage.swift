@@ -87,8 +87,9 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: ["accent color", "theme", "album covers", "grid", "density", "size", "sidebar", "now playing", "background",
                            "start page", "song list", "columns", "rating", "plays", "format", "row height", "compact", "album color", "animated"]
         case .playback: ["crossfade", "sound check", "replaygain", "volume", "streaming quality", "bitrate", "speed", "gapless", "autoplay"]
-        case .visualizer: ["milkdrop", "winamp", "aimp", "spectrum", "oscilloscope", "presets", ".milk", "import", "lyrics", "announce", "blend", "full screen"]
-        case .projector: ["android", "receiver", "wake", "script", "milkdrop", "visualizer"]
+        case .visualizer: ["milkdrop", "winamp", "aimp", "spectrum", "oscilloscope", "presets", ".milk", "import", "lyrics", "announce", "blend", "full screen",
+                           "compatibility", "projectm", "butterchurn", "render profile", "performance", "original", "exact"]
+        case .projector: ["android", "receiver", "wake", "script", "milkdrop", "visualizer", "render profile", "performance", "exact"]
         case .server: ["navidrome", "subsonic", "url", "address", "username", "password", "connection", "account"]
         case .library: ["background sync", "mirror", "lyrics", "covers", "home", "shelves", "top picks", "made for you", "recently played",
                         "because you listened", "most played", "discover", "scrobble", "play counts", "history", "stats", "recommendations", "lrclib"]

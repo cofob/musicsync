@@ -39,6 +39,12 @@ enum VisualizerSettings {
     /// Show presets whose files are broken (`PresetDefect`) too; off by default.
     static let broken = "visualizerBrokenPresets"
     static let compatibility = "visualizerCompatibility"
+    /// How close MilkDrop Original comes to the original (`RenderProfile`), on this device.
+    static let renderProfile = "visualizerRenderProfile"
+    /// The same on the projector, which is much slower.
+    static let projectorRenderProfile = "projectorRenderProfile"
+    /// Until the user chooses a profile: `exact` for those who had turned on "Exact picture" in an earlier version.
+    static var defaultRenderProfile: RenderProfile { UserDefaults.app.bool(forKey: "visualizerExact") ? .exact : .performance }
     static let quality = "visualizerQuality"
     /// Steps of a MilkDrop effect per second, here and on a projector.
     static let effectRate = "visualizerEffectRate"
@@ -160,6 +166,7 @@ struct VisualizerSettingsView: View {
     @AppStorage(VisualizerSettings.builtIn, store: .app) private var builtIn = true
     @AppStorage(VisualizerSettings.broken, store: .app) private var broken = false
     @AppStorage(VisualizerSettings.compatibility, store: .app) private var compatibility = Compatibility.original
+    @AppStorage(VisualizerSettings.renderProfile, store: .app) private var renderProfile = VisualizerSettings.defaultRenderProfile
     @AppStorage(VisualizerSettings.quality, store: .app) private var quality = 1.0
     @AppStorage(VisualizerSettings.effectRate, store: .app) private var effectRate = 60.0
     @AppStorage(VisualizerSettings.wrapTitles, store: .app) private var wrapTitles = false
@@ -226,10 +233,14 @@ struct VisualizerSettingsView: View {
                 Picker("Compatibility", selection: $compatibility) {
                     ForEach(Compatibility.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                Picker("Render profile", selection: $renderProfile) {
+                    ForEach(RenderProfile.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(compatibility != .original)
             } header: {
                 Text("MilkDrop")
             } footer: {
-                SettingsFooter("Next Preset is used by the changes above and the Next button. Blend time is how long two presets mix when the preset changes. Retina quality renders every screen pixel and uses more GPU. Effect rate sets how fast and strong effects are, the same on every display and on a projector. Wrap Long Titles and Lyrics shows long text on several lines, where the original MilkDrop cuts it. Compatibility chooses the program whose picture presets follow; projectM and Butterchurn look the same as MilkDrop Original for now.")
+                SettingsFooter("Next Preset is used by the changes above and the Next button. Blend time is how long two presets mix when the preset changes. Retina quality renders every screen pixel and uses more GPU. Effect rate sets how fast and strong effects are, the same on every display and on a projector. Wrap Long Titles and Lyrics shows long text on several lines, where the original MilkDrop cuts it. Compatibility chooses the program whose picture presets follow. Render profile is for MilkDrop Original only. Performance uses the fast functions of the GPU and looks the same. Original also keeps the order of MilkDrop's calculations. Exact gives every pixel of MilkDrop and uses several times more GPU. A projector has its own profile in its settings.")
             }
             Section {
                 Toggle("Reduce flashing", isOn: Binding(get: { reduceFlashing ?? VisualizerSettings.systemReducesMotion }, set: { reduceFlashing = $0 }))

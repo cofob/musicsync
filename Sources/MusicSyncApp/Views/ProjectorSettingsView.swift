@@ -1,4 +1,5 @@
 #if os(macOS)
+import MilkDropKit
 import Support
 import SwiftUI
 
@@ -9,6 +10,8 @@ struct ProjectorSettingsView: View {
     @AppStorage("projectorAwake", store: .app) private var awake = true
     @AppStorage("projectorAvoid", store: .app) private var avoid = true
     @AppStorage("projectorProfile", store: .app) private var profile = -1
+    @AppStorage(VisualizerSettings.projectorRenderProfile, store: .app) private var renderProfile = RenderProfile.performance
+    @AppStorage(VisualizerSettings.compatibility, store: .app) private var compatibility = Compatibility.original
     @AppStorage("projectorCompute", store: .app) private var compute = false
     @AppStorage("projectorAuto", store: .app) private var automatic = false
     @AppStorage("projectorPriority", store: .app) private var priority = 0
@@ -76,6 +79,11 @@ struct ProjectorSettingsView: View {
                     Text("Desktop · 1080p").tag(4)
                     Text("Native display").tag(5)
                 }
+                Picker("Render profile", selection: $renderProfile) {
+                    ForEach(RenderProfile.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(compatibility != .original)
+                .help("For MilkDrop Original only. Performance looks about the same as MilkDrop. Original has its full mesh and the order of its calculations. Exact gives every pixel of MilkDrop, but it is many times slower and loads presets for seconds. With the last two the projector computes all presets itself.")
                 Picker("Render presets", selection: place) {
                     Text("Automatic").tag(0)
                     Text("On the projector").tag(1)
