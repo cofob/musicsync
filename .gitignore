@@ -18,3 +18,5 @@ Android/app/.cxx/
 Android/*.apk
 Renderer/Tests/ProjectorHost/bin/
 Renderer/Tests/ProjectorHost/obj/
+__pycache__/
+/gd/
