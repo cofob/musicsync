@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MilkDrop for the web</title>
+    <link rel="icon" href="data:," />
+    <meta name="description" content="The presets of MilkDrop in a canvas, with WebAssembly and WebGL 2." />
+    <script>
+      (()=>{try{const e=document.documentElement,k="cf-theme";let v;try{v=localStorage.getItem(k)}catch{}const p=v==="light"||v==="dark"||v==="system"?v:"system",d=p==="system"?matchMedia("(prefers-color-scheme: dark)").matches:p==="dark",t=d?"dark":"light";e.dataset.theme=t;e.dataset.themePreference=p;e.style.colorScheme=t}catch{}})();
+    </script>
+    <link rel="stylesheet" href="https://design.cofob.dev/cdn/css/0.6.0/index.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "@cofob2/design-system-css": "https://design.cofob.dev/cdn/css/0.6.0/index.min.js",
+          "@cofob2/milkdrop": "../dist/index.js"
+        }
+      }
+    </script>
+    <style>
+      .screen { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: var(--cf-radius-md, 8px); overflow: hidden; }
+      .screen canvas { display: block; inline-size: 100%; block-size: 100%; }
+      .screen:fullscreen { border-radius: 0; aspect-ratio: auto; }
+      .player { display: grid; gap: var(--cf-space-6); grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; }
+      .presets { max-block-size: 26rem; overflow: auto; }
+      @media (max-width: 60rem) { .player { grid-template-columns: minmax(0, 1fr); } .presets { max-block-size: 16rem; } }
+    </style>
+  </head>
+  <body class="cf-app-shell">
+    <a class="cf-skip-link" href="#main-content">Skip to content</a>
+    <nav class="cf-navbar" data-cf-navbar aria-label="Main navigation">
+      <a class="cf-navbar__brand" href="./">MilkDrop for the web</a>
+      <details class="cf-navbar__mobile" data-cf-navbar-disclosure>
+        <summary class="cf-navbar__menu-trigger" data-cf-navbar-trigger>
+          <span class="cf-navbar__menu-icon" aria-hidden="true"></span>
+          <span class="cf-visually-hidden">Menu</span>
+        </summary>
+      </details>
+      <div class="cf-navbar__navigation" data-cf-navbar-panel>
+        <ul class="cf-navbar__links">
+          <li><a class="cf-navbar__link" href="#library">Library</a></li>
+          <li><a class="cf-navbar__link" href="#butterchurn">Butterchurn</a></li>
+        </ul>
+        <div class="cf-navbar__actions">
+          <button class="cf-theme-toggle" type="button" data-cf-theme-toggle>
+            <span class="cf-theme-toggle__icon" aria-hidden="true" data-cf-theme-icon></span>
+            <span class="cf-theme-toggle__label" aria-hidden="true" data-cf-theme-label data-label-system="System theme" data-label-light="Light theme" data-label-dark="Dark theme"></span>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <main id="main-content" tabindex="-1">
+      <div class="cf-container">
+        <section class="cf-section">
+          <div class="cf-stack">
+            <h1 class="cf-heading" data-level="1" data-size="2xl">MilkDrop for the web</h1>
+            <p class="cf-text" data-tone="muted">The presets of MilkDrop in a canvas. The engine is the one of the desktop and Android apps, as WebAssembly with WebGL 2.</p>
+            <div class="player">
+              <div class="cf-stack">
+                <div class="screen" id="screen"><canvas id="canvas" width="960" height="540" aria-label="Visualizer"></canvas></div>
+                <div class="cf-inline">
+                  <button class="cf-button" id="beat" type="button" aria-pressed="false">Play the test beat</button>
+                  <button class="cf-button" id="open" type="button" data-variant="secondary">Open a sound file</button>
+                  <button class="cf-button" id="microphone" type="button" data-variant="secondary">Use the microphone</button>
+                  <button class="cf-button" id="full" type="button" data-variant="secondary">Full screen</button>
+                </div>
+                <input id="file" type="file" accept="audio/*,.milk,.json" hidden />
+                <p class="cf-text" id="status" role="status" data-tone="muted">Loading the renderer.</p>
+              </div>
+              <div class="cf-stack">
+                <div class="cf-field">
+                  <label class="cf-field__label" for="query">Search presets</label>
+                  <span class="cf-input cf-search-field" data-cf-search-field>
+                    <span class="cf-search-field__icon" aria-hidden="true"></span>
+                    <input type="search" enterkeyhint="search" placeholder=" " id="query" />
+                    <button class="cf-input__action" type="button" aria-label="Clear search" data-cf-search-clear></button>
+                  </span>
+                </div>
+                <ul class="cf-listbox presets" id="presets" role="listbox" aria-label="Presets" data-cf-listbox></ul>
+                <div class="cf-inline">
+                  <button class="cf-button" id="random" type="button" data-variant="secondary">Random preset</button>
+                  <button class="cf-button" id="own" type="button" data-variant="secondary">Open a preset</button>
+                </div>
+                <div class="cf-slider">
+                  <div class="cf-slider__header">
+                    <label class="cf-slider__label" for="blend">Transition</label>
+                    <output class="cf-slider__value" for="blend" id="blend-value">2.5 s</output>
+                  </div>
+                  <input class="cf-slider__control" id="blend" type="range" min="0" max="8" step="0.5" value="2.5" />
+                </div>
+                <label class="cf-switch">
+                  <input class="cf-switch__control" id="flashes" type="checkbox" role="switch" />
+                  <span class="cf-switch__track" aria-hidden="true"><span class="cf-switch__thumb"></span></span>
+                  <span class="cf-switch__content"><span>Limit flashes</span></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="cf-section" id="library">
+          <div class="cf-stack">
+            <h2 class="cf-heading" data-level="2" data-size="lg">Library</h2>
+            <p class="cf-text">A renderer draws on one canvas. It takes the text of a <code class="cf-code">.milk</code> file and any node of the Web Audio API.</p>
+            <div class="cf-code-block" data-copyable="true" data-cf-copy-scope>
+              <div class="cf-code-block__toolbar">
+                <span></span>
+                <button class="cf-code-copy" type="button" aria-label="Copy code" data-cf-copy-button><span data-cf-copy-label>Copy</span></button>
+              </div>
+              <pre class="cf-code-block__pre" role="group" aria-label="Library" tabindex="0"><code data-cf-copy-source>import { Renderer } from '@cofob2/milkdrop'
+
+const renderer = await Renderer.create(canvas)
+renderer.connectAudio(source)
+await renderer.loadPreset(await (await fetch('preset.milk')).text(), 2.5)
+
+requestAnimationFrame(function draw() {
+  renderer.render()
+  requestAnimationFrame(draw)
+})</code></pre>
+              <span class="cf-visually-hidden" aria-live="polite" data-cf-copy-status></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="cf-section" id="butterchurn">
+          <div class="cf-stack">
+            <h2 class="cf-heading" data-level="2" data-size="lg">In place of butterchurn</h2>
+            <p class="cf-text">Change the import. The calls and the presets of <code class="cf-code">butterchurn-presets</code> stay as they are.</p>
+            <div class="cf-code-block" data-copyable="true" data-cf-copy-scope>
+              <div class="cf-code-block__toolbar">
+                <span></span>
+                <button class="cf-code-copy" type="button" aria-label="Copy code" data-cf-copy-button><span data-cf-copy-label>Copy</span></button>
+              </div>
+              <pre class="cf-code-block__pre" role="group" aria-label="In place of butterchurn" tabindex="0"><code data-cf-copy-source>- import butterchurn from 'butterchurn'
++ import butterchurn from '@cofob2/milkdrop/butterchurn'
+  import presets from 'butterchurn-presets'
+
+  const visualizer = butterchurn.createVisualizer(context, canvas, { width: 800, height: 600 })
+  visualizer.connectAudio(source)
+  visualizer.loadPreset(presets.getPresets()[name], 2.5)
+  visualizer.render()</code></pre>
+              <span class="cf-visually-hidden" aria-live="polite" data-cf-copy-status></span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <div data-cf-toast-viewport></div>
+    <script type="module" src="./demo.js"></script>
+  </body>
+</html>

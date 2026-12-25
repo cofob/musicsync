@@ -1,0 +1,36 @@
+{
+  "name": "@cofob2/milkdrop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MilkDrop for the web: the presets of the original in a canvas, with WebGL 2",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./butterchurn": {
+      "types": "./dist/butterchurn.d.ts",
+      "default": "./dist/butterchurn.js"
+    },
+    "./milkdrop.wasm": "./dist/milkdrop.wasm",
+    "./original-shaders.bin": "./dist/original-shaders.bin",
+    "./textures/*": "./dist/textures/*",
+    "./*.min.js": "./dist/*.min.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build:module": "bash scripts/build-module.sh",
+    "build": "tsc -p tsconfig.json && node scripts/bundle.mjs && node scripts/assets.mjs",
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  },
+  "unpkg": "./dist/milkdrop.min.js",
+  "jsdelivr": "./dist/milkdrop.min.js"
+}

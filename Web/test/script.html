@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Script test</title>
+<canvas id="canvas" width="256" height="192"></canvas>
+<!-- A page of butterchurn 2.6.7 without modules. Only the address of the script is another. -->
+<script src="/dist/butterchurn.min.js"></script>
+<script src="/dist/milkdrop.min.js"></script>
+<script>
+const results = [], check = (name, ok, more = '') => results.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${more ? `: ${more}` : ''}`)
+const light = canvas => {
+  const pen = new OffscreenCanvas(64, 48).getContext('2d')
+  pen.drawImage(canvas, 0, 0, 64, 48)
+  return pen.getImageData(0, 0, 64, 48).data.reduce((sum, value, i) => i % 4 === 3 ? sum : sum + value, 0) / (3 * 64 * 48)
+}
+;(async () => {
+  try {
+    check('window.isSupported', isSupported())
+    check('window.milkdrop', typeof milkdrop.Renderer.create === 'function' && typeof milkdrop.toMilk === 'function')
+    const canvas = document.getElementById('canvas'), context = new AudioContext(), oscillator = new OscillatorNode(context, { frequency: 220 })
+    const visualizer = window.butterchurn.default.createVisualizer(context, canvas, { width: 256, height: 192 })
+    visualizer.connectAudio(oscillator)
+    oscillator.start()
+    visualizer.loadPreset(await (await fetch('/butterchurn-preset')).json(), 0)
+    await visualizer.ready
+    for (let i = 0; i < 60; ++i) {
+      await new Promise(resolve => setTimeout(resolve, 16))
+      visualizer.render()
+    }
+    check('a preset of butterchurn-presets', light(canvas) > 2, light(canvas).toFixed(1))
+  } catch (error) { check(String(error?.stack ?? error), false) }
+  await fetch('/report', { method: 'POST', body: results.join('\n') })
+})()
+</script>

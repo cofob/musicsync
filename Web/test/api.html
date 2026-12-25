@@ -1,0 +1,87 @@
+<!doctype html><meta charset="utf-8"><title>API test</title>
+<canvas id="own" width="256" height="192"></canvas><canvas id="other" width="256" height="192"></canvas>
+<script type="module">
+// Checks the public API and the butterchurn adapter. Sends its answers to the test server.
+import { Renderer, toMilk } from '/dist/index.js'
+import butterchurn, { isSupported } from '/dist/butterchurn.js'
+
+const results = []
+const check = (name, ok, more = '') => results.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${more ? `: ${more}` : ''}`)
+const wait = seconds => new Promise(resolve => setTimeout(resolve, 1000 * seconds))
+/// The mean brightness of a canvas or a data URL.
+async function light(source) {
+  const image = typeof source === 'string' ? await createImageBitmap(await (await fetch(source)).blob()) : source
+  const pen = new OffscreenCanvas(64, 48).getContext('2d')
+  pen.drawImage(image, 0, 0, 64, 48)
+  const { data } = pen.getImageData(0, 0, 64, 48)
+  let sum = 0
+  for (let i = 0; i < data.length; i += 4) sum += data[i] + data[i + 1] + data[i + 2]
+  return sum / data.length * 4 / 3
+}
+const simple = color => `MILKDROP_PRESET_VERSION=201\nPSVERSION=2\nPSVERSION_WARP=2\nPSVERSION_COMP=2\n[preset00]\nfWaveAlpha=0\nwarp_1=\`shader_body { ret = 0; }\ncomp_1=\`shader_body { ret = ${color}; }\n`
+try {
+  const canvas = document.getElementById('own'), renderer = await Renderer.create(canvas, { seed: 1, images: '/images/' })
+  check('no picture without a preset', renderer.render() === false)
+  let shown = await renderer.loadPreset(simple('float3(1, 0.5, 0)'))
+  check('a preset loads', shown?.complete === true)
+  check('render', renderer.render({ now: 0 }))
+  check('color', Math.abs(await light(canvas) - 127.5) < 2, String(await light(canvas)))
+  shown = await renderer.loadPreset(simple('nothing(uv)'))
+  check('a wrong shader gets a plain one', shown?.complete === false, shown?.log.slice(0, 60))
+  const race = [renderer.loadPreset(simple('0.1')), renderer.loadPreset(simple('1'))], ends = await Promise.all(race)
+  renderer.render({ now: 0.1 })
+  check('the last of two loads wins', ends[0] === null && ends[1]?.complete && await light(canvas) > 250)
+  renderer.resize(320, 240)
+  renderer.render({ now: 0.2 })
+  check('resize', canvas.width === 320 && canvas.height === 240 && renderer.feedback()?.width === 320)
+  shown = await renderer.loadPreset(simple('tex2D(sampler_clouds2, uv).xyz').replace('comp_1=`', 'comp_1=`sampler sampler_clouds2;\ncomp_2=`'))
+  renderer.render({ now: 0.3 })
+  check('an image of a preset', shown?.complete && await light(canvas) > 20, String(await light(canvas)))
+  await wait(0.05)
+  check('repeat', renderer.repeat() && await light(canvas) > 20)
+  // A lost context comes back with the last preset.
+  const lose = renderer.gl.getExtension('WEBGL_lose_context')
+  lose.loseContext()
+  await wait(0.2)
+  check('a lost context draws nothing', renderer.render() === false)
+  lose.restoreContext()
+  await wait(1)
+  check('a restored context draws', renderer.render() && await light(canvas) > 20)
+  renderer.destroy()
+
+  // The code of a page with butterchurn.
+  check('isSupported', isSupported())
+  const other = document.getElementById('other'), context = new AudioContext()
+  const visualizer = butterchurn.createVisualizer(context, other, { width: 256, height: 192, pixelRatio: 1, textureRatio: 1, images: '/images/' })
+  const oscillator = new OscillatorNode(context, { frequency: 220 })
+  oscillator.start()
+  visualizer.connectAudio(oscillator)
+  const preset = await (await fetch('/butterchurn-preset')).json()
+  visualizer.loadPreset(preset, 0.0)
+  visualizer.setRendererSize(256, 192)
+  visualizer.setInternalMeshSize(48, 36)
+  visualizer.setOutputAA(false)
+  visualizer.loadExtraImages({ red: { data: 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', width: 1, height: 1 } })
+  visualizer.render()
+  await visualizer.ready
+  await visualizer.loadPreset(preset, 0)
+  const bytes = Uint8Array.from({ length: 1024 }, (_, i) => 128 + 90 * Math.sin(i * 0.1))
+  for (let i = 0; i < 40; ++i) visualizer.render({ audioLevels: { timeByteArray: bytes, timeByteArrayL: bytes, timeByteArrayR: bytes }, elapsedTime: 1 / 60 })
+  const url = visualizer.toDataURL(), brightness = await light(url)
+  check('a preset of butterchurn-presets', brightness > 1, `brightness ${brightness.toFixed(1)}`)
+  check('warpBufferToDataURL', visualizer.warpBufferToDataURL().length > 1000)
+  visualizer.launchSongTitleAnim('A title')
+  for (let i = 0; i < 20; ++i) visualizer.render({ elapsedTime: 1 / 60 })
+  check('a title', true)
+  await visualizer.loadPreset(simple('tex2D(sampler_red, uv).xyz').replace('comp_1=`', 'comp_1=`sampler sampler_red;\ncomp_2=`'))
+  visualizer.render({ elapsedTime: 1 / 60 })
+  const red = await light(visualizer.toDataURL())
+  check('loadExtraImages and a .milk text', Math.abs(red - 85) < 2, String(red))
+  const again = await light(visualizer.toDataURL())
+  check('toDataURL in a later task', Math.abs(again - 85) < 2, String(again))
+  visualizer.disconnectAudio(oscillator)
+  check('toMilk', toMilk(preset).startsWith('MILKDROP_PRESET_VERSION'))
+} catch (error) { check('no exception', false, String(error?.stack ?? error)) }
+await fetch('/report', { method: 'POST', body: results.join('\n') })
+document.title = 'done'
+</script>
