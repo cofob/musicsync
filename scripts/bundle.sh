@@ -20,7 +20,14 @@ META="$(mktemp -d)"
 find Sources/MusicSyncApp -name '*.swift' > "$META/sources"
 echo '["AppIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider"]' > "$META/protocols.json"
 TRIPLE="$(uname -m)-apple-macos15.0"
-xcrun swiftc -typecheck -parse-as-library -swift-version 6 -module-name MusicSyncApp -target "$TRIPLE" -I "$BIN" -I "$BIN/Modules" -wmo \
+# The C targets that MilkDropKit imports. SwiftPM keeps its module maps in places that change with the build system.
+MAPS=""
+for m in MilkDropABI:Renderer/ABI/include MilkDropMetal:Renderer/Metal/include; do
+    mkdir -p "$META/${m%%:*}"
+    printf 'module %s { umbrella "%s" export * }\n' "${m%%:*}" "$PWD/${m#*:}" > "$META/${m%%:*}/module.modulemap"
+    MAPS="$MAPS -Xcc -fmodule-map-file=$META/${m%%:*}/module.modulemap -Xcc -I$PWD/${m#*:}"
+done
+xcrun swiftc -typecheck -parse-as-library -swift-version 6 -module-name MusicSyncApp -target "$TRIPLE" -I "$BIN" -I "$BIN/Modules" $MAPS -wmo \
     -emit-const-values-path "$META/MusicSyncApp.swiftconstvalues" -Xfrontend -const-gather-protocols-file -Xfrontend "$META/protocols.json" \
     @"$META/sources"
 echo "$META/MusicSyncApp.swiftconstvalues" > "$META/constvalues"
