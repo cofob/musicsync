@@ -186,10 +186,13 @@ JNI(void) METHOD(originalShaders)(JNIEnv* e, jclass, jobject manager) {
     }();
     if (!ready) report("OriginalShaders.bin is missing or damaged");
 }
-/// `exact`: the shaders calculate the picture of the original on any GPU, which is slow. `programs`: the folder of the linked
-/// programs, which the system may empty. One engine exists at a time.
-JNI(jlong) METHOD(create)(JNIEnv* e, jclass, jstring path, jstring programs, jboolean exact) {
-    gles::fixed::use(exact);
+/// `profile`: `RenderProfile` of MilkDropKit. 0 has a mesh with fewer cells. 1 has that of the original and the order of its
+/// operations. With 2 the shaders also calculate its picture on any GPU, which is slow. `programs`: the folder of the linked
+/// programs, which the system may empty. `compat`: see `md_set_compat`. One engine exists at a time.
+JNI(jlong) METHOD(create)(JNIEnv* e, jclass, jstring path, jstring programs, jint profile, jint compat) {
+    md_set_compat(compat);
+    gles::fixed::use(profile == 2);
+    gles::fixed::keepsOrder() = profile > 0;
     try {
         gles::programs::use(pathString(e, programs));
         return reinterpret_cast<jlong>(new Engine(pathString(e, path)));

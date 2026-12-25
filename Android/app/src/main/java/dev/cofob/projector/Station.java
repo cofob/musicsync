@@ -15,9 +15,14 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Foreground player. The desktop listener stays suspended until the user returns to it. */
@@ -35,6 +40,13 @@ final class Station implements Player.Listener {
     private final LinearLayout controls;
     private String track = "", message = "Connecting…", mpdState = "";
     private String[] presets = {};
+    /** The chosen preset. The downloaded ones come some time after the start. */
+    private String chosen;
+    private final Map<String, PresetPacks.Preset> packed = new HashMap<>();
+    private final PresetPacks packs;
+    private final ExecutorService files = Executors.newSingleThreadExecutor();
+    /** What the download does, or empty. */
+    private String notice = "";
     private int mode, selection;
     private boolean closed, started, visible;
     private final Runnable retry = this::tune;
@@ -146,9 +158,15 @@ final class Station implements Player.Listener {
         preset = button(row, "Preset", this::choose);
         button(row, "Full screen", host::hideOptions);
         toggle.requestFocus();
+        chosen = prefs.getString("stationPreset", "");
         list();
         mode = prefs.getInt("stationMode", 2);
         configure();
+        packs = new PresetPacks(new File(host.getFilesDir(), "presets"), PresetPacks.ADDRESS);
+        files.execute(() -> {
+            packs.open();
+            ui.post(this::updatePresets);
+        });
         if (mpd == null) tune();
         else mpd.start();
     }
@@ -172,52 +190,166 @@ final class Station implements Player.Listener {
         List<String> names = new ArrayList<>();
         try { names.addAll(Arrays.asList(host.getAssets().list("presets"))); }
         catch (IOException ignored) {}
-        if (!prefs.getBoolean("stationBrokenPresets", false)) {
+        boolean broken = prefs.getBoolean("stationBrokenPresets", false);
+        if (!broken) {
             try (BufferedReader in = new BufferedReader(new InputStreamReader(host.getAssets().open("broken-presets.txt"), StandardCharsets.UTF_8))) {
-                Set<String> broken = new HashSet<>();
-                for (String name; (name = in.readLine()) != null;) broken.add(name);
-                names.removeAll(broken);
+                Set<String> bad = new HashSet<>();
+                for (String name; (name = in.readLine()) != null;) bad.add(name);
+                names.removeAll(bad);
             } catch (IOException ignored) {}
         }
+        packed.clear();
+        if (packs != null) for (PresetPacks.Category category : packs.saved().values())
+            for (PresetPacks.Preset preset : category.presets) if (broken || !preset.broken) packed.put(preset.title(), preset);
+        names.addAll(packed.keySet());
         presets = names.toArray(new String[0]);
         Arrays.sort(presets, String.CASE_INSENSITIVE_ORDER);
-        selection = Math.max(0, Arrays.asList(presets).indexOf(prefs.getString("stationPreset", "Geiss - Cosmic Dust 2.milk")));
+        selection = Arrays.asList(presets).indexOf(chosen);
+        if (selection < 0) selection = Math.max(0, Arrays.asList(presets).indexOf("Geiss - Cosmic Dust 2.milk"));
+    }
+
+    private void updatePresets() {
+        if (closed) return;
+        list();
+        configure();
+    }
+
+    private void select(int index) {
+        selection = index;
+        chosen = presets[index];
+        prefs.edit().putString("stationPreset", chosen).apply();
+        configure();
     }
 
     private void choose() {
         if (presets.length == 0) return;
-        boolean broken = prefs.getBoolean("stationBrokenPresets", false);
-        boolean wrap = prefs.getBoolean("stationWrap", false);
-        boolean exact = prefs.getBoolean("stationExact", false);
         new AlertDialog.Builder(host).setTitle("MilkDrop")
-            .setNegativeButton(wrap ? "Cut long titles" : "Wrap long titles", (d, i) -> {
-                prefs.edit().putBoolean("stationWrap", !wrap).apply();
-                render();
-            })
-            .setPositiveButton(exact ? "Fast picture" : "Exact picture (slow)", (d, i) -> {
-                prefs.edit().putBoolean("stationExact", !exact).apply();
-                render();
-            })
-            .setNeutralButton(broken ? "Hide broken presets" : "Include broken presets", (d, i) -> {
-                prefs.edit().putBoolean("stationBrokenPresets", !broken).apply();
-                list();
-                configure();
-                choose();
-            })
+            .setNeutralButton("Options", (d, i) -> options())
+            .setPositiveButton("More presets", (d, i) -> more())
             .setSingleChoiceItems(presets, selection, (d, i) -> {
-                selection = i;
                 mode = 2;
-                configure();
+                select(i);
                 d.dismiss();
             }).show();
     }
 
-    private String path = "";
+    private void more() {
+        if (!notice.isEmpty()) return;
+        notice("Loading the list of presets…");
+        files.execute(() -> {
+            byte[] list = null;
+            Map<String, PresetPacks.Category> all = null;
+            String problem = "There are no more presets for this version of the app";
+            try {
+                list = packs.fetch();
+                if (list != null) all = PresetPacks.parse(list);
+            } catch (IOException | JSONException e) { problem = "Cannot load the list of presets"; }
+            byte[] found = list;
+            Map<String, PresetPacks.Category> categories = all;
+            String text = problem;
+            ui.post(() -> {
+                if (closed) return;
+                notice("");
+                if (categories == null || categories.isEmpty()) Toast.makeText(host, text, Toast.LENGTH_LONG).show();
+                else more(found, categories);
+            });
+        });
+    }
+
+    private void more(byte[] list, Map<String, PresetPacks.Category> all) {
+        String[] names = all.keySet().toArray(new String[0]), titles = new String[names.length];
+        boolean[] on = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) {
+            PresetPacks.Category category = all.get(names[i]);
+            titles[i] = String.format(java.util.Locale.US, "%s  ·  %,d presets, %.1f MB", names[i], category.presets.size(), category.size / 1e6);
+            on[i] = packs.saved().containsKey(names[i]);
+        }
+        new AlertDialog.Builder(host).setTitle("Presets on this device")
+            .setMultiChoiceItems(titles, on, (d, i, checked) -> on[i] = checked)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply", (d, which) -> {
+                Set<String> wanted = new HashSet<>();
+                for (int i = 0; i < names.length; i++) if (on[i]) wanted.add(names[i]);
+                notice("Loading presets…");
+                files.execute(() -> install(list, wanted));
+            }).show();
+    }
+
+    private void install(byte[] list, Set<String> wanted) {
+        String problem = null;
+        try { packs.install(list, wanted, percent -> ui.post(() -> notice("Loading presets: " + percent + " %"))); }
+        catch (IOException e) { problem = e.getMessage(); }
+        String text = problem;
+        ui.post(() -> {
+            if (closed) return;
+            notice("");
+            if (text != null) Toast.makeText(host, "The presets did not load. " + text, Toast.LENGTH_LONG).show();
+            updatePresets();
+        });
+    }
+
+    private void notice(String text) {
+        if (closed) return;
+        notice = text;
+        refresh();
+    }
+
+    private void options() {
+        String[] keys = {"stationWrap", "stationBrokenPresets"};
+        String[] names = {"Wrap long titles", "Include broken presets"};
+        boolean[] on = new boolean[keys.length];
+        for (int i = 0; i < keys.length; i++) on[i] = prefs.getBoolean(keys[i], false);
+        new AlertDialog.Builder(host).setTitle("Options")
+            .setMultiChoiceItems(names, on, (d, i, checked) -> {
+                prefs.edit().putBoolean(keys[i], checked).apply();
+                if (i == 1) list();
+                configure();
+            })
+            .setNeutralButton("Compatibility", (d, i) -> compatibility())
+            .setNegativeButton("Render profile", (d, i) -> renderProfile())
+            .setPositiveButton("Done", null).show();
+    }
+
+    /** Earlier versions had only the switch stationExact. */
+    private int profile() { return prefs.getInt("stationRenderProfile", prefs.getBoolean("stationExact", false) ? 2 : 0); }
+
+    private void renderProfile() {
+        new AlertDialog.Builder(host).setTitle("Render profile of MilkDrop Original")
+            .setSingleChoiceItems(new String[]{"Performance", "Original: the full mesh of MilkDrop (slower)", "Exact: every pixel of MilkDrop (very slow)"}, profile(), (d, i) -> {
+                prefs.edit().putInt("stationRenderProfile", i).apply();
+                configure();
+            })
+            .setPositiveButton("Done", null).show();
+    }
+
+    private void compatibility() {
+        new AlertDialog.Builder(host).setTitle("Show presets as in")
+            .setSingleChoiceItems(new String[]{"MilkDrop Original", "projectM", "Butterchurn"}, prefs.getInt("stationCompat", 0), (d, i) -> {
+                prefs.edit().putInt("stationCompat", i).apply();
+                configure();
+            })
+            .setPositiveButton("Done", null).show();
+    }
+
+    private String path = "", loaded = "";
     private void configure() {
         if (presets.length == 0) mode = 0;
         preset.setEnabled(presets.length > 0);
         String file = presets.length == 0 ? "" : presets[selection];
-        if (mode == 2 && !path.endsWith("/" + file)) {
+        PresetPacks.Preset pack = packed.get(file);
+        if (mode == 2 && pack != null && !file.equals(loaded)) {
+            File dir = new File(host.getCacheDir(), "packs");
+            dir.mkdirs();
+            // The renderer can still read the last one.
+            File[] old = dir.listFiles();
+            if (old != null) for (File each : old) if (!each.getPath().equals(path)) each.delete();
+            File target = new File(dir, System.nanoTime() + ".preset");
+            try {
+                packs.unpack(pack, target);
+                path = target.getPath();
+                loaded = file;
+            } catch (IOException e) { mode = 0; }
+        } else if (mode == 2 && !file.equals(loaded)) {
             File dir = new File(host.getCacheDir(), "station");
             dir.mkdirs();
             File target = new File(dir, file);
@@ -226,9 +358,10 @@ final class Station implements Player.Listener {
                 byte[] bytes = new byte[16384];
                 for (int n; (n = in.read(bytes)) > 0;) out.write(bytes, 0, n);
                 path = target.getPath();
+                loaded = file;
             } catch (IOException e) { mode = 0; }
         }
-        prefs.edit().putInt("stationMode", mode).putString("stationPreset", file).apply();
+        prefs.edit().putInt("stationMode", mode).apply();
         visual.setText(new String[]{"Spectrum", "Oscilloscope", "MilkDrop"}[mode]);
         render();
     }
@@ -237,7 +370,8 @@ final class Station implements Player.Listener {
         String modeName = new String[]{"spectrum", "scope", "milkdrop"}[mode];
         JSONObject state = new JSONObject(java.util.Map.of("playing", true, "mode", modeName,
             "limit", true, "blend", 0.6, "caption", track,
-            "wrap", prefs.getBoolean("stationWrap", false), "exact", prefs.getBoolean("stationExact", false)));
+            "wrap", prefs.getBoolean("stationWrap", false), "renderProfile", profile(),
+            "compat", prefs.getInt("stationCompat", 0)));
         display.configure(state, mode == 2 ? path : "");
         refresh();
     }
@@ -247,6 +381,7 @@ final class Station implements Player.Listener {
         String text = (mpd == null ? "Internet radio" : "MPD") + "  ·  " + message;
         if (!track.isEmpty()) text += "\n" + track;
         if (mode == 2) text += "\n" + presets[selection].replace(".milk", "");
+        if (!notice.isEmpty()) text += "\n" + notice;
         status.setText(text);
         host.stationCaption(player.isPlaying() ? (mode == 2 ? "" : track) : message);
     }
@@ -336,8 +471,7 @@ final class Station implements Player.Listener {
         case KeyEvent.KEYCODE_DPAD_LEFT:
         case KeyEvent.KEYCODE_DPAD_RIGHT:
             if (mode != 2 || presets.length == 0) return false;
-            selection = Math.floorMod(selection + (key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1), presets.length);
-            configure();
+            select(Math.floorMod(selection + (key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1), presets.length));
             return true;
         default: return false;
         }
@@ -345,6 +479,7 @@ final class Station implements Player.Listener {
 
     void close() {
         closed = true;
+        files.shutdownNow();
         ui.removeCallbacksAndMessages(null);
         if (mpd != null) mpd.close();
         player.removeListener(this);

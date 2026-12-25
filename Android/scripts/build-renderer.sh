@@ -10,8 +10,8 @@ ndk=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*)
 clang=("${ndk[0]}"/lib/clang/*)
 export PATH="${ndk[0]}/bin:$PATH"
 test -d "$sdk/ndk-sysroot" || { echo "Run the Android Swift SDK setup script first." >&2; exit 1; }
-sources=(Sources/Playback/Visualizer/{Radix2,Spectrum}.swift Sources/MilkDropKit/{Portable,Audio,EEL,Preset,ProjectM,Shader}/*.swift
-    Sources/MilkDropKit/Render/{BasicWave,BlendPattern,Blur,Borders,CompiledPreset,CustomShapes,CustomWaves,EffectClock,Geometry,MeshPlaces,MotionVectors,Noise,PresetEquations,RandomStreams,Renderer,SceneFrame,SceneSimulation,TitleMesh,WarpMesh}.swift)
+sources=(Sources/Playback/Visualizer/{Radix2,Spectrum}.swift Sources/MilkDropKit/{Portable,Audio,Butterchurn,EEL,Preset,ProjectM,Shader}/*.swift
+    Sources/MilkDropKit/Render/{BasicWave,BlendPattern,Blur,Borders,CustomShapes,CustomWaves,EffectClock,Geometry,LayerScene,MeshPlaces,MotionVectors,Noise,PresetEquations,RandomStreams,SceneFrame,SceneSimulation,TitleMesh,TranslatedPreset,WarpMesh}.swift)
 abis=("$@")
 if [[ ${#abis[@]} == 0 ]]; then abis=(arm64-v8a armeabi-v7a x86_64); fi
 for abi in "${abis[@]}"; do

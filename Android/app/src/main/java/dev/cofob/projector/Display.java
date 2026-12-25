@@ -22,7 +22,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         System.loadLibrary("receiver");
     }
     private static native void originalShaders(android.content.res.AssetManager assets);
-    private static native long create(String textures, String programs, boolean exact);
+    private static native long create(String textures, String programs, int profile, int compat);
     private static native void destroy(long engine);
     private static native void resize(long engine, int w, int h);
     private static native int load(long engine, String path, double blend, boolean custom, boolean preload, boolean remote);
@@ -59,9 +59,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
     private volatile String wanted = "", failed = "";
     private volatile double blend;
     private volatile boolean active, limit;
-    /** Whether to calculate MilkDrop's picture bit for bit, and what the engine does now (GL thread only). */
-    private volatile boolean exact;
-    private boolean engineExact;
+    /** How close to come to MilkDrop's picture (DisplayProfile.renderer), and what the engine does now (GL thread only). */
+    private volatile int renderer;
+    private int engineRenderer;
+    /** The engine whose pictures presets give: 0 MilkDrop, 1 projectM, 2 butterchurn. */
+    private volatile int compat;
+    private int engineCompat;
     private volatile int style, palette;
     /** Steps of a MilkDrop effect per second, whatever the frame rate is. */
     private volatile int effect = 60;
@@ -294,7 +297,8 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         sceneFor = wanted;
         style = milk ? 2 : mode.equals("scope") ? 1 : 0;
         palette = s.optInt("palette", 0);
-        exact = s.optBoolean("exact", false);
+        compat = s.optInt("compat", 0);
+        renderer = DisplayProfile.renderer(s, compat);
         caption = !milk ? NONE : new Title(s.optString("caption", ""), s.optInt("line", -1), s.optBoolean("wrap", false),
             Math.max(2, Math.min(10, s.optDouble("captionSeconds", 4))), titles.get(s.optString("title", "")));
         reportScene();
@@ -545,11 +549,12 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
         }
         String next = wanted;
         if (width <= 0 || height <= 0) return;
-        if (engine != 0 && exact != engineExact) release();
+        if (engine != 0 && (renderer != engineRenderer || compat != engineCompat)) release();
         if (engine == 0) {
-            engineExact = exact;
+            engineRenderer = renderer;
+            engineCompat = compat;
             originalShaders(host.getAssets());
-            engine = create(new File(host.getFilesDir(), "textures").getPath(), new File(host.getCacheDir(), "programs").getPath(), engineExact);
+            engine = create(new File(host.getFilesDir(), "textures").getPath(), new File(host.getCacheDir(), "programs").getPath(), engineRenderer, engineCompat);
             if (engine != 0) resize(engine, width, height);
         }
         long request = requested;
@@ -580,7 +585,7 @@ final class Display extends GLSurfaceView implements GLSurfaceView.Renderer {
             && replay(engine, computed.bytes, previousTitle.text.isEmpty() ? 0 : SceneQueue.name(previousTitle.text), limit, automatic && quality <= 2);
         if (computed != null) scenes.drawn(drawn);
         if (!drawn && (engine == 0 || prepared < 0
-            || !draw(engine, pcm, limit, mode, classic.caps, classic.segmented, classic.fall, scale, palette, !engineExact && automatic && quality <= 2, effect, steps))) {
+            || !draw(engine, pcm, limit, mode, classic.caps, classic.segmented, classic.fall, scale, palette, engineRenderer == 0 && automatic && quality <= 2, effect, steps))) {
             release();
             failed = next;
             pictureReady();

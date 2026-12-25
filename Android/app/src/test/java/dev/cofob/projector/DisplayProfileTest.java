@@ -73,6 +73,16 @@ public final class DisplayProfileTest {
         assertTrue(DisplayProfile.missesBudget(12,500,profile.goal(60)));
     }
 
+    @Test public void readsTheRenderProfileOfNewAndOldComputers() throws org.json.JSONException {
+        String[] states = {"{}", "{\"exact\":false}", "{\"exact\":true}", "{\"renderProfile\":1,\"exact\":false}",
+            "{\"renderProfile\":2,\"exact\":true}", "{\"renderProfile\":0,\"exact\":true}", "{\"renderProfile\":3}", "{\"renderProfile\":-1}"};
+        int[] profiles = {0, 0, 2, 1, 2, 0, 0, 0};
+        for (int i = 0; i < states.length; i++) {
+            assertEquals(states[i], profiles[i], DisplayProfile.renderer(new org.json.JSONObject(states[i]), 0));
+            assertEquals(states[i], 0, DisplayProfile.renderer(new org.json.JSONObject(states[i]), 1));
+        }
+    }
+
     @Test public void schedulesOnVsyncWithoutDrift() {
         for (int q = 0; q <= 5; q++) {
             DisplayProfile profile = new DisplayProfile();

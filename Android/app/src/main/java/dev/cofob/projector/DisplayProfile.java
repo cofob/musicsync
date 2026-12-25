@@ -16,6 +16,15 @@ final class DisplayProfile {
         panel30 = "rk3326_rgo".equals(device) && "Projector".equals(model);
     }
 
+    /**
+     * The render profile of a state: 0 performance, 1 the order of MilkDrop's operations, 2 every pixel of MilkDrop.
+     * Older computers send only `exact`. The engines other than MilkDrop have one profile.
+     */
+    static int renderer(org.json.JSONObject state, int compat) {
+        int profile = state.optInt("renderProfile", state.optBoolean("exact", false) ? 2 : 0);
+        return compat != 0 || profile < 0 || profile > 2 ? 0 : profile;
+    }
+
     float goal(float hz) { return Math.min(hz, panel30 ? 30 : 60); }
     /** The frames per second that due() lets through, except above 720p on a cool device. */
     int rate(float hz, boolean hot) {
