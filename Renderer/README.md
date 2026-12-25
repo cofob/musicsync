@@ -1,8 +1,9 @@
 # MilkDrop renderers
 
-MusicSync uses the Swift engine in `Sources/MilkDropKit` on macOS, Windows and the Android projector. Metal, Direct3D 11 and OpenGL ES 3 handle textures, buffers, rasterization, mipmaps, blending and presentation. The app does not stream finished video between devices.
+MusicSync uses the Swift engine in `Sources/MilkDropKit` on macOS, Windows and the Android projector. Metal, Direct3D 11 and OpenGL ES 3 handle textures, buffers, rasterization, mipmaps, blending and presentation. `SceneSimulation` computes a frame without a GPU. `SceneFrame` holds its draw commands. In the projector's **Compute on this PC** mode, the desktop encodes that frame with `SceneCodec` and the projector draws it with `Scene::replay`.
 
 - `Render/Renderer.swift` advances the audio analysis, EEL state, blend pattern, uniforms, warp mesh and composite mesh. The Metal renderer consumes that state directly. The shared geometry routines also emit shapes, waveforms, borders and motion vectors.
+- `Render/EffectClock.swift` decides how many effect steps a display frame gets. `md_render` always makes one, for tests and thumbnails.
 - `Shader/NativeShader.swift` emits D3D shader model 5 or GLSL ES 3.00 using the same preset parser, type checker and conversions as Metal. A failed shader can use the default pass. The regression suites treat a fallback as a failure.
 - `Portable/RendererABI.swift` implements the C interface in [MilkDropABI.h](ABI/include/MilkDropABI.h). Buffers passed through callbacks are borrowed. A scene and its render callbacks belong to one rendering thread.
 - `Scene.hpp` implements the native callbacks and texture lookup. Windows uses `Direct3D.hpp` and a DXGI swap chain attached to WinUI. Android uses `GLES.hpp` on the GLSurfaceView thread. Both preserve feedback during a resize. The brightness limiter runs after the final composite so it cannot change the preset's feedback loop.
@@ -28,7 +29,7 @@ The build also tests a live SwapChainPanel on an interactive desktop. To rerun j
 swift build --product MilkDropCore
 bin="$(swift build --show-bin-path)"
 mkdir -p build/frames-gles
-c++ -std=c++20 -O2 -IRenderer/ABI/include -IRenderer Renderer/Tests/GLES.cpp \
+c++ -std=c++20 -O2 -IRenderer/ABI/include -IRenderer Renderer/Tests/GLES.cpp Renderer/HLSLParser/Translate.cpp \
   -L"$bin" -lMilkDropCore -lEGL -lGLESv2 -o build/gles-test
 EGL_PLATFORM=surfaceless LD_LIBRARY_PATH="$bin:${LD_LIBRARY_PATH:-}" \
   MUSICSYNC_TEST_FRAMES="$PWD/build/frames-gles" build/gles-test
@@ -53,5 +54,20 @@ adb -s "$serial" pull "$base/frames" build/frames-android
 To compare two runs, copy the frame folders to one machine and run
 `swift Renderer/Tests/CompareFrames.swift build/frames-d3d build/frames-android`.
 The report excludes alpha and measures channel differences on a scale of 0–255. Signed bias is reference minus candidate. Small differences can compound across many frames of feedback. The comparison is diagnostic and does not establish pixel equivalence with Metal.
+
+The capture programs (`Tests/CorpusGLES.cpp`, `Tests/Direct3D.cpp` and the original's `Tests/MilkDropOriginal.cpp`) read these variables:
+
+| Variable | Effect |
+| --- | --- |
+| `MILKDROP_EXACT=1` | GLES only: the shaders calculate like the reference GPU, so each GPU gives the picture of the original. An app calls `gles::fixed::use(true)` before it makes the engine. |
+| `MILKDROP_SIZE=1024x768` | The size of the pictures, in place of 256×192. |
+| `MILKDROP_BENCH=1920x1080x300` | Measures the time of 300 frames after 60 frames of warm-up. It saves no pictures. A fourth number, as in `640x360x60x20`, is the count of frames for one wait for the GPU. Use it on a phone. |
+| `MILKDROP_PROGRAMS=folder` | GLES only: keeps the linked programs in this folder. An app calls `gles::programs::use(folder)` before it makes the engine. |
+| `MILKDROP_AUDIO_U8=file` | Mono 8-bit PCM in place of the synthetic audio. |
+| `MILKDROP_ORIGINAL_SHADERS=file` | `OriginalShaders.bin`, where the library does not find it (Android). |
+
+For the incremental six-backend corpus comparison, including the original MilkDrop 2 renderer, see [Corpus parity](PARITY.md).
+
+`Tests/Scene.cpp` draws each preset once with the local engine and once from encoded frames, then compares the pixels. Build the library with `-Xswiftc -DPROJECTOR_GRID` outside Android. Arguments: part, parts, presets, frames. It gives each texture a picture. A sender does not know which textures the projector lacks, so a preset without its texture can look different there: the original gives other constants to such a shader.
 
 For the network path, `Tests/ProjectorHost` starts a loopback-only Windows sender with a temporary identity, synthetic PCM and controlled mode changes. Use `adb forward tcp:8687 tcp:8687` on an isolated receiver. Compare the displayed codes, approve the computer on Android and enter the code in the fixture. Forget the temporary computer on Android after the run.
