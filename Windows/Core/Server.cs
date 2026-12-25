@@ -155,7 +155,7 @@ public sealed class Server
         http.GetByteArrayAsync(Url("getCoverArt",("id",id),("size","512")),token);
 
     public async Task Download(Song song, string path, CancellationToken token = default, Uri? playbackStream = null,long? maximumBytes = null,
-        Action<long,long?>? progress = null)
+        Action<long,long?>? progress = null,Func<ReadOnlyMemory<byte>,Task>? received = null)
     {
         using var response = await http.GetAsync(playbackStream ?? Url("download", ("id", song.Id)), HttpCompletionOption.ResponseHeadersRead,token);
         response.EnsureSuccessStatusCode();
@@ -166,7 +166,7 @@ public sealed class Server
         {
             await using (var stream = File.Create(tmp))
             {
-                if (maximumBytes != null || progress != null)
+                if (maximumBytes != null || progress != null || received != null)
                 {
                     long? total = response.Content.Headers.ContentLength;
                     if (total > maximumBytes) throw new InvalidDataException("Audio is too large for analysis.");
@@ -178,6 +178,7 @@ public sealed class Server
                         if (stream.Length + size > maximumBytes) throw new InvalidDataException("Audio is too large for analysis.");
                         await stream.WriteAsync(block.AsMemory(0,size),token);
                         progress?.Invoke(stream.Length,total);
+                        if (received != null) await received(block.AsMemory(0,size));
                     }
                 }
                 else await response.Content.CopyToAsync(stream,token);

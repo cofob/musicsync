@@ -122,9 +122,18 @@ sealed partial class MainWindow
         var token = loading.Token;
         try
         {
-            status.Text = "Decoding " + song.Title;
-            var deck = await DecodeSong(song,file,token);
-            if (token.IsCancellationRequested) return;
+            status.Text = "Loading " + song.Title;
+            var deck = DecodeSong(song,file,token);
+            double Target() => switching ? player.PlaybackSession.Position.TotalSeconds : resume;
+            // Windows playback goes on during a switch, so its position can move past the decoded part.
+            double from;
+            do
+            {
+                from = Target();
+                await deck.Buffered(from+1,token);
+                if (token.IsCancellationRequested) return;
+            }
+            while (switching && !deck.Completed.IsCompleted && Target() > from+.5);
             mixer = new Mixer(deck) { Speed = playbackSpeed, Volume = (float)player.Volume, Displays = projectors.Select(l => l.Display).ToArray(),
                 ProjectorOnly = display != null && displayOutput == 2 };
             ApplyEqualizer();
@@ -140,7 +149,12 @@ sealed partial class MainWindow
             output.PlaybackStopped += (_, e) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (token.IsCancellationRequested) return;
-                if (e.Exception == null) FinishTrack();
+                if (e.Exception == null && mixer?.Active is { Failure: { } lost } cut)
+                {
+                    resume = cut.Time;
+                    PlayDirectly(queue[position],lost);
+                }
+                else if (e.Exception == null) FinishTrack();
                 else { StopMixer(); status.Text = "Output error: " + e.Exception.Message; }
             });
             mixer.Advanced += () => DispatcherQueue.TryEnqueue(() =>
@@ -160,8 +174,7 @@ sealed partial class MainWindow
             });
             bool start = !switching || player.PlaybackSession.PlaybackState is
                 Windows.Media.Playback.MediaPlaybackState.Playing or Windows.Media.Playback.MediaPlaybackState.Buffering;
-            double offset = switching ? player.PlaybackSession.Position.TotalSeconds : resume;
-            mixer.Position = offset;
+            mixer.Position = Target();
             if (start) PlayMixer();
             if (switching) { player.Pause(); player.Source = null; }
             resume = 0;
@@ -171,13 +184,21 @@ sealed partial class MainWindow
         catch (Exception e)
         {
             if (token.IsCancellationRequested) return;
+            if (!switching) { PlayDirectly(song,e); return; }
             StopMixer();
             status.Text = "Using Windows playback · " + e.Message;
-            if (switching) return;
-            if (song is DeviceSong && !File.Exists(file)) { status.Text = "Reconnect the iPod to play "+song.Title+"."; return; }
-            player.Source = Windows.Media.Core.MediaSource.CreateFromUri(File.Exists(file) ? new Uri(file) : PlaybackStream(song));
-            player.Play();
         }
+    }
+
+    // Goes on from the resume position without the mixer.
+    void PlayDirectly(Song song,Exception reason)
+    {
+        StopMixer();
+        var file = SongFile(song);
+        if (song is DeviceSong && !File.Exists(file)) { status.Text = "Reconnect the iPod to play "+song.Title+"."; return; }
+        status.Text = "Using Windows playback · " + reason.Message;
+        player.Source = Windows.Media.Core.MediaSource.CreateFromUri(File.Exists(file) ? new Uri(file) : PlaybackStream(song));
+        player.Play();
     }
 
     int preloadVersion;
@@ -206,7 +227,12 @@ sealed partial class MainWindow
         if (!File.Exists(file) && display == null && !streamMixer) return;
         try
         {
-            var deck = await DecodeSong(to,file,token);
+            // The transition needs the exact end of this song. The connection is free for the next one then.
+            if (mixer is not { } playing) return;
+            await playing.Active.Completed.WaitAsync(token);
+            if (token.IsCancellationRequested || version != preloadVersion) return;
+            var deck = DecodeSong(to,file,token);
+            await deck.Completed.WaitAsync(token);
             if (token.IsCancellationRequested || version != preloadVersion) return;
             bool album = from.AlbumId != "" && from.AlbumId == to.AlbumId && to.Track > from.Track;
             if (!album && mixMode == 3 && mixer is { } graph && library is { } db)

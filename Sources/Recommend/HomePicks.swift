@@ -21,27 +21,27 @@ public extension Catalog {
     /// seeds the order. Empty with fewer than four such albums.
     func discover(day: String, limit: Int = 20) -> [String] {
         var genres: [String: Double] = [:], artists: [String: Double] = [:]
-        for id in ids {
-            guard let t = tracks[id] else { continue }
-            let w = Double(min(plays(id), 50)) + (t.starred ? 3 : 0)
+        var totals: [String: Int] = [:]
+        for (t, plays) in zip(list, counts) {
+            if let album = t.albumId { totals[album, default: 0] += plays }
+            let w = Double(min(plays, 50)) + (t.starred ? 3 : 0)
             guard w > 0 else { continue }
             for genre in t.genres { genres[genre, default: 0] += w }
-            if !t.artist.isEmpty { artists[Track.key(t.artist), default: 0] += w }
+            if !t.artist.isEmpty { artists[t.artistKey, default: 0] += w }
         }
         let topGenre = genres.values.max() ?? 0, topArtist = artists.values.max() ?? 0
         guard topGenre > 0 || topArtist > 0 else { return [] }
         func taste(_ t: Track) -> Double {
             let genre = topGenre > 0 ? (t.genres.map { genres[$0] ?? 0 }.max() ?? 0) / topGenre : 0
-            return 0.5 * genre + (topArtist > 0 ? (artists[Track.key(t.artist)] ?? 0) / topArtist : 0)
+            return 0.5 * genre + (topArtist > 0 ? (artists[t.artistKey] ?? 0) / topArtist : 0)
         }
-        let totals = byAlbum.mapValues { $0.reduce(0) { $0 + plays($1) } }
+        let left = Set((Array(feedback.rejected) + recentPlays.keys).compactMap { tracks[$0]?.albumId })
         let rare = max(1, Self.quantile(Array(totals.values), 0.25))
         let candidates: [(album: String, artist: String, taste: Double)] = byAlbum.keys.sorted().compactMap { album in
-            let songs = byAlbum[album] ?? []
-            guard let t = songs.first.flatMap({ tracks[$0] }), totals[album] ?? 0 <= rare,
-                  !songs.contains(where: { feedback.rejected.contains($0) || recentPlays[$0] != nil }) else { return nil }
+            guard totals[album] ?? 0 <= rare, !left.contains(album), let t = byAlbum[album]?.first.flatMap({ tracks[$0] })
+            else { return nil }
             let w = taste(t)
-            return w > 0 ? (album, Track.key(t.artist), w) : nil
+            return w > 0 ? (album, t.artistKey, w) : nil
         }
         var rng = SeededRandom("\(day)|discover"), perArtist: [String: Int] = [:], out: [String] = []
         for c in rng.weightedShuffle(candidates, weight: \.taste) where out.count < limit {

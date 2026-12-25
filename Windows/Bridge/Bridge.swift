@@ -20,7 +20,7 @@ private struct WebRequest: Decodable {
 
 private struct Song: Decodable {
     let id, title, artist, album, albumId, genre: String
-    let albumArtist, created, lastPlayed: String?
+    let albumArtist: String?
     let disc: Int?
     let duration, track, year, rating, plays: Int
     let favorite: Bool
@@ -204,7 +204,7 @@ private struct Suggestions: Decodable {
     let salt: String
 }
 
-private func recommendations(_ request: Request) -> Result {
+private func recommendations(_ request: Request, _ index: TrackIndex) -> Result {
     let history = (request.history ?? []).map {
         PlayEvent(songId: $0.id, startedAt: Date(timeIntervalSince1970: $0.time), played: $0.seconds, duration: $0.duration,
                   source: $0.source.flatMap(PlaySource.init(rawValue:)) ?? .other)
@@ -216,25 +216,7 @@ private func recommendations(_ request: Request) -> Result {
                          completion: lengths.isEmpty ? 1 : lengths.reduce(0, +) / Double(lengths.count))
     }
     let context = request.suggestions
-    let seconds = ISO8601DateFormatter()
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    var dates = [String: Date]()
-    func date(_ string: String?) -> Date? {
-        guard let string, !string.isEmpty else { return nil }
-        if let date = dates[string] { return date }
-        let date = (string.contains(".") ? fractional : seconds).date(from: string)
-        dates[string] = date
-        return date
-    }
-    let tracks = request.songs.map {
-        Recommend.Track(id: $0.id, title: $0.title, artist: $0.artist, albumArtist: $0.albumArtist,
-                        albumId: $0.albumId.isEmpty ? nil : $0.albumId, genre: $0.genre,
-                        year: $0.year > 0 ? $0.year : nil, duration: $0.duration > 0 ? $0.duration : nil,
-                        starred: $0.favorite, rating: $0.rating, serverPlays: $0.plays,
-                        created: date($0.created), lastPlayed: date($0.lastPlayed))
-    }
-    let catalog = Catalog(tracks: tracks, playlists: context?.playlists ?? [], history: history, stats: stats,
+    let catalog = Catalog(index: index, playlists: context?.playlists ?? [], history: history, stats: stats,
                           similar: context?.similar ?? [:], dislikes: context?.dislikes ?? [])
     if request.action == "stats" {
         let stats = history.isEmpty ? ListeningStats(serverPlays: Array(catalog.tracks.values)) :
@@ -307,8 +289,6 @@ private func execute(_ request: Request) throws -> Result {
     case "page": return Result(database: Data(RemotePage.html.utf8))
     case "manifest": return Result(database: Data(RemotePage.manifest.utf8))
     case "silence": return Result(database: RemoteAudio.silence)
-    case "mixes", "radio", "stats", "continue":
-        return recommendations(request)
     case "deviceArtwork":
         guard let data = request.database else { return Result(error: "Missing artwork database") }
         let formats = ArtworkFormat.classic.sorted { $0.width > $1.width }
@@ -438,7 +418,38 @@ private func execute(_ request: Request) throws -> Result {
 public func requestV1(_ input: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     let result: Result
     do {
-        result = try execute(JSONDecoder().decode(Request.self, from: Data(String(cString: input).utf8)))
+        result = try execute(JSONDecoder().decode(Request.self, from: Data(bytes: input, count: strlen(input))))
+    } catch {
+        result = Result(error: String(describing: error))
+    }
+    return encode(result)
+}
+
+private final class OpenLibrary: Sendable {
+    let index: TrackIndex
+    init(_ index: TrackIndex) { self.index = index }
+}
+
+// The library comes as a table (`TrackTable`), because JSON takes seconds for a large one. It stays
+// indexed for any number of recommendation requests, until the caller closes it.
+@c(ms_library_open_v1)
+public func openLibraryV1(_ table: UnsafePointer<UInt8>, _ count: Int32) -> UnsafeMutableRawPointer? {
+    let index = TrackIndex(TrackTable.read(UnsafeBufferPointer(start: table, count: Int(count))))
+    return Unmanaged.passRetained(OpenLibrary(index)).toOpaque()
+}
+
+@c(ms_library_close_v1)
+public func closeLibraryV1(_ library: UnsafeMutableRawPointer) {
+    Unmanaged<OpenLibrary>.fromOpaque(library).release()
+}
+
+@c(ms_recommend_v1)
+public func recommendV1(_ library: UnsafeMutableRawPointer, _ input: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    let index = Unmanaged<OpenLibrary>.fromOpaque(library).takeUnretainedValue().index
+    let result: Result
+    do {
+        let request = try JSONDecoder().decode(Request.self, from: Data(bytes: input, count: strlen(input)))
+        result = recommendations(request, index)
     } catch {
         result = Result(error: String(describing: error))
     }

@@ -1,5 +1,38 @@
 import Foundation
 
+/// The songs of a library, indexed. It depends only on the library, so it can be kept for the next catalogs.
+public struct TrackIndex: Sendable {
+    let tracks: [String: Track]
+    let ids: [String]
+    /// The songs in the order of `ids`.
+    let list: [Track]
+    let byArtist: [String: [String]]
+    let byAlbum: [String: [String]]
+    let byGenre: [String: [String]]
+    let genreNames: [String: String]
+
+    public init(_ songs: [Track]) {
+        var tracks: [String: Track] = [:]
+        tracks.reserveCapacity(songs.count)
+        for track in songs { tracks[track.id] = track }
+        self.tracks = tracks
+        list = tracks.values.sorted { $0.id < $1.id }
+        ids = list.map(\.id)
+        var byArtist: [String: [String]] = [:], byAlbum: [String: [String]] = [:], byGenre: [String: [String]] = [:]
+        var spellings: [String: Int] = [:]
+        for t in list {
+            for key in t.artistKeys { byArtist[key, default: []].append(t.id) }
+            if let album = t.albumId { byAlbum[album, default: []].append(t.id) }
+            for genre in t.genres { byGenre[genre, default: []].append(t.id) }
+            for name in t.genreNames { spellings[name, default: 0] += 1 }
+        }
+        genreNames = GenreName.displayNames(spellings)
+        self.byArtist = byArtist
+        self.byAlbum = byAlbum
+        self.byGenre = byGenre
+    }
+}
+
 /// Everything the recommender knows (library, playlists, local history, server hints), indexed for quick lookups.
 /// Build it off the main thread. Results depend only on the inputs and the random seed.
 public struct Catalog: Sendable {
@@ -12,6 +45,10 @@ public struct Catalog: Sendable {
     public let tracks: [String: Track]
     /// Track ids in a fixed order, so no result depends on dictionary order.
     let ids: [String]
+    /// The songs in the order of `ids`, and the plays of each (`plays`). Passes over the whole library use them
+    /// instead of a dictionary lookup per song.
+    let list: [Track]
+    let counts: [Int]
     let stats: [String: SongStats]
     let now: Date
     let byArtist: [String: [String]]
@@ -40,27 +77,25 @@ public struct Catalog: Sendable {
 
     /// `playlists`: song ids of each playlist. `similar`: server similar songs by song id.
     /// `dislikes`: songs marked "Not for Me". `calendar` gives the part of the day and the weekend.
-    public init(tracks list: [Track], playlists: [[String]] = [], history: [PlayEvent] = [], stats: [String: SongStats] = [:],
+    public init(tracks: [Track], playlists: [[String]] = [], history: [PlayEvent] = [], stats: [String: SongStats] = [:],
                 similar: [String: [String]] = [:], dislikes: Set<String> = [], now: Date = Date(), calendar: Calendar = .current) {
-        var tracks: [String: Track] = [:]
-        for track in list { tracks[track.id] = track }
+        self.init(index: TrackIndex(tracks), playlists: playlists, history: history, stats: stats, similar: similar,
+                  dislikes: dislikes, now: now, calendar: calendar)
+    }
+
+    public init(index: TrackIndex, playlists: [[String]] = [], history: [PlayEvent] = [], stats: [String: SongStats] = [:],
+                similar: [String: [String]] = [:], dislikes: Set<String> = [], now: Date = Date(), calendar: Calendar = .current) {
+        let tracks = index.tracks
         self.tracks = tracks
-        ids = tracks.keys.sorted()
+        ids = index.ids
+        list = index.list
+        counts = stats.isEmpty ? list.map(\.serverPlays) : list.map { max($0.serverPlays, stats[$0.id]?.plays ?? 0) }
         self.stats = stats
         self.now = now
-        var byArtist: [String: [String]] = [:], byAlbum: [String: [String]] = [:], byGenre: [String: [String]] = [:]
-        var spellings: [String: Int] = [:]
-        for id in ids {
-            guard let t = tracks[id] else { continue }
-            for key in t.artistKeys { byArtist[key, default: []].append(id) }
-            if let album = t.albumId { byAlbum[album, default: []].append(id) }
-            for genre in t.genres { byGenre[genre, default: []].append(id) }
-            for name in t.genreNames { spellings[name, default: 0] += 1 }
-        }
-        genreNames = GenreName.displayNames(spellings)
-        self.byArtist = byArtist
-        self.byAlbum = byAlbum
-        self.byGenre = byGenre
+        genreNames = index.genreNames
+        byArtist = index.byArtist
+        byAlbum = index.byAlbum
+        byGenre = index.byGenre
         self.playlists = playlists.map { Group(members: $0.filter { tracks[$0] != nil }, weight: Self.weight(size: $0.count)) }
         let events = history.filter { tracks[$0.songId] != nil }.sorted { $0.startedAt < $1.startedAt }
         sessions = Self.sessions(events)
@@ -72,8 +107,8 @@ public struct Catalog: Sendable {
             .reduce(into: [:]) { $0[$1.songId, default: 0] += 1 }
         var seen = Set<String>()
         lastListened = events.reversed().filter(\.completed).map(\.songId).filter { seen.insert($0).inserted }
-        maxPlays = tracks.values.map { max($0.serverPlays, stats[$0.id]?.plays ?? 0) }.max() ?? 0
-        rarePlays = max(1, Self.quantile(tracks.values.map { max($0.serverPlays, stats[$0.id]?.plays ?? 0) }, 0.1))
+        maxPlays = counts.max() ?? 0
+        rarePlays = max(1, Self.quantile(counts, 0.1))
         justHeard = Set(events.filter { now.timeIntervalSince($0.startedAt) < 12 * 3600 }.map(\.songId))
         feedback = Feedback(events, tracks: tracks, dislikes: dislikes, now: now)
         context = ListeningContext(events, now: now, calendar: calendar)
@@ -131,7 +166,7 @@ public struct Catalog: Sendable {
         let plays = max(t.serverPlays, s?.plays ?? 0)
         if maxPlays > 0 { a += 0.3 * log1p(Double(plays)) / log1p(Double(maxPlays)) }
         if let s { a -= 0.5 * s.skipRatio + (s.plays > 0 ? 0.2 * (1 - s.completion) : 0) }
-        return a + 0.3 * feedback.song(id) + 0.15 * feedback.artist(Track.key(t.artist))
+        return a + 0.3 * feedback.song(id) + 0.15 * feedback.artist(t.artistKey)
     }
 
     /// Track-to-track similarity, about 0...2. Shared playlists and sessions weigh most.
@@ -185,6 +220,11 @@ public struct Catalog: Sendable {
     /// Local plays when known, else the server count.
     func plays(_ id: String) -> Int { max(tracks[id]?.serverPlays ?? 0, stats[id]?.plays ?? 0) }
 
+    /// The songs that pass, given each song and its plays, in the fixed order.
+    func songs(where test: (Track, Int) -> Bool) -> [String] {
+        list.indices.compactMap { test(list[$0], counts[$0]) ? ids[$0] : nil }
+    }
+
     /// Local last play, else the server hint.
     func lastPlayed(_ id: String) -> Date? { stats[id]?.lastPlayed ?? tracks[id]?.lastPlayed }
 
@@ -200,13 +240,14 @@ public struct Catalog: Sendable {
     }
 
     /// `ids` with the songs over the caps of a list of `size` (`Caps`) moved to the end, so they come only when
-    /// nothing else is left; `strict` leaves them out.
-    func capped(_ ids: [String], size: Int, strict: Bool = false) -> [String] {
+    /// nothing else is left; `strict` leaves them out. Only the first `limit` songs of the result are needed.
+    func capped(_ ids: some Sequence<String>, size: Int, limit: Int = .max, strict: Bool = false) -> [String] {
         var caps = Caps(self, size), within: [String] = [], over: [String] = []
         for id in ids {
+            if within.count == limit { return within }
             if caps.allows(id) { caps.add(id); within.append(id) } else { over.append(id) }
         }
-        return strict ? within : within + over
+        return strict ? within : Array((within + over).prefix(limit))
     }
 
     /// The first `limit` songs of `ids`, skipping ahead past songs that would break the spacing rule or, with a
@@ -240,12 +281,12 @@ struct Caps {
 
     func allows(_ id: String) -> Bool {
         guard let t = catalog.tracks[id] else { return true }
-        return artists[Track.key(t.artist), default: 0] < artistCap && t.albumId.map { albums[$0, default: 0] < albumCap } ?? true
+        return artists[t.artistKey, default: 0] < artistCap && t.albumId.map { albums[$0, default: 0] < albumCap } ?? true
     }
 
     mutating func add(_ id: String) {
         guard let t = catalog.tracks[id] else { return }
-        if !t.artist.isEmpty { artists[Track.key(t.artist), default: 0] += 1 }
+        if !t.artist.isEmpty { artists[t.artistKey, default: 0] += 1 }
         if let album = t.albumId { albums[album, default: 0] += 1 }
     }
 }

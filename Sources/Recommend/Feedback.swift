@@ -19,7 +19,7 @@ struct Feedback: Sendable {
         var songs: [String: Double] = [:], artists: [String: Double] = [:]
         func add(_ id: String, _ value: Double) {
             songs[id, default: 0] += value
-            if let artist = tracks[id].map({ Track.key($0.artist) }), !artist.isEmpty { artists[artist, default: 0] += value }
+            if let artist = tracks[id]?.artistKey, !artist.isEmpty { artists[artist, default: 0] += value }
         }
         for event in events {
             let decay = exp(-max(0, now.timeIntervalSince(event.startedAt)) / (30 * 86400))

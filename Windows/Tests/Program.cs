@@ -104,6 +104,7 @@ try
             !PresetPack.Files(packs,"Dancer").Any(), "Preset category extraction");
         Console.WriteLine("Passed MilkDrop preset pack fixture.");
     }
+    await PresetCacheTest.Run(root);
     var server = new Server("https://example.org/music/", "user & me", "secret", new HttpClient(new Stub()));
     var serverList = ServerPlaylist.Parse(System.Text.Json.Nodes.JsonNode.Parse("""{"id":"../../1","name":"Repeated songs","owner":"user & me","songCount":2}""")!);
     var listCache = new Library(root,server);
@@ -188,6 +189,17 @@ try
     var presets = Swift.Run("equalizer",[]).Equalizer!;
     Check(presets.Length > 10 && presets.All(p => p.Bands.Length == 10),"Shared equalizer presets");
     Check(Swift.Run("radio", songs, songs[0].Id).Groups!["Radio"][0] == songs[0].Id, "Radio");
+    var odd = songs[0] with { Id = "odd",Title = "Tab\tand\nline",Artist = "Björk 音楽",Created = "2026-01-02T03:04:05.678Z" };
+    Check(Swift.Run("radio",[odd,..songs],odd.Id).Groups!["Radio"][0] == odd.Id,"Separators and other scripts in song names");
+    // The library stays indexed on the Swift side, until one of its songs is another one.
+    long Plays(Song[] list) => Swift.Run("stats",list).Statistics!.Plays;
+    var counted = songs.ToArray();
+    var before = Plays(counted);
+    Check(Plays(counted.ToArray()) == before,"Statistics of the same library");
+    counted[^1] = counted[^1] with { Plays = counted[^1].Plays+5 };
+    Check(Plays(counted) == before+5 && Plays(songs.ToArray()) == before,"Statistics after one song changed");
+    Parallel.For(0,64,i => Check(Plays(i % 2 == 0 ? counted : songs.ToArray()) == before+(i % 2 == 0 ? 5 : 0),
+        "Two libraries at the same time"));
     Check(!Swift.Run("continue",songs,playlistKeys: [songs[0].Id]).Groups!["AutoPlay"].Contains(songs[0].Id), "AutoPlay excludes queue");
     Check(server.Stream(songs[0],"mp3",96).Query.Contains("maxBitRate=96") &&
         !server.Stream(songs[0],null,96).Query.Contains("maxBitRate"), "Metered stream quality");
@@ -328,6 +340,7 @@ try
     if (Environment.GetEnvironmentVariable("MUSICSYNC_TEST_AUDIO") is string audio)
     {
         var selection = new Song[] { new("test","Another song","Artist","Personal library",Duration:1,Cover:"test",AlbumArtist:"Host",Disc:2,Rating:4) };
+        await DeckTest.Run(root);
         var decoded = await Deck.Decode(audio,1,CancellationToken.None);
         var audioReport = await TrackAnalysis.FromFile(audio,CancellationToken.None);
         Check(audioReport?.Mood?.Valid == true && audioReport.Part(0) == 0,"Analyze decoded FFmpeg audio");

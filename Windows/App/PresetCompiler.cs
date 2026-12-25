@@ -10,11 +10,13 @@ sealed partial class MainWindow
     internal static class PresetCompiler
     {
         [DllImport("MusicSyncVisualizer",CharSet=CharSet.Unicode,ExactSpelling=true)]
-        static extern void ms_shader_cache(string path);
+        static extern void ms_shader_cache(string path,string installed);
         [DllImport("MusicSyncVisualizer")]
         internal static extern ulong ms_shader_hits();
 
         static string Folder => Path.Combine(Root,"Visualizer","Direct3D-ps5-v1");
+        // Files of the preset cache. The renderer only reads them.
+        static string Installed => Path.Combine(Root,"Visualizer","Direct3D-installed");
         static string Index => Path.Combine(Root,"Visualizer","Incompatible-v1.json");
         static readonly StringComparer comparer = StringComparer.OrdinalIgnoreCase;
         static Dictionary<string,string> incompatible = new(comparer);
@@ -32,10 +34,12 @@ sealed partial class MainWindow
             try
             {
                 Directory.CreateDirectory(Folder);
-                ms_shader_cache(Folder);
+                Directory.CreateDirectory(Installed);
+                ms_shader_cache(Folder,Installed);
                 _ = Task.Run(() =>
                 {
                     Trim(Folder,"*.dxbc",192L<<20);
+                    Trim(Installed,"*.dxbc",256L<<20);
                     Trim(Path.Combine(Root,"Visualizer","Previews"),"*.jpg",384L<<20);
                 });
             }
@@ -86,6 +90,27 @@ sealed partial class MainWindow
         }
 
         public static void Stop() => active?.Cancel();
+
+        // Presets with their shaders and pictures from the preset cache. Returns their measurements, or null when the cache cannot be
+        // reached or has nothing for this version. The app then downloads the pack and prepares it itself.
+        public static async Task<Dictionary<string,double[]>?> Fetch(string folder,string[] categories,IProgress<double> progress,CancellationToken cancel)
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+            var cache = new PresetCache(http);
+            var keys = new PresetPreview.Keys();
+            try
+            {
+                if (await cache.Read(cancel) is not { } catalog) return null;
+                return await cache.Install(catalog,categories,new(folder,Installed,Path.Combine(AppContext.BaseDirectory,"Presets"),
+                    file => PresetPreview.PicturePath(file,keys)),progress,cancel);
+            }
+            catch (Exception ex) when (!cancel.IsCancellationRequested &&
+                ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or JsonException)
+            {
+                Smoke.Trace("Preset cache unavailable · "+ex.Message);
+                return null;
+            }
+        }
 
         public static async Task Prepare(bool pictures,Action refresh)
         {

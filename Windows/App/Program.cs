@@ -276,7 +276,7 @@ sealed partial class MainWindow : Window
                 if (account.Length < 2) throw new InvalidDataException("Please enter your server and account.");
                 var cred = new PasswordVault().Retrieve("MusicSync:" + account[0],account[1]);
                 cred.RetrievePassword();
-                await Connect(new Server(account[0],account[1],cred.Password));
+                await Connect(new Server(account[0],account[1],cred.Password),open:false);
             }
             catch (Exception ex)
             {
@@ -285,7 +285,11 @@ sealed partial class MainWindow : Window
                 return;
             }
             if (Environment.GetCommandLineArgs().Contains("--server-settings")) OpenPreferences(SettingsPage.Server);
-            if (songs.Count == 0) await Refresh();
+            if (songs.Count == 0)
+            {
+                await Browse("Songs");
+                await Refresh();
+            }
             else if (prefs.RefreshOnLaunch) _ = Refresh();
             await Browse(LaunchPage);
             await OpenLink(Link(AppInstance.GetCurrent().GetActivatedEventArgs()));
@@ -340,7 +344,7 @@ sealed partial class MainWindow : Window
         finally { busy = false; }
     }
 
-    async Task Connect(Server next)
+    async Task Connect(Server next,bool open = true)
     {
         await StopMirror();
         await DisconnectRemote();
@@ -389,7 +393,7 @@ sealed partial class MainWindow : Window
         ConfigureHandoff();
         DownloadRules();
         preferences?.AccountChanged();
-        await Browse("Songs");
+        if (open) await Browse("Songs");
     }
 
 

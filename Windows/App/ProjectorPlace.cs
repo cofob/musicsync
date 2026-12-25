@@ -11,7 +11,7 @@ sealed partial class MainWindow
     ProjectorModel Model(ProjectorLink link)
     {
         models ??= ProjectorModel.Read(ModelPath);
-        string key = link.Display.Receiver.Length > 0 ? link.Display.Receiver : "new";
+        string key = (link.Display.Receiver.Length > 0 ? link.Display.Receiver : "new")+ModeKey;
         if (!models.TryGetValue(key,out var model)) models[key] = model = new();
         return model;
     }
@@ -51,14 +51,21 @@ sealed partial class MainWindow
         if (now-modelsSaved > 60000) SaveModels();
     }
 
-    string PlaceKey(ProjectorLink link) => $"{link.Saved?.Key}:{quality}:{projection.Priority}";
+    string PlaceKey(ProjectorLink link) => $"{link.Saved?.Key}:{quality}:{projection.Priority}"+ModeKey;
+    // The other engines have one profile.
+    int ProjectorRenderProfile => prefs.MilkDropCompat == 0 ? projection.RenderProfile : 0;
+    // The modes and profiles have other shaders, so a preset has another speed in each.
+    string ModeKey => prefs.MilkDropCompat switch { 1 => ":projectM", 2 => ":butterchurn",
+        _ => ProjectorRenderProfile switch { 1 => ":original", 2 => ":exact", _ => "" } };
+    // Computed frames have no place for the pictures of other engines, and their mesh is coarser than the original's.
+    bool CanComputeMode => prefs.MilkDropCompat == 0 && ProjectorRenderProfile == 0;
 
     void ChoosePlace(ProjectorLink link,PresetAsset? asset)
     {
         string? id = asset?.Id;
         long now = Environment.TickCount64;
         var (receiver,auto) = (link.Display,link.Auto);
-        bool compute = receiver.CanCompute, stream = receiver.CanStream;
+        bool compute = receiver.CanCompute && CanComputeMode, stream = receiver.CanStream;
         if (SamePicture)
         {
             // Only an old receiver without video draws for itself.
@@ -67,7 +74,7 @@ sealed partial class MainWindow
         }
         if (!projection.Auto)
         {
-            link.Place = projection.VideoWidth != 0 ? RenderPlace.Video : projection.Compute ? RenderPlace.Computer : RenderPlace.Projector;
+            link.Place = projection.VideoWidth != 0 ? RenderPlace.Video : projection.Compute && CanComputeMode ? RenderPlace.Computer : RenderPlace.Projector;
             link.Moves = false;
         }
         else

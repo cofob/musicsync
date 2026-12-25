@@ -57,13 +57,15 @@ sealed partial class MainWindow
         try
         {
             analysisStatus = "Analyzing "+song.Title+"…";
-            TrackAnalysis? report;
-            if (deck != null)
-                report = await Task.Run(() => AnalyzeDeck(key,deck),token);
-            else
+            var report = await Task.Run(() => TrackAnalysis.Read(key),token);
+            if (report == null)
             {
-                report = await Task.Run(() => TrackAnalysis.Read(key),token);
-                if (report == null)
+                if (deck != null)
+                {
+                    await deck.Completed.WaitAsync(token);
+                    report = await Task.Run(() => AnalyzeDeck(key,deck),token);
+                }
+                else
                 {
                     token.ThrowIfCancellationRequested();
                     string file = db.FileFor(song);

@@ -19,18 +19,30 @@ public struct Track: Sendable, Hashable, Identifiable {
     public let created: Date?
     /// Last play the server knows of (album level); a hint when there is no local history.
     public let lastPlayed: Date?
+    /// Lowercased artist; empty when unknown.
+    let artistKey: String
     /// Lowercased artist and album artist, for "same artist" checks.
     let artistKeys: Set<String>
 
     public init(id: String, title: String, artist: String?, albumArtist: String? = nil, albumId: String? = nil, genre: String? = nil,
                 year: Int? = nil, duration: Int? = nil, starred: Bool = false, rating: Int = 0, serverPlays: Int = 0,
                 created: Date? = nil, lastPlayed: Date? = nil) {
+        var names = NameCache()
+        self.init(id: id, title: title, artist: artist, albumArtist: albumArtist, albumId: albumId, genre: genre, year: year,
+                  duration: duration, starred: starred, rating: rating, serverPlays: serverPlays, created: created,
+                  lastPlayed: lastPlayed, names: &names)
+    }
+
+    /// Songs of one library share most genre tags and artists; `names` keeps their keys from song to song.
+    public init(id: String, title: String, artist: String?, albumArtist: String?, albumId: String?, genre: String?, year: Int?,
+                duration: Int?, starred: Bool, rating: Int, serverPlays: Int, created: Date?, lastPlayed: Date?, names: inout NameCache) {
         self.id = id
         self.title = title
         self.artist = artist ?? ""
         self.albumId = albumId
-        genreNames = GenreName.split(genre)
-        genres = genreNames.map(GenreName.key)
+        let tags = names.genres(genre ?? "")
+        genreNames = tags.names
+        genres = tags.keys
         self.year = year
         self.duration = duration
         self.starred = starred
@@ -38,10 +50,34 @@ public struct Track: Sendable, Hashable, Identifiable {
         self.serverPlays = serverPlays
         self.created = created
         self.lastPlayed = lastPlayed
-        artistKeys = Set([artist, albumArtist].compactMap { $0.map(Self.key) }.filter { !$0.isEmpty })
+        artistKey = names.artist(artist ?? "")
+        artistKeys = Set([artistKey, names.artist(albumArtist ?? "")].filter { !$0.isEmpty })
     }
 
     static func key(_ text: String) -> String { text.trimmingCharacters(in: .whitespaces).lowercased() }
+}
+
+/// The keys of genre tags and artist names already seen.
+public struct NameCache {
+    private var tags: [String: (names: [String], keys: [String])] = [:]
+    private var artists: [String: String] = [:]
+
+    public init() {}
+
+    mutating func genres(_ tag: String) -> (names: [String], keys: [String]) {
+        if let known = tags[tag] { return known }
+        let names = GenreName.split(tag)
+        let result = (names, names.map(GenreName.key))
+        tags[tag] = result
+        return result
+    }
+
+    mutating func artist(_ name: String) -> String {
+        if let known = artists[name] { return known }
+        let key = Track.key(name)
+        artists[name] = key
+        return key
+    }
 }
 
 /// What started a play; plays the app chose itself (mixes, radio) say less about taste.

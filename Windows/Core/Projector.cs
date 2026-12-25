@@ -65,15 +65,17 @@ public record ProjectorState(bool Playing = false, string Caption = "", string M
     int Profile = -1, bool Audio = false, [property:System.Text.Json.Serialization.JsonIgnore] PresetAsset? Asset = null,
     int Idle = 60, bool Awake = true, bool Limit = true, double Blend = 1.5, bool Peaks = true,
     bool Segmented = true, double Falloff = 1.6, double CaptionSeconds = 4, int Palette = 0, double Volume = 1, int VideoWidth = 0, int Scene = 0,
-    int Effect = 60, int Floor = 0, bool Moves = false, int Line = -1, int Start = -1, bool Wrap = false,
+    int Effect = 60, int Floor = 0, bool Moves = false, int Line = -1, int Start = -1, bool Wrap = false, int Compat = 0, int RenderProfile = 0,
     [property:System.Text.Json.Serialization.JsonIgnore] PresetAsset? Held = null,
     [property:System.Text.Json.Serialization.JsonIgnore] TitleFont? Font = null, string Title = "")
 {
-    // Start: the quality level that the prediction gives for this preset, or -1.
+    // Compat: the engine whose pictures presets give, see UserPreferences.CompatModes. RenderProfile: see ProjectorPreferences. Start: the quality level that the prediction gives for this preset, or -1.
     // Wrap: break a long caption into lines. Line: the lyric line of the caption, because two lines can have the same text. Floor: the lowest automatic resolution. Moves: another place can draw a preset that is too slow for the receiver.
     // Held: the preset that the receiver keeps on screen until the video of the next one is ready.
     // Font: null is the receiver's own font. Any other one comes as a picture of the text with the identifier Title.
     public string Type => "state";
+    /// For receivers that do not know RenderProfile.
+    public bool Exact => RenderProfile == ProjectorPreferences.ExactProfile;
     public string Id => Mode == "milkdrop" ? Asset?.Id ?? "" : "";
 }
 

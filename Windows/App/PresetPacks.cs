@@ -189,7 +189,7 @@ sealed partial class MainWindow
                 }),duration);
             Section("MilkDrop",
                 Options("Compatibility",UserPreferences.CompatModes,Prefs.MilkDropCompat,host.ChangeCompat,
-                    "projectM and Butterchurn currently look the same as MilkDrop Original."),
+                    "projectM shows presets as projectM 4 does, and Butterchurn as they look in a browser."),
                 Setting("Reduce flashing",reduce,"Skip unchecked presets and ones that flash during the test clip. Results can vary with the music."),
                 Inset(new StackPanel { Spacing = 6, Children = { report,processing } }),
                 Setting("Include broken presets",broken,"Show presets with damaged code, missing shaders or images, or an empty picture."),
@@ -296,7 +296,7 @@ sealed partial class MainWindow
         {
             var folder = MilkDrop.Packs;
             var panel = new StackPanel { Spacing = 5 };
-            var note = Paragraph("Download categories from Cream of the Crop on GitHub. Installed presets join rotation immediately.");
+            var note = Paragraph("Download categories of the Cream of the Crop collection, with compiled shaders and previews. Installed presets join rotation immediately.");
             var selected = new HashSet<string>();
             var cancel = Button("Cancel",() => {});
             var buttons = Row();
@@ -348,18 +348,25 @@ sealed partial class MainWindow
                 if (selected.Count == 0) return;
                 if (Prefs.PresetAccess == ServiceRule.Deny)
                     throw new InvalidOperationException("Preset downloads are disabled in Advanced settings.");
-                if (Prefs.PresetAccess == ServiceRule.Ask && !await Confirm("Download presets from GitHub?",
-                    "Connect to codeload.github.com to download the Cream of the Crop archive and install the selected categories.","Download")) return;
+                if (Prefs.PresetAccess == ServiceRule.Ask && !await Confirm("Download presets?",
+                    "Connect to musicsync-cache.cfb.wtf to download the selected categories. If it is unavailable, the app downloads the Cream of the Crop archive from codeload.github.com.","Download")) return;
                 var categories = selected.ToArray();
                 cancel.Visibility = Visibility.Visible;
                 panel.IsHitTestVisible = false;
-                note.Text = "Reading archive from GitHub…";
+                note.Text = "Reading the preset cache…";
                 using var token = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 active = token;
                 var progress = new Progress<int>(n => { if (!disposed && active == token) note.Text = $"Read {n:N0} presets"; });
                 try
                 {
-                    await Task.Run(() => PresetPack.Download(folder,categories,progress,token.Token));
+                    var share = new Progress<double>(part => { if (!disposed && active == token) note.Text = $"Downloading  ·  {part:P0}"; });
+                    var measures = await Task.Run(() => PresetCompiler.Fetch(folder,categories,share,token.Token));
+                    if (measures != null) await PresetCatalog.Add(measures);
+                    else
+                    {
+                        if (!disposed) note.Text = "Reading archive from GitHub…";
+                        await Task.Run(() => PresetPack.Download(folder,categories,progress,token.Token));
+                    }
                     host.presetFiles = null;
                     if (disposed) return;
                     refresh();

@@ -86,11 +86,12 @@ static class ProjectorTest
             throw new Exception("Texture filtering or digest failed");
         if (PresetAsset.Load(preset,textures.FullName,_ => new byte[2097152]).Id != PresetAsset.Load(preset).Id)
             throw new Exception("Exceeded Android asset size budget");
-        server.State = new(true,"Björk","milkdrop",Audio:true,Asset:asset,CaptionSeconds:6.25,Palette:4);
+        server.State = new(true,"Björk","milkdrop",Audio:true,Asset:asset,CaptionSeconds:6.25,Palette:4,Compat:1,RenderProfile:2);
         server.Start("127.0.0.1",port:((IPEndPoint)listener.LocalEndpoint).Port);
         using var socket = await Accept(true);
         var state = await Message(socket,"state");
-        if (state["captionSeconds"]?.GetValue<double>() != 6.25 || state.Num("palette") != 4) throw new Exception("Caption timing or palette lost");
+        if (state["captionSeconds"]?.GetValue<double>() != 6.25 || state.Num("palette") != 4 || state.Num("compat") != 1 ||
+            state.Num("renderProfile") != 2 || state["exact"]?.GetValue<bool>() != true || new ProjectorState(RenderProfile:1).Exact) throw new Exception("Caption timing, palette, mode or render profile lost");
         var performance = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         server.PresetPerformance += report => performance.TrySetResult(report.Id == asset.Id && report.Heavy);
         await Send(socket,new { type = "performance",id = "stale",heavy = true });

@@ -13,3 +13,6 @@ add_library(MusicSyncVisualizer SHARED Visualizer.cpp PlaybackTap.cpp Preview.cp
 target_link_libraries(MusicSyncVisualizer PRIVATE Renderer user32 mmdevapi)
 add_executable(RendererTests EXCLUDE_FROM_ALL ../../Renderer/Tests/Direct3D.cpp ${TRANSLATOR})
 target_link_libraries(RendererTests PRIVATE Renderer)
+# The Direct3D shaders of the preset cache, see scripts/preset-cache-windows.ps1
+add_executable(PresetShaders EXCLUDE_FROM_ALL PresetShaders.cpp ${TRANSLATOR})
+target_link_libraries(PresetShaders PRIVATE Renderer)

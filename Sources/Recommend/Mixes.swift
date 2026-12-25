@@ -40,7 +40,7 @@ public extension Catalog {
         var rng = SeededRandom("\(day)|because")
         var albums = Set<String>()
         let recentSeeds = lastListened.filter { id in !feedback.rejected.contains(id) && tracks[id]?.albumId.map { albums.insert($0).inserted } ?? true }
-        let favorites = rng.weightedShuffle(ids.filter { tracks[$0]?.starred == true || plays($0) > 0 }) { affinity($0) + 0.6 }
+        let favorites = rng.weightedShuffle(songs { $0.starred || $1 > 0 }) { affinity($0) + 0.6 }
         let seeds = (recentSeeds.isEmpty ? favorites : recentSeeds).prefix(shelves)
         return seeds.compactMap { id in
             guard let t = tracks[id] else { return nil }
@@ -52,25 +52,29 @@ public extension Catalog {
 
     // MARK: Generators
 
-    private func loved(_ id: String) -> Bool { (tracks[id]?.starred ?? false) || (tracks[id]?.rating ?? 0) >= 4 }
+    private func loved(_ t: Track) -> Bool { t.starred || t.rating >= 4 }
+    private func loved(_ id: String) -> Bool { tracks[id].map(loved) ?? false }
 
     /// Leaves out rejected songs, puts the ones heard in the last hours last, and keeps the spacing and the artist and
     /// album caps: a shorter mix is better than one artist filling it or two songs of an album in a row, but too few
     /// songs for a mix take the caps loosely.
     private func finish(_ ids: [String], _ size: Int) -> [String] {
-        let kept = ids.filter { !feedback.rejected.contains($0) }
-        let ordered = kept.filter { !justHeard.contains($0) } + kept.filter(justHeard.contains)
-        let strict = spaced(capped(ordered, size: size, strict: true), limit: size)
+        func part(_ heard: Bool) -> some Sequence<String> {
+            ids.lazy.filter { justHeard.contains($0) == heard && !feedback.rejected.contains($0) }
+        }
+        let ordered = [part(false), part(true)].joined()
+        // `spaced` looks at three times as many songs as it returns.
+        let strict = spaced(capped(ordered, size: size, limit: size * 3, strict: true), limit: size)
         // The songs before the first one that breaks the spacing (forced in at the end when few are left).
         let spacedWell = strict.indices.first { !fits(strict[$0], after: Array(strict[..<$0])) }.map { Array(strict[..<$0]) } ?? strict
-        return spacedWell.count >= Self.minimumMix ? spacedWell : spaced(capped(ordered, size: size), limit: size)
+        return spacedWell.count >= Self.minimumMix ? spacedWell : spaced(capped(ordered, size: size, limit: size * 3), limit: size)
     }
 
     private func favorites(_ size: Int, _ rng: SeededRandom) -> [String] {
         var rng = rng
-        var pool = ids.filter(loved)
+        var pool = songs { t, _ in loved(t) }
         if pool.count < Self.minimumMix {
-            pool += ids.filter { !loved($0) && plays($0) > 0 }.sorted { (plays($0), $1) > (plays($1), $0) }.prefix(size * 2)
+            pool += songs { !loved($0) && $1 > 0 }.sorted { (plays($0), $1) > (plays($1), $0) }.prefix(size * 2)
         }
         return finish(rng.weightedShuffle(pool) { affinity($0) + 0.6 }, size)
     }
@@ -78,17 +82,18 @@ public extension Catalog {
     private func heavyRotation(_ size: Int, _ rng: SeededRandom) -> [String] {
         var rng = rng
         let count: (String) -> Int = recentPlays.isEmpty ? { tracks[$0]?.serverPlays ?? 0 } : { recentPlays[$0] ?? 0 }
-        let played = ids.filter { count($0) > 0 && !(stats[$0].map { $0.skipRatio > 0.5 } ?? false) }
-        let top = capped(played.sorted { (count($0), $1) > (count($1), $0) }, size: size).prefix(size * 2)
-        return finish(rng.weightedShuffle(Array(top)) { Double(count($0)) }, size)
+        let candidates = recentPlays.isEmpty ? songs { t, _ in t.serverPlays > 0 } : Array(recentPlays.keys)
+        let played = candidates.filter { !(stats[$0].map { $0.skipRatio > 0.5 } ?? false) }
+        let top = capped(played.sorted { (count($0), $1) > (count($1), $0) }, size: size, limit: size * 2)
+        return finish(rng.weightedShuffle(top) { Double(count($0)) }, size)
     }
 
     private func rediscover(_ size: Int, _ rng: SeededRandom) -> [String] {
         var rng = rng
         let cutoff = now.addingTimeInterval(-60 * 86400)
-        let busy = ids.map(plays).sorted().dropFirst(ids.count * 3 / 4).first ?? 0
-        let pool = ids.filter { id in
-            (loved(id) || (busy > 0 && plays(id) >= busy)) && !recent.contains(id) && (lastPlayed(id).map { $0 < cutoff } ?? true)
+        let busy = counts.sorted().dropFirst(ids.count * 3 / 4).first ?? 0
+        let pool = songs { t, plays in
+            (loved(t) || (busy > 0 && plays >= busy)) && !recent.contains(t.id) && (lastPlayed(t.id).map { $0 < cutoff } ?? true)
         }
         return finish(rng.weightedShuffle(pool) { id in
             let days = lastPlayed(id).map { now.timeIntervalSince($0) / 86400 } ?? 365
@@ -97,27 +102,28 @@ public extension Catalog {
     }
 
     private func fresh(_ size: Int) -> [String] {
-        let pool = ids.filter { plays($0) == 0 && tracks[$0]?.created != nil }
-        return finish(pool.sorted { (tracks[$0]?.created ?? .distantPast, $1) > (tracks[$1]?.created ?? .distantPast, $0) }, size)
+        // `ids` are sorted, so the position decides between songs added at the same time.
+        let pool = list.indices.compactMap { i in counts[i] == 0 ? list[i].created.map { (added: $0, position: i) } : nil }
+        return finish(pool.sorted { ($0.added, $1.position) > ($1.added, $0.position) }.map { ids[$0.position] }, size)
     }
 
     private func deepCuts(_ size: Int, _ rng: SeededRandom) -> [String] {
         var rng = rng
         var byArtist: [String: Int] = [:]
-        for id in ids { if let t = tracks[id], !t.artist.isEmpty { byArtist[Track.key(t.artist), default: 0] += plays(id) } }
+        for (t, plays) in zip(list, counts) where plays > 0 && !t.artist.isEmpty { byArtist[t.artistKey, default: 0] += plays }
         let top = byArtist.filter { $0.value > 0 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10).map(\.key)
         let rank = Dictionary(uniqueKeysWithValues: top.enumerated().map { ($1, $0) })
-        let pool = ids.filter { id in plays(id) == 0 && !loved(id) && rank[tracks[id].map { Track.key($0.artist) } ?? ""] != nil }
-        return finish(rng.weightedShuffle(pool) { id in 1 / Double(1 + (rank[tracks[id].map { Track.key($0.artist) } ?? ""] ?? 10)) }, size)
+        let pool = songs { $1 == 0 && !loved($0) && rank[$0.artistKey] != nil }
+        return finish(rng.weightedShuffle(pool) { id in 1 / Double(1 + (rank[tracks[id]?.artistKey ?? ""] ?? 10)) }, size)
     }
 
     /// One mix per favorite genre (up to four): about 60% known songs, 40% songs not played yet.
     private func dailyMixes(_ size: Int, _ rng: SeededRandom) -> [Mix] {
         var rng = rng
         var weight: [String: Double] = [:]
-        for id in ids {
-            guard let t = tracks[id] else { continue }
-            let w = Double(plays(id)) + (t.starred ? 3 : 0) + Double(t.rating)
+        for (t, plays) in zip(list, counts) {
+            let w = Double(plays) + (t.starred ? 3 : 0) + Double(t.rating)
+            guard w > 0 else { continue }
             for genre in t.genres { weight[genre, default: 0] += w }
         }
         var chosen: [Set<String>] = []
@@ -126,12 +132,12 @@ public extension Catalog {
             let members = byGenre[genre] ?? []
             let set = Set(members)
             // A genre mostly inside an earlier one (e.g. "alt rock" inside "rock") would repeat that mix.
-            guard members.count >= 20, !chosen.contains(where: { Double($0.intersection(set).count) > 0.7 * Double(set.count) }) else { continue }
+            guard members.count >= 20, !chosen.contains(where: { Double(set.count(where: $0.contains)) > 0.7 * Double(set.count) }) else { continue }
             chosen.append(set)
             // Capped first, so the spare songs taken below do not come mostly from one artist.
-            let known = capped(rng.weightedShuffle(members.filter { plays($0) > 0 || loved($0) }) { affinity($0) + 0.6 }, size: size)
-            let new = capped(rng.weightedShuffle(members.filter { plays($0) == 0 && !loved($0) }) { _ in 1 }, size: size)
             let room = size * 2  // spare songs, so spacing can skip some
+            let known = capped(rng.weightedShuffle(members.filter { plays($0) > 0 || loved($0) }) { affinity($0) + 0.6 }, size: size, limit: room)
+            let new = capped(rng.weightedShuffle(members.filter { plays($0) == 0 && !loved($0) }) { _ in 1 }, size: size, limit: room)
             var list = Array(known.prefix(room * 3 / 5))
             let usedKnown = list.count
             list += new.prefix(room - list.count)

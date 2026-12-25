@@ -11,17 +11,15 @@ sealed partial class MainWindow
     int displayOutput, modeIndex, quality, projectorPalette;
     static readonly string[] Modes = ["spectrum","scope","milkdrop"];
 
-    async Task<Deck> DecodeSong(Song song,string file,CancellationToken cancel)
+    // Decodes in the background. The deck can play before the whole track has arrived.
+    Deck DecodeSong(Song song,string file,CancellationToken cancel)
     {
-        if (File.Exists(file)) return await Task.Run(() => Deck.Decode(file,Gain(song),cancel),cancel);
+        if (File.Exists(file)) return Deck.Open(file,song.Duration,Gain(song),cancel);
         if (song is DeviceSong) throw new IOException("Reconnect the iPod to play this track.");
         string temporary = Path.Combine(library!.Folder,Guid.NewGuid() + ".tmp");
-        try
-        {
-            await server!.Download(song,temporary,cancel,ConvertedStream(song));
-            return await Task.Run(() => Deck.Decode(temporary,Gain(song),cancel),cancel);
-        }
-        finally { File.Delete(temporary); }
+        var (account,source) = (server!,ConvertedStream(song));
+        return Deck.Open(temporary,song.Duration,Gain(song),cancel,
+            received => account.Download(song,temporary,cancel,source,received:received));
     }
 
     async Task StopDisplay()
@@ -88,7 +86,7 @@ sealed partial class MainWindow
             Start:!projection.Auto || quality != 0 ? -1 : held != null ? before.Start : link.Auto.Level,
             Limit:prefs.ReduceFlashing,Blend:prefs.BlendPresets ? prefs.BlendSeconds : 0,Effect:prefs.VisualEffectRate,
             Peaks:prefs.VisualPeaks,Segmented:prefs.VisualSegments,Falloff:prefs.VisualFalloff,
-            CaptionSeconds:caption.Seconds,Line:caption.Line,Font:prefs.Font(caption.Line >= 0),Wrap:prefs.WrapTitles,Palette:projectorPalette,VideoWidth:width,
+            CaptionSeconds:caption.Seconds,Line:caption.Line,Font:prefs.Font(caption.Line >= 0),Wrap:prefs.WrapTitles,Compat:prefs.MilkDropCompat,RenderProfile:ProjectorRenderProfile,Palette:projectorPalette,VideoWidth:width,
             Scene:Scene(link,mode,held ?? asset));
     }
 
@@ -128,7 +126,7 @@ sealed partial class MainWindow
                 }
             }
             else if (!changed && projection.Auto && (stream.Rate.Exhausted || !poor) &&
-                link.Auto.Video(width,fps,late,heat,instance.CanCompute,now))
+                link.Auto.Video(width,fps,late,heat,instance.CanCompute && CanComputeMode,now))
             {
                 stream.Rate.Reset();
                 changed = true;

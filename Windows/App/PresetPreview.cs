@@ -52,10 +52,11 @@ sealed partial class MainWindow
                 return Server.Hash(file+"|"+ContentKey(file)+"|"+stamp+"|4");
             }
         }
+        public static string PicturePath(string file,Keys keys) => Path.Combine(Root,"Visualizer","Previews",keys.For(file)+".jpg");
+
         public static async Task<string?> Picture(string file,Keys keys,CancellationToken cancel)
         {
-            string folder = Path.Combine(Root,"Visualizer","Previews");
-            string path = Path.Combine(folder,await Task.Run(() => keys.For(file),cancel)+".jpg");
+            string path = await Task.Run(() => PicturePath(file,keys),cancel);
             if (File.Exists(path)) return path;
             await pending.WaitAsync(cancel);
             try
@@ -65,7 +66,7 @@ sealed partial class MainWindow
                     if (File.Exists(path)) return path;
                     var pixels = new byte[960*540*4];
                     if (ms_preview(textures,file,pixels,null) != 1) return null;
-                    Directory.CreateDirectory(folder);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     using var frame = new Bitmap(960,540,PixelFormat.Format32bppRgb);
                     var data = frame.LockBits(new Rectangle(0,0,960,540),ImageLockMode.WriteOnly,frame.PixelFormat);
                     try { Marshal.Copy(pixels,0,data.Scan0,pixels.Length); }

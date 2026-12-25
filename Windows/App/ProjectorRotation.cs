@@ -3,7 +3,7 @@ namespace MusicSync;
 sealed partial class MainWindow
 {
     // Presets too slow for the projector alone can be fast when this PC computes them.
-    string HistoryKey(ProjectorLink link) => $"MilkDropKit.1:{link.Saved?.Key}:{quality}"+(projection.Auto ? ":auto" : link.Computes ? ":pc" : "");
+    string HistoryKey(ProjectorLink link) => $"MilkDropKit.1:{link.Saved?.Key}:{quality}"+(projection.Auto ? ":auto" : link.Computes ? ":pc" : "")+ModeKey;
     // A preset that one projector cannot draw would leave a gap on it, so that all of a group skip it.
     HashSet<string> Excluded(Rotation rotation) => !projection.AvoidSlow ? [] : projectors.Where(l => l.Rotation == rotation && l.Display.Connected)
         .SelectMany(l => projection.Exclusions.GetValueOrDefault(HistoryKey(l)) ?? []).ToHashSet();
@@ -185,7 +185,7 @@ sealed partial class MainWindow
         if (link.Place == RenderPlace.Video && !report.Failed) return; // Only until the video is ready.
         if (projection.Auto)
         {
-            if (auto.Report(report,instance.CanCompute,instance.CanStream,Environment.TickCount64))
+            if (auto.Report(report,instance.CanCompute && CanComputeMode,instance.CanStream,Environment.TickCount64))
             {
                 RememberPlace(link,id);
                 UpdateDisplay();

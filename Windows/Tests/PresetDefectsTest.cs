@@ -47,5 +47,10 @@ static class PresetDefectsTest
         Check(UserPreferences.Read(settings) is { MilkDropCompat:0,ShowBrokenPresets:false },"Visualizer defaults");
         UserPreferences.Write(settings,new UserPreferences { MilkDropCompat = 2,ShowBrokenPresets = true });
         Check(UserPreferences.Read(settings) is { MilkDropCompat:2,ShowBrokenPresets:true },"Visualizer choices");
+        foreach (var (saved,wanted) in new[] { ("{}",0),("""{"RenderProfile":2}""",2),("""{"RenderProfile":3}""",0),("""{"RenderProfile":-1}""",0) })
+        {
+            File.WriteAllText(Path.Combine(folder,"projector.json"),saved);
+            Check(ProjectorPreferences.Read(folder).RenderProfile == wanted,"Render profile of the projector "+saved);
+        }
     }
 }

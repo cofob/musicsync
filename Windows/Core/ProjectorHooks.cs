@@ -146,6 +146,10 @@ public sealed class ProjectorPreferences
     /// Where a preset worked last time, for each projector, resolution and priority.
     public Dictionary<string,Dictionary<string,int>> Places { get; set; } = [];
     public int Quality { get; set; }
+    /// How close the projector comes to MilkDrop Original: 0 performance, 1 its mesh and the order of its operations,
+    /// 2 every pixel. Direct3D 11 has one profile, which gives every pixel.
+    public int RenderProfile { get; set; }
+    public const int ExactProfile = 2;
     public int Output { get; set; }
     public bool Awake { get; set; } = true;
     public int Idle { get; set; } = 60;
@@ -160,6 +164,7 @@ public sealed class ProjectorPreferences
             prefs.Receivers.RemoveAll(p => p is not { Id.Length: 64, Host.Length: > 0 });
             if (prefs.Receivers.Count == 0 && prefs.Receiver.Length == 64 && prefs.Host.Length > 0) prefs.Remember(prefs.Receiver,prefs.Host,prefs.Name);
             if (!Enum.IsDefined(prefs.Group)) prefs.Group = ProjectorGroup.Picture;
+            if (prefs.RenderProfile is < 0 or > ExactProfile) prefs.RenderProfile = 0;
             return prefs;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }

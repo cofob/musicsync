@@ -84,9 +84,9 @@ struct Preview {
 };
 }
 
-extern "C" __declspec(dllexport) void ms_shader_cache(const wchar_t* folder) noexcept {
+extern "C" __declspec(dllexport) void ms_shader_cache(const wchar_t* folder, const wchar_t* installed) noexcept {
     if (!folder) return;
-    try { milk::d3d::cache::configure(folder); } catch (...) {}
+    try { milk::d3d::cache::configure(folder,installed); } catch (...) {}
 }
 
 extern "C" __declspec(dllexport) uint64_t ms_shader_hits() noexcept {

@@ -68,6 +68,20 @@ sealed partial class MainWindow
             running = null;
         }
 
+        // Measurements of the preset cache, for the next Ensure.
+        public static Task Add(Dictionary<string,double[]> measures)
+        {
+            Cancel();
+            return Task.Run(() =>
+            {
+                var cache = Read(Cache);
+                var keys = new PresetPreview.Keys();
+                foreach (var (file,data) in measures)
+                    if (Complete(data) && !MilkDrop.IsBuiltIn(file)) cache[keys.For(file)] = data;
+                UserPreferences.Write(Cache,cache);
+            });
+        }
+
         public static Task Ensure(bool measure,bool reload = false)
         {
             if (!reload && running != null && (!measure || measuring)) return running;

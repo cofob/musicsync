@@ -1,113 +1,8 @@
 using NAudio.Dsp;
 using NAudio.Wave;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace MusicSync;
-
-public sealed class Deck(float[] samples, float gain)
-{
-    public const int Hz = 44100;
-    public double Frame;
-    public double Rate = 1;
-    public int Length => samples.Length / 2;
-    public double Time => Frame / Hz;
-    public double Duration => (double)Length / Hz;
-    readonly double[] fallback = Analyze(samples);
-    readonly object analysisLock = new();
-    volatile TrackAnalysis? track;
-    public double[] Analysis => track?.Mixing ?? fallback;
-
-    // Reuse a decoded deck for automatic mixing and section changes.
-    // Called exclusively on a background worker, never on the audio thread.
-    public TrackAnalysis? AnalyzeTrack(TrackAnalysis? cached = null)
-    {
-        if (Duration > TrackAnalysis.MaxSeconds) return null;
-        lock (analysisLock)
-        {
-            if (track != null) return track;
-            if (cached != null) return track = cached;
-            var mono = new float[Length / 4];
-            for (int i=0; i<mono.Length; i++)
-            {
-                float sum = 0;
-                for (int k=0;k<8;k++) sum += samples[8*i+k];
-                mono[i] = sum*.125f;
-            }
-            return track = TrackAnalysis.FromMono(mono);
-        }
-    }
-
-    public static async Task<Deck> Decode(string file, float gain, CancellationToken token)
-        => new(await ReadAudio(file,2,Hz,256*1024*1024,token).ConfigureAwait(false),gain);
-
-    internal static async Task<float[]> ReadAudio(string file,int channels,int rate,int maxBytes,CancellationToken token)
-    {
-        var info = new ProcessStartInfo(Device.FFmpeg) {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-        foreach (var arg in new[] { "-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",file,
-            "-map","0:a:0","-ac",channels.ToString(),"-ar",rate.ToString(),"-f","f32le","pipe:1" })
-            info.ArgumentList.Add(arg);
-        using var process = Process.Start(info)!;
-        try
-        {
-            using var bytes = new MemoryStream();
-            var buffer = new byte[65536];
-            while (true)
-            {
-                int n = await process.StandardOutput.BaseStream.ReadAsync(buffer,token);
-                if (n == 0) break;
-                if (bytes.Length + n > maxBytes) throw new IOException("Track exceeds the audio decoding limit.");
-                bytes.Write(buffer,0,n);
-            }
-            await process.WaitForExitAsync(token);
-            if (process.ExitCode != 0 || bytes.Length < 8) throw new InvalidDataException("Unable to decode audio.");
-            return MemoryMarshal.Cast<byte,float>(bytes.GetBuffer().AsSpan(0,(int)bytes.Length)).ToArray();
-        }
-        finally { if (!process.HasExited) process.Kill(); }
-    }
-
-    // Estimate beat phase from positive energy changes in 10 ms windows.
-    static double[] Analyze(float[] audio)
-    {
-        const int stride = Hz * 2 / 100;
-        var onset = new double[audio.Length / stride];
-        double prev = 0, energy = 0, duration = audio.Length / (Hz * 2.0);
-        int start = -1, end = 0;
-        for (int i = 0; i < onset.Length; i++)
-        {
-            double power = 0;
-            for (int j = i*stride; j < (i+1)*stride; j++) power += audio[j]*audio[j];
-            if (power > .001) { if (start < 0) start = i; end = i+1; }
-            onset[i] = Math.Max(0,Math.Sqrt(power)-prev);
-            energy += onset[i]*onset[i];
-            prev = Math.Sqrt(power);
-        }
-        double best = 0, bpm = 120, phase = 0;
-        for (int lag = 33; lag <= 86 && energy > 0; lag++)
-        {
-            double sum = 0;
-            for (int i = lag; i < onset.Length; i++) sum += onset[i]*onset[i-lag];
-            if (sum <= best) continue;
-            best = sum;
-            bpm = 6000.0/lag;
-            double[] bars = new double[lag*4];
-            for (int i = 0; i < onset.Length; i++) bars[i%bars.Length] += onset[i];
-            phase = Array.IndexOf(bars,bars.Max())*.01;
-        }
-        double first = Math.Max(0,start)*.01, last = end > 0 ? end*.01 : duration;
-        return [duration, first,last,Math.Min(first+8,last),Math.Max(first,last-8),bpm,phase,best/Math.Max(energy,1e-10)];
-    }
-
-    public float Sample(int channel)
-    {
-        int i = (int)Frame;
-        if (i >= Length) return 0;
-        int offset = i*2+channel;
-        var a = samples[offset];
-        return gain * (i+1 == Length ? a : a + (samples[offset+2]-a)*(float)(Frame-i));
-    }
-}
 
 public sealed class Mixer(Deck first) : ISampleProvider
 {
@@ -145,6 +40,11 @@ public sealed class Mixer(Deck first) : ISampleProvider
     long pendingAt;
     int pending;
     int prefetch;
+    // Sound that the decoder has not reached yet. Collect a little before going on, so that it does not stutter.
+    const int Refill = Deck.Hz/2;
+    bool starved, silent;
+    /// Nothing to play yet: the track is still being loaded at this position.
+    public bool Buffering { get { lock (gate) return silent; } }
     public event Action? Advanced;
     readonly object gate = new();
     readonly float[] waveform = new float[4096];
@@ -166,6 +66,7 @@ public sealed class Mixer(Deck first) : ISampleProvider
             {
                 current.Frame = Math.Clamp(value*Deck.Hz,0,current.Length);
                 pending = prefetch = 0;
+                silent = false;
                 foreach (var feed in feeds) feed.Restart();
                 if (next != null) next.Frame = offset * Deck.Hz;
             }
@@ -264,6 +165,14 @@ public sealed class Mixer(Deck first) : ISampleProvider
                 pending -= written;
                 Array.Copy(ahead,written,ahead,0,pending);
             }
+            if (written < count && starved)
+            {
+                // An empty read would end the track. The song time stands still in this silence.
+                buffer.AsSpan(start+written,count-written).Clear();
+                written = count;
+                if (!silent) foreach (var feed in feeds) feed.Restart();
+                silent = true;
+            }
             // The local visualizer must not see the projector's look-ahead.
             for (int i=0;i<written;i++) waveform[head++ & 4095] = buffer[start+i];
             pendingAt = first + written*500L/Deck.Hz;
@@ -277,9 +186,10 @@ public sealed class Mixer(Deck first) : ISampleProvider
     int Mix(float[] buffer,int start,int count,long first,ref bool advanced)
     {
         int written = 0;
+        starved = false;
         while (written+1 < count)
         {
-            if (current.Frame >= current.Length || next != null && current.Time >= at+fade*current.Rate)
+            if (current.Ended || next != null && current.Time >= at+fade*current.Rate)
             {
                 if (next == null) break;
                 current = next;
@@ -287,6 +197,9 @@ public sealed class Mixer(Deck first) : ISampleProvider
                 advanced = true;
             }
             bool mixing = next != null && current.Time >= at && fade > 0;
+            int margin = silent ? Refill : 1;
+            if (!current.Ready(margin) || mixing && !next!.Ready(margin)) { starved = true; break; }
+            silent = false;
             var angle = mixing ? (current.Time-at)/current.Rate/fade*Math.PI/2 : 0;
             for (int c = 0; c < 2; c++)
             {

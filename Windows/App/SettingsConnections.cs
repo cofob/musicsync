@@ -271,6 +271,13 @@ sealed partial class MainWindow
             var priority = Options("Priority",["Balanced","Picture quality","Low network use","Low load on this PC"],
                 Math.Clamp(prefs.Priority,0,3),i => { prefs.Priority = i; host.TryPresetsAgain(); Apply(); },
                 "Picture quality keeps at least 854 px on the projector and streams 1280 × 720. Low network use prefers 640 × 360 video to computed frames that need more traffic. Low load on this PC streams 640 × 360 and only as the last step.");
+            var render = Options("Render profile",["Performance","Original","Exact (slow)"],prefs.RenderProfile,i =>
+                {
+                    prefs.RenderProfile = i;
+                    host.TryPresetsAgain();
+                    Apply();
+                },"For MilkDrop Original only, when the projector draws. Performance looks about the same as MilkDrop. Original has its full mesh and the order of its calculations. Exact gives every pixel of MilkDrop, but it is many times slower and loads presets for seconds. The last two do not use frames computed on this PC. This PC itself always draws every pixel of MilkDrop, also for video.");
+            Enable(render,host.prefs.MilkDropCompat == 0);
             FrameworkElement bitrate = null!;
             bitrate = Options("Video bitrate",VideoRate.Choices.Select(k => k == 0 ? "Automatic" : $"{k/1000d:0.#} Mbit/s").ToArray(),
                 Math.Max(0,Array.IndexOf(VideoRate.Choices,prefs.Bitrate)),i =>
@@ -287,6 +294,7 @@ sealed partial class MainWindow
                 bool video = !prefs.Auto && prefs.VideoWidth != 0;
                 dimensions.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
                 profile.Visibility = video ? Visibility.Collapsed : Visibility.Visible;
+                render.Visibility = video || same ? Visibility.Collapsed : Visibility.Visible;
                 bitrate.Visibility = video || prefs.Auto || same ? Visibility.Visible : Visibility.Collapsed;
                 priority.Visibility = prefs.Auto || (video || same) && prefs.Bitrate == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
@@ -327,7 +335,7 @@ sealed partial class MainWindow
             // The same picture is always a video from this PC.
             if (host.SamePicture) location.Visibility = Visibility.Collapsed;
             Section("Rendering location",location,
-                priority,new StackPanel { Children = { profile,dimensions } },bitrate,Inset(report));
+                priority,new StackPanel { Children = { profile,dimensions } },render,bitrate,Inset(report));
             Load();
             ProjectorPresets();
             Section("Power",ToggleRow("Keep awake during playback",prefs.Awake,on => { prefs.Awake = on; Apply(); }),

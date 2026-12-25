@@ -58,9 +58,9 @@ public sealed partial class Library
         using var command = db.CreateCommand();
         command.CommandText = "SELECT json FROM items";
         using var rows = command.ExecuteReader();
-        var list = new List<Song>();
-        while (rows.Read()) list.Add(JsonSerializer.Deserialize<Song>(rows.GetString(0))!);
-        return list;
+        var list = new List<string>();
+        while (rows.Read()) list.Add(rows.GetString(0));
+        return list.AsParallel().AsOrdered().Select(json => JsonSerializer.Deserialize<Song>(json)!).ToList();
     }
 
     public record Snapshot(string[] Ids, int Index, double Seconds, PlaybackQueue.Saved? Layout = null);
