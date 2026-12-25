@@ -1,0 +1,133 @@
+<!doctype html>
+<meta charset="utf-8"><title>Butterchurn</title>
+<!-- Draws the jobs of server.mjs with the mode `butterchurn-reference`: the published butterchurn, without changes to its pictures.
+     A job has the text of a .milk file or a preset of butterchurn as JSON.
+     Only its clock and its random numbers are fixed. The .milk must have parentheses around each operation (ButterchurnTextTests),
+     because the published converter reads a + b + c as (a + b) && c. -->
+<script>
+let state = 0n
+Math.random = () => {
+  state = BigInt.asUintN(64, state * 6364136223846793005n + 1442695040888963407n)
+  return Number(state >> 11n) / 9007199254740992
+}
+// butterchurn does not look at the result of a link.
+let failures = []
+const { linkProgram } = WebGL2RenderingContext.prototype
+WebGL2RenderingContext.prototype.linkProgram = function (program) {
+  linkProgram.call(this, program)
+  if (!this.getProgramParameter(program, this.LINK_STATUS))
+    failures.push('butterchurn cannot link: ' + this.getAttachedShaders(program).map(s => this.getShaderInfoLog(s).split('\n')[0]).join(' ').trim())
+}
+</script>
+<script src="/reference/butterchurn.min.js"></script>
+<script src="/reference/milkdrop-preset-converter.min.js"></script>
+<script type="module">
+const library = butterchurn.default ?? butterchurn, context = new AudioContext({ sampleRate: 44100 }), samples = 1024, hop = 735
+const audio = new Uint8Array(await (await fetch('/audio')).arrayBuffer())
+const names = await (await fetch('/images/index.json')).json()
+
+/// The images that the shaders name, as butterchurn's `loadExtraImages` takes them.
+async function images(text) {
+  const used = new Set([...text.matchAll(/\bsampler_(?:[fp][wc]_)?([a-z0-9_]+)/gi)].map(m => m[1].toLowerCase()))
+  const found = names.filter(name => used.has(name.replace(/\.\w+$/, '').toLowerCase()))
+  return Object.fromEntries(await Promise.all(found.map(async name => {
+    const blob = await (await fetch('/images/' + encodeURIComponent(name))).blob(), url = await new Promise(resolve => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.readAsDataURL(blob)
+    })
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return [name.replace(/\.\w+$/, '').toLowerCase(), { data: url, width: image.width, height: image.height }]
+  })))
+}
+
+/// The converter without its optimizer leaves the shader in a function that cannot see four variables of butterchurn's main().
+/// The presets that butterchurn publishes have them in main().
+function declare(text, definitions) {
+  const head = 'vec4 main_shader_sentinel(vec2 uv) {'
+  const missing = definitions.filter(([name]) => new RegExp(`\\b${name}\\b`).test(text) && !new RegExp(`\\b(float|vec[23]) ${name}\\b`).test(text))
+  return text.replace(head, () => head + missing.map(([, definition]) => ' ' + definition).join(''))
+}
+
+async function convert(milk) {
+  // JSON leaves out the values that the file does not have. In a published preset they are not there as well.
+  const preset = JSON.parse(JSON.stringify(await milkdropPresetConverter.convertPreset(milk)))
+  const angles = where => [['rad', `float rad = length(${where} - 0.5);`], ['ang', `float ang = atan(${where}.x - 0.5, ${where}.y - 0.5);`]]
+  preset.warp = declare(preset.warp ?? '', angles('uv_orig'))
+  preset.comp = declare(preset.comp ?? '', [['uv_orig', 'vec2 uv_orig = uv;'], ...angles('uv'), ['hue_shader', 'vec3 hue_shader = vColor.rgb;']])
+  return preset
+}
+
+async function draw(job) {
+  state = 1n
+  failures = []
+  const { width, height } = job, canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  // The first one is shown from the start. The others replace the one before them.
+  const texts = [job.previous, job.preset, job.next].filter(Boolean).map(text => new TextDecoder().decode(Uint8Array.from(atob(text), c => c.charCodeAt(0))))
+  const presets = [], pack = Object.assign({}, ...await Promise.all(texts.map(images)))
+  for (const text of texts) presets.push(text.startsWith('{') ? JSON.parse(text) : await convert(text))
+  const changes = job.previous ? [job.lead, job.lead + job.gap] : [job.gap], preset = presets.shift()
+  const show = library.createVisualizer(context, canvas, { width, height, pixelRatio: 1, textureRatio: 1 }), { renderer } = show, { gl } = renderer
+  try {
+    show.loadExtraImages(pack)
+    // Also its own image, which it shows for a missing one.
+    const wanted = ['clouds2', ...Object.keys(pack)]
+    for (let i = 0; i < 400 && wanted.some(name => !renderer.image.samplers[name]); ++i) await new Promise(resolve => setTimeout(resolve, 5))
+    let frame = 0
+    renderer.fps = 60
+    renderer.time = 0
+    renderer.calcTimeAndFPS = function () {
+      this.time = frame++ / 60
+      this.fps = 60
+      if (!this.blending) return
+      this.blendProgress = (this.time - this.blendStartTime) / this.blendDuration
+      this.blending = this.blendProgress <= 1
+    }
+    // `{}`: what butterchurn shows before the first preset.
+    show.loadPreset(Object.keys(preset).length ? preset : renderer.blankPreset, 0)
+    renderer.frameNum = -1
+    // Its clock ends a change without duration at the first frame.
+    renderer.blending = false
+    renderer.blendProgress = 1
+    const window = new Uint8Array(samples).fill(128), pixels = new Uint8Array(4 * width * height), row = 4 * width, trace = {}
+    for (let i = 0; i < Math.max(...job.frames); ++i) {
+      if (presets.length && i === changes[0]) {
+        changes.shift()
+        show.loadPreset(presets.shift(), job.blend)
+      }
+      window.copyWithin(0, hop)
+      window.set(audio.subarray(i * hop, (i + 1) * hop), samples - hop)
+      show.render({ audioLevels: { timeByteArray: window, timeByteArrayL: window, timeByteArrayR: window }, elapsedTime: 1 / 60 })
+      if (!job.frames.includes(i + 1)) continue
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      if (gl.isContextLost()) throw new Error('WebGL context lost')
+      const rows = new Uint8Array(pixels.length)
+      for (let y = 0; y < height; ++y) rows.set(pixels.subarray(y * row, (y + 1) * row), (height - 1 - y) * row)
+      if (!(await fetch(`/frame?id=${job.id}&frame=${i + 1}`, { method: 'POST', body: rows })).ok) throw new Error('The server refused a frame')
+      if (job.trace) trace[i + 1] = values(renderer)
+    }
+    return failures.some(text => text.startsWith('butterchurn')) ? { error: failures.join('\n') }
+      : { status: 1, log: '', loaded: 0, submit: 0, frame: 0, ...(job.trace && { trace, warp: preset.warp, comp: preset.comp }) }
+  } finally { gl.getExtension('WEBGL_lose_context')?.loseContext() }
+}
+
+/// What a frame has computed.
+const values = ({ mdVSFrame, warpUVs, warpColor, presetEquationRunner: runner, audio, audioLevels }) => ({
+  frame: Object.fromEntries(Object.entries(mdVSFrame).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, String(v)])),
+  q: runner.mdVSQInit && { ...runner.mdVSQInit }, uv: [...warpUVs], color: [...warpColor], waveform: [...audio.timeArrayL], spectrum: [...audio.freqArrayL],
+  levels: [audioLevels.val, audioLevels.att].map(v => [...v]),
+})
+
+for (;;) {
+  const answer = await fetch('/job?mode=butterchurn-reference')
+  if (answer.status === 204) continue
+  const job = await answer.json()
+  let result
+  try { result = await draw(job) } catch (error) { result = { error: String(error?.stack ?? error) } }
+  await fetch(`/done?id=${job.id}`, { method: 'POST', body: JSON.stringify(result) })
+}
+</script>

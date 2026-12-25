@@ -12,8 +12,8 @@ out=build/web
 mkdir -p "$out" Web/dist
 
 # Without the parts that need Metal, threads, files or the preset library. As Android/scripts/build-renderer.sh.
-sources=(Sources/Playback/Visualizer/{Radix2,Spectrum}.swift Sources/MilkDropKit/{Portable,Audio,EEL,Preset,ProjectM,Shader}/*.swift
-  Sources/MilkDropKit/Render/{BasicWave,BlendPattern,Blur,Borders,CompiledPreset,CustomShapes,CustomWaves,EffectClock,Geometry,MeshPlaces,MotionVectors,Noise,PresetEquations,RandomStreams,Renderer,SceneFrame,SceneSimulation,TitleMesh,WarpMesh}.swift)
+sources=(Sources/Playback/Visualizer/{Radix2,Spectrum}.swift Sources/MilkDropKit/{Portable,Audio,Butterchurn,EEL,Preset,ProjectM,Shader}/*.swift
+  Sources/MilkDropKit/Render/{BasicWave,BlendPattern,Blur,Borders,CustomShapes,CustomWaves,EffectClock,Geometry,LayerScene,MeshPlaces,MotionVectors,Noise,PresetEquations,RandomStreams,SceneFrame,SceneSimulation,TitleMesh,TranslatedPreset,WarpMesh}.swift)
 
 target=(-static-stdlib -target wasm32-unknown-wasip1 -sdk "$sdk/WASI.sdk" -resource-dir "$swift")
 newer() { local file="$1"; shift; [[ ! -e "$file" || -n "$(find "$@" -newer "$file" -print -quit)" ]]; }

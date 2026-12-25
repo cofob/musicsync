@@ -12,6 +12,7 @@ interface Exports {
   md_web_original_shaders(bytes: number, length: number): number
   md_web_create(seed: number, profile: number): number
   md_web_destroy(web: number): void
+  md_web_mode(mode: number): void
   md_web_reference(web: number, width: number, height: number, fps: number): void
   md_web_image(web: number, name: number, length: number): void
   md_web_load(web: number, bytes: number, length: number, again: number): number

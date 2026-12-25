@@ -31,25 +31,32 @@ async function draw(job) {
   if (!gl) throw new Error('No WebGL 2')
   try {
     const module = await Module.open(code, job.check ? checked(gl) : gl), { calls } = module
-    const web = calls.md_web_create(1, { performance: 0, original: 1, exact: 2 }[job.profile])
+    const web = calls.md_web_create(job.seed ?? 1, { performance: 0, original: 1, exact: 2 }[job.profile])
+    calls.md_web_mode({ projectm: 1, butterchurn: 2 }[job.mode] ?? 0)
     const images = new Images(gl, name => module.with(name, (at, length) => calls.md_web_image(web, at, length)))
     images.add(names)
     module.image = name => images.get(name)
     if (job.original) calls.md_web_original_shaders(module.put(shaders), shaders.length)
     calls.md_web_reference(web, job.width, job.height, 60)
     calls.md_web_limit(web, 0)
-    const preset = Uint8Array.from(atob(job.preset), c => c.charCodeAt(0))
-    const load = again => module.with(preset, (at, length) => calls.md_web_load(web, at, length, again))
-    const started = performance.now()
-    for (let again = 0; load(again) > 0; again = 1) await images.settle()
-    const status = calls.md_web_show(web, 0), log = module.text(calls.md_web_log(web)), loaded = performance.now() - started
-    if (!status) throw new Error(`Cannot show the preset. ${log}`)
+    const show = async (text, blend) => {
+      const preset = Uint8Array.from(atob(text), c => c.charCodeAt(0))
+      const load = again => module.with(preset, (at, length) => calls.md_web_load(web, at, length, again))
+      for (let again = 0; load(again) > 0; again = 1) await images.settle()
+      const status = calls.md_web_show(web, blend), log = module.text(calls.md_web_log(web))
+      if (!status) throw new Error(`Cannot show the preset. ${log}`)
+      return { status, log }
+    }
+    const started = performance.now(), { status, log } = await show(job.previous ?? job.preset, 0), loaded = performance.now() - started
     const last = Math.max(...job.frames), window = new Uint8Array(samples).fill(128)
     const stereo = module.alloc(8 * samples), pixels = new Uint8Array(4 * job.width * job.height)
     let spent = 0, since = 0
     // Waits for the graphics card.
     const settle = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
     for (let frame = 0; frame < last; ++frame) {
+      // `preset` replaces `previous`, and `next` replaces `preset`.
+      if (job.previous && frame === job.lead) await show(job.preset, job.blend)
+      if (job.next && frame === job.lead + job.gap) await show(job.next, job.blend)
       window.copyWithin(0, hop)
       window.set(audio.subarray(frame * hop, (frame + 1) * hop), samples - hop)
       const out = new Float32Array(module.memory.buffer, stereo, 2 * samples)

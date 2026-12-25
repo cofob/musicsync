@@ -7,9 +7,6 @@
 namespace {
 using namespace milk;
 
-/// GL_COMPLETION_STATUS_KHR: whether an answer about a program waits for its compiler.
-constexpr GLenum completion = 0x91B1;
-
 extern "C" {
 /// The pixels of an image that a shader names, from `md_web_alloc`, or null when the host does not have it (yet).
 __attribute__((import_name("md_host_image"))) uint8_t* md_host_image(const char* name, int32_t length, int32_t* width, int32_t* height);
@@ -62,6 +59,9 @@ EXPORT(md_web_create) Web* md_web_create(uint32_t seed, int32_t profile) {
 }
 EXPORT(md_web_destroy) void md_web_destroy(Web* web) { delete web; }
 
+/// The engine whose pictures the next presets give. 0: MilkDrop, 1: projectM, 2: butterchurn.
+EXPORT(md_web_mode) void md_web_mode(int32_t mode) { md_set_compat(mode); }
+
 /// See `Scene::referenceSetup`.
 EXPORT(md_web_reference) void md_web_reference(Web* web, int32_t width, int32_t height, double fps) {
     web->images.referenceMode = true;
@@ -86,19 +86,17 @@ EXPORT(md_web_load) int32_t md_web_load(Web* web, const uint8_t* bytes, int32_t 
     preset.shaders.asking = true;
     preset.start(bytes, size_t(length), MD_GLES);
     if (web->missing) return web->missing;
-    preset.shaders.asking = false;
-    preset.start(bytes, size_t(length), MD_GLES);
+    preset.shaders.begin();
     return 0;
 }
 
 /// Whether `md_web_show` does not wait for the compiler.
 EXPORT(md_web_ready) int32_t md_web_ready(Web* web) {
     if (!web->next) return 1;
-    for (const auto& pass : web->next->shaders.passes) {
-        GLint done = 1;
-        if (pass.id) glGetProgramiv(pass.id, completion, &done);
-        if (!done) return 0;
-    }
+    const auto& shaders = web->next->shaders;
+    for (const GLuint id : {shaders.passes[0].id, shaders.passes[1].id, shaders.layers.stages[0].id, shaders.layers.stages[1].id,
+                            shaders.churn.stages[0].id, shaders.churn.stages[1].id})
+        if (id && !gles::programs::ready(id)) return 0;
     return 1;
 }
 

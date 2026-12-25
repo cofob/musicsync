@@ -11,6 +11,7 @@ import { type Options, Renderer } from './renderer.ts'
 
 export type { ButterchurnPreset }
 
+/// The pictures are those of butterchurn. `mode: 'milkdrop'` gives those of MilkDrop.
 export interface VisualizerOptions extends Options {
   // The renderer draws in the size of the canvas and has the mesh of MilkDrop, so it does not use these.
   meshWidth?: number
@@ -41,6 +42,19 @@ function toDataURL(picture: Pixels): string {
   return canvas.toDataURL()
 }
 
+/// What butterchurn shows before the first preset: a wave. A blend to the first preset starts from it.
+export const blankPreset: ButterchurnPreset = {
+  baseVals: {
+    gammaadj: 1.25, wave_mode: 0, wave_r: 0.5, wave_g: 0.5, wave_b: 0.5, wave_a: 1, wave_mystery: -0.2, wave_brighten: 0, wrap: 0, echo_zoom: 1,
+    decay: 0.9, warp: 0.01, ib_r: 0.5, ib_g: 0.5, ib_b: 0.5, ib_size: 0, ob_r: 0.5, ob_g: 0.5, ob_b: 0.5, ob_size: 0, mv_r: 0.5, mv_g: 0.5, mv_b: 0.5,
+    mv_a: 0, mv_l: 0,
+  },
+  frame_eqs_eel: 'zoom = 1.01 + (0.02 * treb_att);\nwarp = 0.15 + (0.25 * bass_att);',
+  pixel_eqs_eel: 'warp = warp + (0.15 * rad);',
+  warp: 'shader_body {\nret = texture2D(sampler_main, uv).rgb;\nret -= 0.004;\n}\n',
+  comp: 'shader_body {\nret = texture2D(sampler_main, uv).rgb;\nret *= hue_shader;\n}\n',
+}
+
 export class Visualizer {
   /// Resolves when the renderer is here. It is not in butterchurn.
   readonly ready: Promise<Renderer>
@@ -51,7 +65,10 @@ export class Visualizer {
 
   constructor(_context: BaseAudioContext | null, canvas: HTMLCanvasElement, options: VisualizerOptions = {}) {
     this.canvas = canvas
-    this.ready = Renderer.create(canvas, options).then(renderer => this.renderer = renderer)
+    this.ready = Renderer.create(canvas, { mode: 'butterchurn', ...options }).then(async renderer => {
+      if (renderer.mode === 'butterchurn') await renderer.loadPreset(toMilk(blankPreset, true))
+      return this.renderer = renderer
+    })
     this.ready.catch((error: unknown) => console.error(error))
   }
 
@@ -66,8 +83,8 @@ export class Visualizer {
 
   /// A preset that has an error leaves the last one on the screen. The promise tells when the preset shows, or why it does not.
   loadPreset(preset: ButterchurnPreset | string, blendTime = 0): Promise<void> {
-    const text = isButterchurnPreset(preset) ? toMilk(preset) : preset
     const shown = this.ready.then(async renderer => {
+      const text = isButterchurnPreset(preset) ? toMilk(preset, renderer.mode === 'butterchurn') : preset
       const result = await renderer.loadPreset(text, blendTime)
       if (result && !result.complete) console.warn('A shader of this preset does not compile.', result.log)
     })

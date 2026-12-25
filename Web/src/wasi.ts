@@ -43,9 +43,11 @@ export function wasi(memory: () => WebAssembly.Memory): Record<string, (...value
     fd_close: () => missing,
     fd_seek: () => missing,
     fd_fdstat_get: () => missing,
+    fd_fdstat_set_flags: () => missing,
     fd_prestat_get: () => missing,
     fd_prestat_dir_name: () => missing,
     path_open: () => missing,
+    poll_oneoff: () => missing,
     proc_exit: (code: number) => { throw new Error(`The renderer stopped (${code})`) },
   }
 }

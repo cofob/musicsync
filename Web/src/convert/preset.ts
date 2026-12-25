@@ -55,12 +55,21 @@ const waveDefaults: Values = {
 /// Whether a value is a preset of butterchurn, and not the text of a .milk file.
 export const isButterchurnPreset = (preset: unknown): preset is ButterchurnPreset => typeof preset === 'object' && preset !== null && 'baseVals' in preset
 
+/// Butterchurn takes a text without `shader_body` as its body.
+const withBody = (shader: string): string => shader.includes('shader_body') ? shader : `shader_body {\n${shader}\n}`
+
 /// The text of a .milk file with the same equations, values and shaders. Both kinds of presets have the same default values.
-export function toMilk(preset: ButterchurnPreset): string {
+/// `asButterchurn`: for the mode `butterchurn`. The text then has the shaders without changes, and nothing that butterchurn would not do.
+export function toMilk(preset: ButterchurnPreset, asButterchurn = false): string {
   const warp = preset.warp?.trim() ?? '', comp = preset.comp?.trim() ?? ''
   // Version 0: the preset has no such shader, and MilkDrop 1 draws it.
   const versions = [warp ? 3 : 0, comp ? 3 : 0]
   const lines = ['MILKDROP_PRESET_VERSION=201', `PSVERSION=${Math.max(...versions)}`, `PSVERSION_WARP=${versions[0]}`, `PSVERSION_COMP=${versions[1]}`, '[preset00]']
+  if (asButterchurn) {
+    lines.push('shader_language=glsl')
+    // `randint` gives whole numbers and `rand` others. In a file the version decides it, at the only place where butterchurn's converter looks.
+    if (!JSON.stringify(preset, (_, value: unknown) => typeof value === 'function' ? String(value) : value).includes('randint(')) lines.push('MILKDROP_PRESET_VERSION=201')
+  }
   const values = (list: Values, name: (key: string) => string): void => {
     for (const [key, value] of Object.entries(list)) if (key !== 'old_wave_mode') lines.push(`${name(key)}=${Number(value)}`)
   }
@@ -72,7 +81,7 @@ export function toMilk(preset: ButterchurnPreset): string {
 
   // The switch of older presets. Butterchurn does not know it, and shows motion vectors that nobody asked for.
   const { bmotionvectorson: vectors, ...base } = preset.baseVals
-  values({ ...baseDefaults, ...(vectors === undefined ? {} : { mv_a: vectors }), ...base }, key => keys[key] ?? key)
+  values({ ...baseDefaults, ...(vectors === undefined || asButterchurn ? {} : { mv_a: vectors }), ...base }, key => keys[key] ?? key)
   preset.waves?.forEach((wave, i) => {
     values({ ...waveDefaults, ...wave.baseVals }, key => `wavecode_${i}_${waveKeys[key] ?? key}`)
     if (!enabled(wave)) return
@@ -90,7 +99,7 @@ export function toMilk(preset: ButterchurnPreset): string {
   code('per_frame_', preset.frame_eqs_eel, preset.frame_eqs_str ?? preset.frame_eqs)
   code('per_pixel_', preset.pixel_eqs_eel, preset.pixel_eqs_str ?? preset.pixel_eqs)
   for (const [name, shader] of [['warp', warp], ['comp', comp]] as const) {
-    if (shader) toHLSL(shader).split('\n').forEach((line, i) => lines.push(`${name}_${i + 1}=\`${line}`))
+    if (shader) (asButterchurn ? withBody(shader) : toHLSL(shader)).split('\n').forEach((line, i) => lines.push(`${name}_${i + 1}=\`${line}`))
   }
   return `${lines.join('\n')}\n`
 }

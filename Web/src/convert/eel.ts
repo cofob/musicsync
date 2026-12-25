@@ -34,6 +34,8 @@ function tokens(source: string): Token[] {
   return list
 }
 
+const hasEffect = (code: string): boolean => /\brand\(|[^=]=[^=]/.test(code)
+
 /// EEL has no exponents.
 function number(value: number): string {
   if (!Number.isFinite(value)) throw new Error(`EEL has no number ${value}`)
@@ -192,8 +194,9 @@ class Reader {
       ++this.at
       const a = left.code, b = this.binary(level + 1).code
       switch (mark) {
-        case '||': left = { code: `bor(${a},${b})` }; break
-        case '&&': left = { code: `band(${a},${b})` }; break
+        // JavaScript does not calculate the second side when the first one decides. That matters for random numbers.
+        case '||': left = { code: hasEffect(b) ? `if(${a},1,bnot(bnot(${b})))` : `bor(${a},${b})` }; break
+        case '&&': left = { code: hasEffect(b) ? `if(${a},bnot(bnot(${b})),0)` : `band(${a},${b})` }; break
         case '==': case '===': left = { code: `equal(${a},${b})` }; break
         case '!=': case '!==': left = { code: `bnot(equal(${a},${b}))` }; break
         case '<': left = { code: `below(${a},${b})` }; break

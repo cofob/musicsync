@@ -7,6 +7,10 @@ import { titlePicture } from './title.ts'
 export type Profile = 'original' | 'exact' | 'performance'
 const profiles: Record<Profile, number> = { performance: 0, original: 1, exact: 2 }
 
+/// The engine whose pictures the presets give.
+export type Mode = 'milkdrop' | 'projectm' | 'butterchurn'
+const modes: Record<Mode, number> = { milkdrop: 0, projectm: 1, butterchurn: 2 }
+
 export interface Options {
   /// The size of the picture in pixels. Without it, that of the canvas.
   width?: number
@@ -19,6 +23,11 @@ export interface Options {
   /// - `exact`: also the functions and the filters of the original's card. Every pixel is the same, but it is slow.
   /// - `performance`: for weak devices. The compiler may change the order of the calculations. Few presets look different after a time.
   profile?: Profile
+  /// - `milkdrop`, without this option: MilkDrop 2.25c.
+  /// - `projectm`: projectM 4.1.8, for presets made with it.
+  /// - `butterchurn`: butterchurn 2.6.7 with the presets that its converter makes.
+  /// The profiles have no effect on the pictures of the last two.
+  mode?: Mode
   /// Repeats the random values of the presets.
   seed?: number
   /// Steps of the effects in a second. 0: one for each picture, as MilkDrop does. 60 looks the same on a display of any speed.
@@ -65,6 +74,8 @@ export class Renderer {
   readonly gl: WebGL2RenderingContext
   /// Steps of the effects in a second. See `Options.effectRate`.
   effectRate: number
+  /// For the next presets. See `Options.mode`.
+  mode: Mode
   private readonly code: WebAssembly.Module
   private readonly options: Options
   private readonly images: Images
@@ -84,6 +95,7 @@ export class Renderer {
     this.code = code
     this.options = options
     this.effectRate = options.effectRate ?? 60
+    this.mode = options.mode ?? 'milkdrop'
     this.flashes = options.limitFlashes ?? false
     this.images = new Images(gl, name => this.announce(name))
     this.resize(options.width ?? canvas.width, options.height ?? canvas.height)
@@ -163,6 +175,7 @@ export class Renderer {
       return null
     }
     const { module, handle } = live, { calls } = module
+    calls.md_web_mode(modes[this.mode])
     const start = (again: number): number => module.with(preset, (at, length) => calls.md_web_load(handle, at, length, again))
     for (let again = 0; start(again) > 0; again = 1) {
       await this.images.settle()
