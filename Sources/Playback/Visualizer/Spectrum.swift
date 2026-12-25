@@ -3,9 +3,13 @@ import Accelerate
 #endif
 #if os(Android)
 import Android
-public typealias TimeInterval = Double
+#elseif os(WASI)
+import WASILibc
 #else
 import Foundation
+#endif
+#if os(Android) || os(WASI)
+public typealias TimeInterval = Double
 #endif
 
 /// Levels of log-spaced frequency bands, 0…1 from −70 dB to 0 dB full scale, as old player spectrum bars show them.

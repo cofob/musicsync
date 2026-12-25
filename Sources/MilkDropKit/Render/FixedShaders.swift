@@ -23,6 +23,11 @@ enum FixedShaders {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         return t.sample(s, in.uv);
     }
+    fragment float4 md_mix(QuadOut in [[stage_in]], texture2d<float> last [[texture(0)]], texture2d<float> now [[texture(1)]],
+                           constant float &phase [[buffer(0)]]) {
+        constexpr sampler s(filter::nearest, address::clamp_to_edge);
+        return mix(last.sample(s, in.uv), now.sample(s, in.uv), phase);
+    }
     """
 
     static func library(device: MTLDevice, extra: [String]) throws -> MTLLibrary {

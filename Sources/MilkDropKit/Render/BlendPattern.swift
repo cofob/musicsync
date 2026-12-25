@@ -1,5 +1,7 @@
 #if os(Android)
 import Android
+#elseif os(WASI)
+import WASILibc
 #else
 import Foundation
 #endif
@@ -11,7 +13,9 @@ struct BlendPattern {
     private let width: Int, height: Int
 
     /// `width`×`height` mesh cells, so (width + 1)×(height + 1) vertices.
-    init(width: Int, height: Int, aspect: SIMD2<Float>, random: () -> Double = { .random(in: 0..<1) }) {
+    init(width: Int, height: Int, aspect: SIMD2<Float>, random stream: CRandom) {
+        var stream = stream
+        func random() -> Double { Double(stream.next()) / 32768 }
         self.width = width
         self.height = height
         let count = (width + 1) * (height + 1)

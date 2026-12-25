@@ -51,11 +51,16 @@ void scenes(Engine& scene, int& time, Load load, Output output, Capture capture)
     check(load("Renderer/Tests/Dark.milk",0) == 1,"Missing title background");
     draw(true);
     check(center(capture()) == 0,"Limiter retained stale history");
-    std::vector<uint8_t> title(64*32*4,255);
+    // Only the upper left quarter is white, which shows a mirrored title.
+    std::vector<uint8_t> title(64*32*4);
+    for (int y=0;y<16;y++) std::fill_n(title.begin()+y*64*4,32*4,255);
     scene.title(title.data(),64,32,.5);
     for (int i=0;i<15;i++) draw(false);
     auto text = capture();
-    check(center(text)>100,"GPU title missing");
+    int quarters[4]{};
+    for (int i=0;i<W*H;i++) if (text[i*4]>100) ++quarters[(i%W >= W/2) + 2*(i/W >= H/2)];
+    check(quarters[0]>100,"GPU title missing");
+    check(quarters[0] > 20*(quarters[1]+quarters[2]+quarters[3]),"GPU title mirrored");
     record("title",text);
     scene.title(nullptr,0,0,0);
     draw(false);
@@ -88,6 +93,28 @@ void scenes(Engine& scene, int& time, Load load, Output output, Capture capture)
     // CustomShapes uses 1 - 2*y in GL clip space. The Metal geometry pass
     // negates that y before the comp pass samples row zero at the top.
     check(pixel(88,146,0)-pixel(88,34,0)>50,"Mirrored shape");
+
+    // Both polar spaces use the original MilkDrop aspect adjustment. Warp
+    // angles are signed and point up; composite angles wrap and point down.
+    constexpr double pi = 3.14159265358979323846;
+    for (bool warp : {true,false}) {
+        check(load(warp ? "Renderer/Tests/PolarWarp.milk" : "Renderer/Tests/PolarComp.milk",0) == 1,
+              "Missing polar coordinate probe");
+        draw(false);
+        auto picture = capture();
+        for (int x : {W/4, W*3/4}) for (int y : {H/4, H*3/4}) {
+            double px = (x+.5)/W*2-1;
+            double py = ((y+.5)/H*2-1)*H/W;
+            double radius = std::sqrt(px*px+py*py)/(warp ? std::sqrt(2.) : std::sqrt(1.+double(H)*H/(W*W)));
+            double angle = std::atan2(warp ? -py : py,px)/(2*pi);
+            if (warp) angle += .5;
+            else if (angle < 0) angle += 1;
+            size_t i = 4*(y*W+x);
+            check(std::abs(picture[i]-255*radius)<3 && std::abs(picture[i+1]-255*angle)<3,
+                  "Incorrect shader polar coordinates");
+        }
+        record(warp ? "polar-warp" : "polar-comp",picture);
+    }
     // Run the same unmodified presets through both native backends.
     for (auto [file, name] : { std::pair{"Geiss - Myriad Spirals.milk","spirals"},
                                std::pair{"martin - crystal palace.milk","crystal"} }) {

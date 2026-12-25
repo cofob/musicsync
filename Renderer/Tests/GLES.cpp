@@ -39,6 +39,73 @@ struct Context {
 };
 }
 
+/// Linked programs from the disk, and from files that are damaged, belong to another text or are too many.
+static void programs() {
+    using namespace milk;
+    const auto folder = fs::temp_directory_path() / ("milkdrop-programs-" + std::to_string(std::random_device{}()));
+    struct Remove { fs::path path; ~Remove() { gles::programs::use({}); std::error_code ec; fs::remove_all(path, ec); } } remove{folder};
+    gles::programs::use(folder);
+    const std::string head = "#version 300 es\nprecision highp float;\nout vec4 color;\nvoid main() { color = vec4(", red = head + "1, 0, 0, 1); }", green = head + "0, 1, 0, 1); }";
+    GLuint array = 0;
+    glGenVertexArrays(1, &array);
+    const auto shows = [&](const std::string& source, int channel) {
+        const GLuint program = gles::link(gles::quadVS, source.c_str());
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDisable(GL_BLEND);
+        glViewport(0, 0, 4, 4);
+        glBindVertexArray(array);
+        glUseProgram(program);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        uint8_t c[4]{};
+        glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+        glUseProgram(0);
+        glBindVertexArray(0);
+        glDeleteProgram(program);
+        require(c[channel] == 255 && c[1 - channel] == 0, "Wrong program from the disk");
+        require(glGetError() == GL_NO_ERROR, "GLES error with programs from the disk");
+    };
+    const auto files = [&] {
+        std::vector<fs::path> result;
+        for (auto& f : fs::directory_iterator(folder)) result.push_back(f.path());
+        return result;
+    };
+    const auto known = [&](const std::string& source) {
+        const GLuint program = glCreateProgram();
+        const bool found = gles::programs::load(program, gles::programs::key({gles::exactVersion(), gles::quadVS, source.c_str()}));
+        glDeleteProgram(program);
+        return found;
+    };
+    shows(red, 0);
+    if (files().empty()) {
+        std::cout << "This driver does not give its programs" << std::endl;
+        return glDeleteVertexArrays(1, &array);
+    }
+    require(known(red) && !known(green), "The program is not on the disk");
+    shows(red, 0);
+    shows(green, 1);
+    require(files().size() == 2 && known(green), "Expected two programs");
+    const auto size = fs::file_size(files()[0]);
+    for (int damage = 0; damage < 4; ++damage) {
+        const auto list = files();
+        if (damage == 0) for (auto& f : list) fs::resize_file(f, 0);
+        if (damage == 1) for (auto& f : list) fs::resize_file(f, size / 2);
+        if (damage == 2) for (auto& f : list) { std::fstream out(f, std::ios::in | std::ios::out | std::ios::binary); out.seekp(-9, std::ios::end); out << "damage"; }
+        if (damage == 3) { fs::rename(list[0], folder / "other"); fs::rename(list[1], list[0]); fs::rename(folder / "other", list[1]); }
+        require(!known(red) && !known(green), "A damaged program was used");
+        shows(red, 0);
+        shows(green, 1);
+        require(known(red) && known(green), "A damaged program was not replaced");
+    }
+    gles::programs::use(folder, size + size / 2);
+    require(files().size() == 1, "The folder did not get smaller");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    shows(red, 0);
+    require(known(red), "The folder was not made again");
+    glDeleteVertexArrays(1, &array);
+    std::cout << "Programs from the disk passed" << std::endl;
+}
+
 int main(int argc, char** argv) try {
     using namespace milk;
     Context context;
@@ -92,6 +159,7 @@ int main(int argc, char** argv) try {
     };
     validate(true);
     validate(false);
+    programs();
     std::vector<fs::path> paths;
     for (auto& f : fs::directory_iterator("Sources/MilkDropKit/Resources/Presets"))
         if (f.path().extension() == ".milk") paths.push_back(f.path());

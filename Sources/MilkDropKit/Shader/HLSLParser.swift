@@ -63,8 +63,18 @@ struct HLSLParser {
             if current.text == "shader_body" {
                 _ = advance()
                 try expect("{")
+                // MilkDrop inserts its output assignment before the last brace.
+                // A trailing comma thus sequences the last expression with
+                // that assignment, which our generators emit separately.
+                if let end = tokens.lastIndex(where: { $0.text == "}" }),
+                   end > pos, tokens[end - 1].text == "," {
+                    tokens[end - 1].text = ";"
+                }
                 items.append(.shaderBody(try statements(until: "}")))
-                return items // MilkDrop ignores text after the body.
+                // MilkDrop puts its output assignment before the last brace and ignores the text after it. With one
+                // brace too many, the body ends early and the assignment is outside of it, which does not compile.
+                if tokens[pos...].contains(where: { $0.kind == .punct && $0.text == "}" }) { throw error("'}' after the end of shader_body") }
+                return items
             }
             if current.text == "struct" || current.text == "typedef" { throw error("unsupported declaration") }
             var quals: Set<String> = []

@@ -9,10 +9,13 @@
 #   - the final image goes to framebuffer `projectm_reference_fbo` (the tool's FBO), not to 0;
 #   - rand_preset, rand_frame and the rot_* random values are 0.5; hue offsets are 0.5 (MilkDropKit's rand_start);
 #   - EEL rand(n) uses 0.5 in place of the Mersenne Twister value;
-#   - randNN textures pick with a fixed seed (the pick still differs from MilkDropKit's).
+#   - random textures and generated noise use seed 1 (the algorithms still differ from MilkDropKit's).
+#   - the incremental corpus suite sets MILKDROP_REFERENCE_SEED=1 to use
+#     seeded random streams for equations, shaders and hue as well.
 set -euo pipefail
 
 version=4.1.8
+platform="$(uname -s)"
 cache="${PROJECTM_CACHE:-${TMPDIR:-/tmp}/projectm-reference}"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 tool_src="$repo/Tests/MilkDropParityTests/ProjectM/projectm-render.c"
@@ -29,10 +32,11 @@ if [ ! -f "$src/.patched" ]; then
     tar xzf "$tarball" -C "$cache/src"
     lib="$src/src/libprojectM"
     perl -0pi -e 's/auto currentTime = std::chrono::high_resolution_clock::now\(\);\n\n    double currentFrameTime = std::chrono::duration<double>\(currentTime - m_startTime\).count\(\);/static long calls = -1;\n    double currentFrameTime = static_cast<double>(calls++) \/ 60.0;/' "$lib/TimeKeeper.cpp"
-    perl -0pi -e 's/glBindFramebuffer\(GL_DRAW_FRAMEBUFFER, 0\);/glBindFramebuffer(GL_DRAW_FRAMEBUFFER, projectm_reference_fbo);/; s/namespace libprojectM \{/extern "C" { unsigned int projectm_reference_fbo = 0; }\n\nnamespace libprojectM {/' "$lib/ProjectM.cpp"
+    perl -0pi -e 's/glBindFramebuffer\(GL_DRAW_FRAMEBUFFER, 0\);/glBindFramebuffer(GL_DRAW_FRAMEBUFFER, projectm_reference_fbo);/; s/GLenum backBuf = GL_BACK;/GLenum backBuf = projectm_reference_fbo ? GL_COLOR_ATTACHMENT0 : GL_BACK;/; s/srand\(time\(nullptr\)\)/srand(1)/; s/namespace libprojectM \{/extern "C" { unsigned int projectm_reference_fbo = 0; }\n\nnamespace libprojectM {/' "$lib/ProjectM.cpp"
     perl -pi -e 's/static auto floatRand = \[\]\(\) \{.*\};/static auto floatRand = []() { return 0.5f; };/' "$lib/MilkdropPreset/MilkdropShader.cpp"
     perl -pi -e 's/(hueRandomOffsets\[\d\]) = .*;/$1 = 0.5f;/' "$lib/MilkdropPreset/PresetState.cpp"
     perl -pi -e 's/rndEngine\(rndDevice\(\)\)/rndEngine(1u)/' "$lib/Renderer/TextureManager.cpp"
+    perl -pi -e 's/static_cast<uint32_t>\(std::chrono::system_clock::now\(\).time_since_epoch\(\).count\(\)\)/1u/g' "$lib/Renderer/MilkdropNoise.cpp"
     perl -pi -e 's/prjm_eval_genrand_int32\(\) \* \(1.0 \/ \(double\) 0xFFFFFFFF\) \* rand_max/0.5 * rand_max/' \
         "$src/vendor/projectm-eval/projectm-eval/TreeFunctions.c"
     grep -q "calls++" "$lib/TimeKeeper.cpp" && grep -q projectm_reference_fbo "$lib/ProjectM.cpp" \
@@ -43,22 +47,55 @@ if [ ! -f "$src/.patched" ]; then
     touch "$src/.patched"
 fi
 
-if [ ! -f "$cache/install/lib/libprojectM-4.a" ]; then
+# Also update previously prepared trees. The reference FBO requires a color
+# attachment draw buffer on GLES. Noise must not depend on the wall clock.
+lib="$src/src/libprojectM"
+if [ ! -f "$src/.reference-r2" ]; then
+    perl -pi -e 's/GLenum backBuf = GL_BACK;/GLenum backBuf = projectm_reference_fbo ? GL_COLOR_ATTACHMENT0 : GL_BACK;/; s/srand\(time\(nullptr\)\)/srand(1)/' "$lib/ProjectM.cpp"
+    perl -pi -e 's/static_cast<uint32_t>\(std::chrono::system_clock::now\(\).time_since_epoch\(\).count\(\)\)/1u/g' "$lib/Renderer/MilkdropNoise.cpp"
+    touch "$src/.reference-r2"
+fi
+if [ ! -f "$src/.reference-r3" ]; then
+    perl -0pi -e 's/#include <algorithm>/#include <algorithm>\n#include <cstdlib>\n#include <cstdint>/; s/static auto floatRand = \[\]\(\) \{ return 0.5f; \};/static auto floatRand = []() {\n    if (!std::getenv("MILKDROP_REFERENCE_SEED")) return 0.5f;\n    static uint64_t state = 1;\n    state = state * 6364136223846793005ULL + 1442695040888963407ULL;\n    return static_cast<float>((state >> 11) * 0x1p-53);\n};/' "$lib/MilkdropPreset/MilkdropShader.cpp"
+    perl -pi -e 's/#include <random>/#include <random>\n#include <cstdlib>/; s/randomGenerator\(randomDevice\(\)\)/randomGenerator(1u)/; s/hueRandomOffsets\[0\] = 0.5f;/hueRandomOffsets[0] = std::getenv("MILKDROP_REFERENCE_SEED") ? static_cast<float>(distrib(randomGenerator) % 64841L) * 0.01f : 0.5f;/; s/hueRandomOffsets\[1\] = 0.5f;/hueRandomOffsets[1] = std::getenv("MILKDROP_REFERENCE_SEED") ? static_cast<float>(distrib(randomGenerator) % 53751L) * 0.01f : 0.5f;/; s/hueRandomOffsets\[2\] = 0.5f;/hueRandomOffsets[2] = std::getenv("MILKDROP_REFERENCE_SEED") ? static_cast<float>(distrib(randomGenerator) % 42661L) * 0.01f : 0.5f;/; s/hueRandomOffsets\[3\] = 0.5f;/hueRandomOffsets[3] = std::getenv("MILKDROP_REFERENCE_SEED") ? static_cast<float>(distrib(randomGenerator) % 31571L) * 0.01f : 0.5f;/' "$lib/MilkdropPreset/PresetState.cpp"
+    perl -pi -e 's/#include <stdint.h>/#include <stdint.h>\n#include <stdlib.h>/; s/uint32_t s = 0x4141f00d;/uint32_t s = 1u;/; s/0.5 \* rand_max/(getenv("MILKDROP_REFERENCE_SEED") ? prjm_eval_genrand_int32() * (1.0 \/ (double) 0xFFFFFFFF) : 0.5) * rand_max/' "$src/vendor/projectm-eval/projectm-eval/TreeFunctions.c"
+    touch "$src/.reference-r3"
+fi
+if [ ! -f "$src/.reference-r4" ]; then
+    # 4.1.8 catches these as std::exception, losing the underlying message.
+    # Supply it to the failure callback without changing whether a preset loads.
+    perl -0pi -e 's/    const std::string& message\(\) const/    const char* what() const noexcept override { return m_message.c_str(); }\n\n    const std::string\& message() const/g' "$lib/MilkdropPreset/MilkdropPresetExceptions.hpp"
+    touch "$src/.reference-r4"
+fi
+if [ "$platform" = Linux ] && [ ! -f "$src/.gles-patched" ]; then
+    # SOIL's GLES3 mode also needs its GLES2 declarations on Linux.
+    perl -0pi -e 's/#define SOIL_X11_PLATFORM/#if !defined(SOIL_GLES3)\n\t#define SOIL_X11_PLATFORM\n\t#endif/' "$src/vendor/SOIL2/SOIL2.c"
+    perl -0pi -e 's/SOIL_GLES3\n/SOIL_GLES3\n            SOIL_GLES2\n/' "$src/vendor/SOIL2/CMakeLists.txt"
+    touch "$src/.gles-patched"
+fi
+
+if [ ! -f "$cache/install/lib/libprojectM-4.a" ] || [ "$src/.reference-r4" -nt "$cache/install/lib/libprojectM-4.a" ]; then
     if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
         [ -x "$cache/venv/bin/ninja" ] || { python3 -m venv "$cache/venv" && "$cache/venv/bin/pip" install -q cmake ninja; } >&2
         export PATH="$cache/venv/bin:$PATH"
     fi
-    cmake -S "$src" -B "$cache/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    gles=OFF
+    [ "$platform" != Linux ] || gles=ON
+    cmake -S "$src" -B "$cache/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DENABLE_GLES="$gles" \
         -DENABLE_PLAYLIST=OFF -DENABLE_SYSTEM_PROJECTM_EVAL=OFF -DCMAKE_INSTALL_PREFIX="$cache/install" >&2
     cmake --build "$cache/build" >&2
     cmake --install "$cache/build" >&2
 fi
 
 tool="$cache/bin/projectm-render"
-if [ ! -x "$tool" ] || [ "$tool_src" -nt "$tool" ]; then
+if [ ! -x "$tool" ] || [ "$tool_src" -nt "$tool" ] || [ "$cache/install/lib/libprojectM-4.a" -nt "$tool" ]; then
     mkdir -p "$cache/bin"
+    if [ "$platform" = Darwin ]; then
+        libraries=(-lc++ -framework OpenGL -framework CoreGraphics -framework ImageIO -framework CoreFoundation)
+    else
+        libraries=(-lstdc++ -lGLESv2 -lEGL -ldl -lm -pthread)
+    fi
     clang -O2 -std=c11 -Wall -DGL_SILENCE_DEPRECATION -I"$cache/install/include" "$tool_src" -o "$tool" \
-        "$cache/install/lib/libprojectM-4.a" "$cache/build/vendor/projectm-eval/projectm-eval/libprojectM_eval.a" -lc++ \
-        -framework OpenGL -framework CoreGraphics -framework ImageIO -framework CoreFoundation >&2
+        "$cache/install/lib/libprojectM-4.a" "$cache/build/vendor/projectm-eval/projectm-eval/libprojectM_eval.a" "${libraries[@]}" >&2
 fi
 echo "$tool"

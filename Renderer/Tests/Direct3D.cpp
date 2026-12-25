@@ -1,16 +1,91 @@
 // Offscreen Direct3D 11 hardware test. Run from the repository root.
+#define MILKDROP_CAPTURE_TELEMETRY
 #include "Direct3D.hpp"
 #include "Scenes.hpp"
+#include "CorpusCapture.hpp"
 #include <iostream>
 
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-int main(int argc, char** argv) try {
+static int captureCorpus(int argc, wchar_t** argv) {
+    using namespace milk;
+    using namespace milk::d3d;
+    corpus::Input input(argc,argv);
+    const corpus::Bench size;
+    Device d;
+    d.create();
+    std::wcout << d.adapter().Description << std::endl;
+    GPU gpu(d);
+    gpu.initialize();
+    Engine engine(gpu);
+    engine.initialize(1,32768);
+    engine.referenceSetup(size.width,size.height,60);
+    std::ofstream telemetry(input.out / "telemetry.tsv");
+    corpus::telemetryHeader(telemetry);
+    if (!size) engine.captureUniforms = &telemetry;
+    auto show = [&](const fs::path& preset,double blend) {
+        auto prepared = std::make_unique<Compiled>(d.device.Get());
+        for (auto& dir : input.textures) prepared->shaders.directories.add(dir);
+        prepared->shaders.directories.referenceMode = true;
+        require(prepared->load(preset,MD_D3D),"Cannot compile preset");
+        if (!prepared->shaders.log.empty()) std::cerr << prepared->shaders.log << '\n';
+        prepared->shaders.upload(d);
+        int status = engine.show(std::move(prepared),blend);
+        require(status == 1 || (status == 2 && corpus::allowsFallback()),"Shader fallback or preset failed");
+    };
+    Image surface;
+    surface.create(d,size.width,size.height,false,nullptr,1,DXGI_FORMAT_B8G8R8A8_UNORM);
+    if (size) {
+        ComPtr<ID3D11Query> done;
+        const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT,0};
+        check(d.device->CreateQuery(&event,&done));
+        corpus::bench(input,size,[&]{ show(input.preset,0); },[&](const float* pcm,double now) {
+            gpu.output(surface.draw.Get(),false);
+            require(engine.render(pcm,size.width,size.height,44100,now),"Render failed");
+        },[&]{
+            d.context->End(done.Get());
+            d.context->Flush();
+            while (d.context->GetData(done.Get(),nullptr,0,0) == S_FALSE) {}
+        });
+        return 0;
+    }
+    show(input.previous.empty() ? input.preset : input.previous,0);
+    ComPtr<ID3D11Resource> target;
+    surface.draw->GetResource(&target);
+    ComPtr<ID3D11Texture2D> staging;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=size.width; desc.Height=size.height; desc.ArraySize=desc.MipLevels=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    desc.SampleDesc.Count=1;
+    check(d.device->CreateTexture2D(&desc,nullptr,&staging));
+    corpus::Pixels pixels(size.width*size.height*4);
+    int frame = 0;
+    corpus::capture(input,[&](const float* pcm,double now) {
+        if (frame++ == input.lead && !input.previous.empty()) show(input.preset,2.7);
+        gpu.output(surface.draw.Get(),false);
+        require(engine.render(pcm,size.width,size.height,44100,now),"Render failed");
+        d.context->CopyResource(staging.Get(),target.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(d.context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped));
+        for (int y=0;y<size.height;y++) {
+            auto* row = pixels.data()+y*size.width*4;
+            std::memcpy(row,static_cast<const uint8_t*>(mapped.pData)+y*mapped.RowPitch,size.width*4);
+            for (int x=0;x<size.width;x++) std::swap(row[4*x],row[4*x+2]);
+        }
+        d.context->Unmap(staging.Get(),0);
+        check(d.device->GetDeviceRemovedReason());
+    },[&]{ return pixels; });
+    return 0;
+}
+
+int wmain(int argc, wchar_t** argv) try {
     using namespace milk;
     using namespace milk::d3d;
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+    if (argc > 1 && std::wstring(argv[1]) == L"--capture") return captureCorpus(argc-1,argv+1);
     Device d;
     d.create();
     std::wcout << d.adapter().Description << std::endl;
@@ -69,7 +144,7 @@ int main(int argc, char** argv) try {
     std::cout << "All four corners correct after 7 aspect/size changes" << std::endl;
     surface = std::make_shared<Image>();
     surface->create(d,tests::W,tests::H,false,nullptr,1,DXGI_FORMAT_B8G8R8A8_UNORM);
-    tests::scenes(engine,frame,load,[&](bool limit) { gpu.output(surface->draw.Get(),limit); },[&] {
+    auto capture = [&] {
         ComPtr<ID3D11Resource> target;
         surface->draw->GetResource(&target);
         ComPtr<ID3D11Texture2D> staging;
@@ -92,14 +167,37 @@ int main(int argc, char** argv) try {
         }
         d.context->Unmap(staging.Get(),0);
         return data;
-    });
+    };
+    tests::scenes(engine,frame,load,[&](bool limit) { gpu.output(surface->draw.Get(),limit); },capture);
     std::vector<fs::path> paths;
     for (auto& f : fs::directory_iterator("Sources/MilkDropKit/Resources/Presets"))
         if (f.path().extension() == ".milk") paths.push_back(f.path());
     std::sort(paths.begin(), paths.end());
+    // A 120 Hz display shows 60 steps per second: every other picture is the mean of its neighbors.
+    require(load(paths.front(),0) == 1,"Missing preset for the step test");
+    std::vector<float> stereo(4096);
+    std::array<tests::Frame,3> shown;
+    int mixtures = 0, moved = 0;
+    for (int i = 0; i < 180; ++i) {
+        for (int k = 0; k < 4096; ++k) stereo[k] = .4f * std::sin((i * 367 + k / 2) * .05f);
+        gpu.output(surface->draw.Get(),false);
+        require(engine.render(stereo.data(),tests::W,tests::H,44100,100 + i / 120.,Pace{60}),"Paced render failed");
+        if (i < 140) continue;
+        shown = {std::move(shown[1]),std::move(shown[2]),capture()};
+        if (shown[0].empty()) continue;
+        int most = 0, change = 0;
+        for (size_t k = 0; k < shown[0].size(); ++k) {
+            most = std::max(most,std::abs(shown[0][k] + shown[2][k] - 2 * shown[1][k]));
+            change = std::max(change,std::abs(shown[0][k] - shown[2][k]));
+        }
+        mixtures += most <= 2;
+        moved += change > 8;
+    }
+    require(mixtures >= 19 && mixtures < 38 && moved > 30,"Pictures between two steps are not their mean");
+    std::cout << "120 Hz display with 60 steps passed" << std::endl;
     int total = 0, failed = 0;
     for (const auto& file : paths) {
-        if (argc > 1 && total >= std::atoi(argv[1])) break;
+        if (argc > 1 && total >= std::wcstol(argv[1],nullptr,10)) break;
         try {
             require(load(file, total % 10 == 0 ? .1 : 0) == 1, "Shader fallback");
             draw(320, 180);

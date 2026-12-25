@@ -1,31 +1,41 @@
-#if !os(Android)
+#if !os(Android) && !os(WASI)
 import Foundation
 #endif
 
 /// What every equation block sees each frame besides the preset's own variables.
 struct FrameGlobals {
-    var time = 0.0, fps = 60.0, frame = 0.0
+    var time = 0.0, fps = 60.0, frame = 0.0, progress = 0.0
     var bass = 1.0, mid = 1.0, treb = 1.0, bassAtt = 1.0, midAtt = 1.0, trebAtt = 1.0
+    /// `AudioLevels.trebleSum`, for wave mode 3.
+    var trebleSum = 1.0
     var meshSize = SIMD2<Int>(48, 36)
     /// Butterchurn's `aspectx`/`aspecty` (≤ 1); presets get their inverses under these names.
     var aspect = SIMD2<Double>(1, 1)
     var pixels = SIMD2<Int>(1, 1)
 
+    /// What waves and shapes get. To them `aspectx` and the other names below are variables of their own, 0 at first.
+    var elementNamed: [(String, Double)] {
+        [("time", time), ("fps", fps), ("frame", frame), ("progress", progress), ("bass", bass), ("mid", mid), ("treb", treb),
+         ("bass_att", bassAtt), ("mid_att", midAtt), ("treb_att", trebAtt)]
+    }
+
     var named: [(String, Double)] {
-        [("time", time), ("fps", fps), ("frame", frame), ("bass", bass), ("mid", mid), ("treb", treb),
-         ("bass_att", bassAtt), ("mid_att", midAtt), ("treb_att", trebAtt),
-         ("meshx", Double(meshSize.x)), ("meshy", Double(meshSize.y)), ("aspectx", 1 / aspect.x), ("aspecty", 1 / aspect.y),
+        // The original has them as 32-bit floats: 4/3 is 1.3333334.
+        let inverse = 1 / SIMD2(Float(aspect.x), Float(aspect.y))
+        return elementNamed + [
+         ("meshx", Double(meshSize.x)), ("meshy", Double(meshSize.y)), ("aspectx", Double(inverse.x)), ("aspecty", Double(inverse.y)),
          ("pixelsx", Double(pixels.x)), ("pixelsy", Double(pixels.y))]
     }
 }
 
-/// The main preset's init, per-frame and per-pixel code over one variable scope, with butterchurn's lifetimes:
-/// the file's values come back every frame, q1…q32 come back to their values after init, the preset's own
-/// variables carry over, and per-pixel changes do not reach the next frame.
+/// MilkDrop's frame and vertex VMs have independent local variables and
+/// megabufs. Frame values and q variables are transmitted each frame; vertex
+/// temporaries persist in their own VM across vertices and frames.
 final class PresetEquations {
     static let qNames = (1...32).map { "q\($0)" }
     let preset: Preset
     let scope: EELScope
+    let pixelScope: EELScope
     let memory: EELMemory
     let pixel: EELProgram
     private let frame: EELProgram
@@ -34,10 +44,10 @@ final class PresetEquations {
     private var qInit: [Double]
     /// q1…q32 after this frame's per-frame code, for waves, shapes and shaders.
     private(set) var q: [Double]
-    /// The variables after per-frame code, read by name; per-pixel code changes the scope but not these.
+    /// The variables after per-frame code and the settings it cannot reach, read by name.
     private(set) var values: [String: Double] = [:]
     private var valueSlots: [(String, Int)] = []
-    private var afterFrame: [Double] = []
+    private let fileValues: [String: Double]
     /// Per-pixel code may run on copies of `scope` (`EELProgram.isIndependent`); the copies are kept between frames.
     private let pixelIndependent: Bool
     private var pixelCopies: [EELScope] = []
@@ -47,20 +57,27 @@ final class PresetEquations {
         memory = EELMemory(budget: globals.budget)
         let scope = EELScope(memory: memory, globals: globals, random: random)
         self.scope = scope
+        let pixelScope = EELScope(memory: EELMemory(budget: globals.budget), globals: globals, random: random)
+        self.pixelScope = pixelScope
         let initCode = scope.compileOrSkip(preset.initCode)
         frame = scope.compileOrSkip(preset.frameCode)
-        pixel = scope.compileOrSkip(preset.pixelCode)
-        base = preset.values.map { (scope.slot($0.key), $0.value) }
+        pixel = pixelScope.compileOrSkip(preset.pixelCode)
+        base = preset.values.filter { PresetKeys.variables.contains($0.key) }.map { (scope.slot($0.key), $0.value) }
         qSlots = Self.qNames.map(scope.slot)
-        pixelIndependent = pixel.isIndependent(fresh: Set(WarpMesh.pixelInputs.map(scope.slot)))
-        valueSlots = (Set(preset.values.keys).union(PresetKeys.preset.keys).union(Self.qNames).union(["old_wave_mode"]))
-            .map { ($0, scope.slot($0)) }
+        pixelIndependent = pixel.isIndependent(fresh: Set(WarpMesh.pixelInputs.map(pixelScope.slot)))
+        valueSlots = PresetKeys.variables.union(Self.qNames).map { ($0, scope.slot($0)) }
+        fileValues = preset.values.filter { !PresetKeys.variables.contains($0.key) }
         qInit = Array(repeating: 0, count: 32)
         q = qInit
         setBase(now)
         scope.run(initCode)
         qInit = qSlots.map { scope[$0] }
-        runFrame(now)
+        // The original executes only per_frame_init at load. A speculative
+        // frame here would advance the preset's private counters and registers
+        // before any audio or feedback frame exists.
+        setBase(now)
+        for (slot, value) in zip(qSlots, qInit) { scope[slot] = value }
+        refreshFrame(now)
     }
 
     /// Runs per-frame code; `values` and `q` then hold its results.
@@ -68,24 +85,32 @@ final class PresetEquations {
         setBase(now)
         for (slot, value) in zip(qSlots, qInit) { scope[slot] = value }
         scope.run(frame)
+        refreshFrame(now)
+    }
+
+    private func refreshFrame(_ now: FrameGlobals) {
         q = qSlots.map { scope[$0] }
-        values = Dictionary(uniqueKeysWithValues: valueSlots.map { ($0.0, scope[$0.1]) })
-        afterFrame = scope.snapshot()
+        values = fileValues
+        for (name, slot) in valueSlots { values[name] = scope[slot] }
+        values["gamma"] = values["gamma"].map { max(0, min(8, $0)) }
+        values["echo_zoom"] = values["echo_zoom"].map { max(0.001, min(1000, $0)) }
+        if !pixel.isEmpty {
+            for (name, value) in now.named { pixelScope[name] = value }
+            for (name, value) in zip(Self.qNames, q) { pixelScope[name] = value }
+        }
     }
 
     /// `count` scopes holding this frame's per-frame results, one per thread, or nil when per-pixel code must run
     /// vertex after vertex on `scope`.
     func pixelScopes(_ count: Int) -> [EELScope]? {
         guard pixelIndependent, count > 1 else { return nil }
-        if pixelCopies.count != count || pixelCopies.first?.variableCount != scope.variableCount {
-            pixelCopies = (0..<count).map { _ in scope.copy() }
+        if pixelCopies.count != count || pixelCopies.first?.variableCount != pixelScope.variableCount {
+            pixelCopies = (0..<count).map { _ in pixelScope.copy() }
         }
-        for copy in pixelCopies { copy.restore(afterFrame) }
+        let snapshot = pixelScope.snapshot()
+        for copy in pixelCopies { copy.restore(snapshot) }
         return pixelCopies
     }
-
-    /// Undoes what per-pixel code changed, so the next frame starts from the per-frame results.
-    func endPixels() { scope.restore(afterFrame) }
 
     private func setBase(_ now: FrameGlobals) {
         for (slot, value) in base { scope[slot] = value }

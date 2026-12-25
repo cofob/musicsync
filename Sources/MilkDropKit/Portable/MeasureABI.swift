@@ -1,4 +1,4 @@
-#if !canImport(Metal) && !os(Android)
+#if !canImport(Metal) && !os(Android) && !os(WASI)
 import Foundation
 import Support
 

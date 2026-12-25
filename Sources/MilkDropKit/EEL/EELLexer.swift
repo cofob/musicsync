@@ -48,15 +48,33 @@ enum EELLexer {
             }
             let start = i
             if isDigit(c) || c == 46 {
+                // The original has these forms of a number: `12`, `1.5`, `1.5e3` without a sign, and hexadecimal `1fh`.
+                // So `1.5e-3` is 1.5 minus 3, and `1e3` is a number and a name, which is an error.
+                var end = i
+                while isDigit(at(end)) || (at(end) | 0x20) >= 97 && (at(end) | 0x20) <= 102 { end += 1 }
+                if isDigit(c), at(end) | 0x20 == 104 {
+                    let value = s[i..<end].reduce(Int32(0)) { $0 << 4 &+ Int32(isDigit($1) ? $1 - 48 : ($1 | 0x20) - 87) }
+                    i = end + 1
+                    tokens.append(EELToken(kind: .number(Double(value)), line: line))
+                    continue
+                }
                 while isDigit(at(i)) { i += 1 }
-                if at(i) == 46 { i += 1 }
-                while isDigit(at(i)) { i += 1 }
-                if at(i) | 0x20 == 101, isDigit(at(i + 1)) || (at(i + 1) == 43 || at(i + 1) == 45) && isDigit(at(i + 2)) {
-                    i += 2
+                let whole = at(i) != 46
+                if !whole {
+                    i += 1
                     while isDigit(at(i)) { i += 1 }
                 }
-                // NS-EEL2 reads a lone `.` with atof, as 0.
-                guard let value = text(start) == "." ? 0 : Double(text(start)) else { throw EELError("line \(line): bad number '\(text(start))'") }
+                // atof reads as much as makes sense: 0 of a lone `.`, 1.5 of `1.5e`.
+                var number = i - start > 1 || whole ? text(start) : "0"
+                if !whole, at(i) | 0x20 == 101 {
+                    i += 1
+                    let digits = i
+                    while isDigit(at(i)) { i += 1 }
+                    if i > digits { number += "e" + text(digits) }
+                }
+                guard var value = Double(number) else { throw EELError("line \(line): bad number '\(text(start))'") }
+                // It reads a number without a point with atoi, which stops at the largest 32-bit integer.
+                if whole { value = min(value, 2_147_483_647) }
                 tokens.append(EELToken(kind: .number(value), line: line))
             } else if isNameStart(c) {
                 while isNameStart(at(i)) || isDigit(at(i)) { i += 1 }

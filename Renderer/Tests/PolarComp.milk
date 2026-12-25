@@ -1,0 +1,7 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=2
+PSVERSION_WARP=0
+PSVERSION_COMP=2
+[preset00]
+fDecay=0.98
+comp_1=`shader_body {ret = float3(rad, ang/6.28318530718, 0);}

@@ -20,7 +20,8 @@ enum EELTarget {
 }
 
 /// Recursive descent parser with NS-EEL2 precedence (low to high):
-/// assignment, `?:`, `&& ||`, comparisons, `& |`, `+ -`, `* / %`, `^`, unary `- + !`.
+/// assignment, `?:`, `&& ||`, comparisons, `& |`, `+ -`, `* /`, unary signs, `% ^`.
+/// Comparisons group from the right: `a > b <= c` is `a > (b <= c)`.
 /// As in NS-EEL2, an assignment binds to the variable right before it: `a * b = c` is `a * (b = c)`.
 struct EELParser {
     private static let levels: [[String: EELOp]] = [
@@ -28,8 +29,7 @@ struct EELParser {
         ["==": .eq, "!=": .ne, "<": .lt, ">": .gt, "<=": .le, ">=": .ge],
         ["&": .bitAnd, "|": .bitOr],
         ["+": .add, "-": .sub],
-        ["*": .mul, "/": .div, "%": .mod],
-        ["^": .pow],
+        ["*": .mul, "/": .div],
     ]
     private static let assignments: [String: EELOp?] = ["=": nil, "+=": .add, "-=": .sub, "*=": .mul, "/=": .div, "%=": .mod, "^=": .pow]
     private static let functions: [String: (EELOp, Int)] = [
@@ -43,6 +43,10 @@ struct EELParser {
         "_equal": (.eq, 2), "_noteq": (.ne, 2), "_below": (.lt, 2), "_above": (.gt, 2), "_beleq": (.le, 2), "_aboeq": (.ge, 2),
         "_mod": (.mod, 2), "_not": (.not, 1),
     ]
+
+    /// The functions that `call` makes other nodes of.
+    private static let special: Set = ["if", "_if", "_and", "_or", "_set", "assign", "loop", "while", "exec2", "exec3", "freembuf", "megabuf",
+                                       "gmegabuf"]
 
     private let tokens: [EELToken]
     private var pos = 0
@@ -85,7 +89,7 @@ struct EELParser {
         var left = try binary(level + 1)
         while let symbol = tokens[pos].symbol, let op = Self.levels[level][symbol] {
             pos += 1
-            let right = try binary(level + 1)
+            let right = try binary(level == 1 ? level : level + 1)
             left = switch op {
             case .and: .and(left, right)
             case .or: .or(left, right)
@@ -95,13 +99,23 @@ struct EELParser {
         return left
     }
 
-    private mutating func unary() throws -> EELNode {
-        if accept("+") { return try unary() }
-        if accept("!") { return .call(.not, [try unary()]) }
-        guard accept("-") else { return try primary() }
-        let value = try unary()
-        if case .number(let n) = value { return .number(-n) }
-        return .call(.neg, [value])
+    private mutating func unary(allowPower: Bool = true) throws -> EELNode {
+        if accept("+") { return try unary(allowPower: allowPower) }
+        if accept("!") { return .call(.not, [try unary(allowPower: allowPower)]) }
+        if accept("-") {
+            let value = try unary(allowPower: allowPower)
+            if case .number(let n) = value { return .number(-n) }
+            return .call(.neg, [value])
+        }
+        // The original preprocessor rewrites % and ^ from left to right
+        // before evaluating a leading sign. A signed right operand is legal.
+        var value = try primary()
+        while allowPower && (peek("%") || peek("^")) {
+            let op: EELOp = peek("%") ? .mod : .pow
+            pos += 1
+            value = .call(op, [value, try unary(allowPower: false)])
+        }
+        return value
     }
 
     private mutating func primary() throws -> EELNode {
@@ -113,6 +127,8 @@ struct EELParser {
             guard accept("=") else { return .number(n) }
             return try ternary()
         case .name(let name):
+            // The original drops the whole program when a function has no arguments, as in `rot * sin * 2`.
+            if Self.functions[name] != nil || Self.special.contains(name), tokens[pos + 1].symbol != "(" { throw unexpected() }
             pos += 1
             return accept("(") ? try call(name) : try assignment(to: .variable(resolve(name)))
         case .symbol("("):

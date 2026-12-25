@@ -1,3 +1,4 @@
+import Foundation
 @testable import MilkDropKit
 
 /// Prints a parsed shader back as HLSL with every operation in parentheses. butterchurn's converter loses the
@@ -20,6 +21,17 @@ enum HLSLPrinter {
             case .shaderBody(let body): return "shader_body " + block(body)
             }
         }.joined(separator: "\n")
+    }
+
+    /// The .milk text for butterchurn, with the shaders that parse printed in full parentheses.
+    static func referenceMilk(_ milk: String, _ preset: Preset) -> String {
+        var lines = milk.components(separatedBy: .newlines)
+        for (prefix, hlsl) in [("warp_", preset.warp), ("comp_", preset.comp)] {
+            guard let text = parenthesized(hlsl) else { continue }
+            lines.removeAll { $0.lowercased().hasPrefix(prefix) }
+            lines += text.split(separator: "\n").enumerated().map { "\(prefix)\($0.offset + 1)=`\($0.element)" }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Samplers the converter declares itself.

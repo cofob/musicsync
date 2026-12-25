@@ -66,6 +66,7 @@ import Testing
         let renderer = try #require(Renderer(device: device))
         let preset = PresetFile.parse("""
             [preset00]
+            MILKDROP_PRESET_VERSION=201
             fWaveAlpha=0
             mv_a=0
             warp_1=`shader_body { ret = 0.5; }
@@ -80,7 +81,7 @@ import Testing
         guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
         let renderer = try #require(Renderer(device: device))
         func level(_ lines: String, warp: Double) async throws -> Double {
-            let preset = PresetFile.parse("[preset00]\nfWaveAlpha=0\nmv_a=0\n\(lines)\nwarp_1=`shader_body { ret = \(warp); }", name: "T")
+            let preset = PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_COMP=0\nfWaveAlpha=0\nmv_a=0\n\(lines)\nwarp_1=`shader_body { ret = \(warp); }", name: "T")
             return try await Self.render(preset, frames: 1, renderer: renderer, screen: screen)
         }
         #expect(abs(try await level("fGammaAdj=1\nbSolarize=1", warp: 0.5) - 128) < 3)
@@ -94,7 +95,7 @@ import Testing
         guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
         let renderer = try #require(Renderer(device: device))
         renderer.limitsBrightness = true
-        func preset(_ value: Double) -> Preset { PresetFile.parse("[preset00]\nfWaveAlpha=0\nmv_a=0\ncomp_1=`shader_body { ret = \(value); }", name: "T") }
+        func preset(_ value: Double) -> Preset { PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=0\nfWaveAlpha=0\nmv_a=0\ncomp_1=`shader_body { ret = \(value); }", name: "T") }
         #expect(try await Self.render(preset(0), frames: 1, renderer: renderer, screen: screen) < 1)
         #expect(try await Self.render(preset(1), frames: 1, renderer: renderer, screen: screen) < 20)
         #expect(try await Self.render(preset(1), frames: 120, renderer: renderer, screen: screen) > 250)
@@ -104,7 +105,7 @@ import Testing
     @Test func globalWithoutInitializerIsZero() async throws {
         guard let device = MTLCreateSystemDefaultDevice(), let screen = Self.screen(device) else { return }
         let renderer = try #require(Renderer(device: device))
-        let preset = PresetFile.parse("[preset00]\nfWaveAlpha=0\ncomp_1=`float2 g;\ncomp_2=`shader_body { ret = 0.5 + abs(g.x) + abs(g.y); }", name: "T")
+        let preset = PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=0\nfWaveAlpha=0\ncomp_1=`float2 g;\ncomp_2=`shader_body { ret = 0.5 + abs(g.x) + abs(g.y); }", name: "T")
         #expect(abs(try await Self.render(preset, frames: 1, renderer: renderer, screen: screen) - 128) < 3)
     }
 
@@ -132,7 +133,7 @@ import Testing
     @Test func angleIsPerPixel() async throws {
         guard let device = MTLCreateSystemDefaultDevice(), let screen = RendererTests.screen(device, 320, 200) else { return }
         let renderer = try #require(Renderer(device: device, random: { 0.5 }))
-        let preset = PresetFile.parse("[preset00]\nPSVERSION_COMP=2\ncomp_1=`shader_body { ret = abs(ang) / 3.1416; }\n", name: "seam")
+        let preset = PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_COMP=2\ncomp_1=`shader_body { ret = abs(ang) / 3.1416; }\n", name: "seam")
         try renderer.show(try await CompiledPreset.compile(preset, device: device, screenFormat: .bgra8Unorm), blend: 0)
         let buffer = try #require(renderer.queue.makeCommandBuffer())
         renderer.render(into: screen, buffer: buffer, size: SIMD2(320, 200), left: [], right: [], sampleRate: 44100, now: 0)

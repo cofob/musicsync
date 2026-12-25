@@ -8,10 +8,10 @@ final class TextureLibrary {
     private let loader: MTKTextureLoader
     private let files: [String: URL]
     private var cache: [String: MTLTexture] = [:]
-    private let random: () -> Double
+    private let random: RandomStreams
 
     /// Images in `folders`; a later folder wins on equal names.
-    init(device: MTLDevice, folders: [URL], random: @escaping () -> Double = { .random(in: 0..<1) }) {
+    init(device: MTLDevice, folders: [URL], random: RandomStreams) {
         loader = MTKTextureLoader(device: device)
         self.random = random
         var files: [String: URL] = [:]
@@ -29,7 +29,7 @@ final class TextureLibrary {
     func texture(_ name: String) -> MTLTexture? {
         let key = name.lowercased()
         if let t = cache[key] { return t }
-        let file = Self.randomSuffix(key).map(pick) ?? files[key] ?? files["clouds2"]
+        let file = Self.randomSuffix(key).map { pick($0, slot: Int(key.dropFirst(4).prefix(2)) ?? 0) } ?? files[key] ?? files["clouds2"]
         guard let file, let t = try? loader.newTexture(URL: file, options: [
             .SRGB: false, .generateMipmaps: true, .origin: MTKTextureLoader.Origin.topLeft, .textureStorageMode: MTLStorageMode.private.rawValue,
         ]) else { return nil }
@@ -52,9 +52,12 @@ final class TextureLibrary {
         return rest.first == "_" ? String(rest.dropFirst()) : nil
     }
 
-    private func pick(_ suffix: String) -> URL? {
-        let names = files.keys.filter { suffix.isEmpty || $0.hasPrefix(suffix) }.sorted()
+    private func pick(_ suffix: String, slot: Int) -> URL? {
+        // In the order in which Windows lists a folder, as for the original.
+        let names = files.filter { suffix.isEmpty || $0.key.hasPrefix(suffix) }.map(\.value)
+            .sorted { $0.lastPathComponent.uppercased() < $1.lastPathComponent.uppercased() }
         guard !names.isEmpty else { return nil }
-        return files[names[min(Int(random() * Double(names.count)), names.count - 1)]]
+        var stream = random.stream(.image(slot))
+        return names[stream.next() % names.count]
     }
 }

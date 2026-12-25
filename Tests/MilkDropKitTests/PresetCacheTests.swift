@@ -155,7 +155,7 @@ final class PresetCacheStub: URLProtocol, @unchecked Sendable {
         let dir = try folder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("A.milk")
-        try Data("[preset00]\nPSVERSION_WARP=2\nwarp_1=`shader_body { ret = tex2D(sampler_main, uv).rgb * 0.9; }\n".utf8).write(to: file)
+        try Data("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=2\nwarp_1=`shader_body { ret = tex2D(sampler_main, uv).rgb * 0.9; }\n".utf8).write(to: file)
         let preset = try PresetFile.load(file)
         #expect(preset.sourceHash == PresetCacheManifest.sha256(try Data(contentsOf: file)))
         try Data("not a library".utf8).write(to: dir.appendingPathComponent("\(preset.sourceHash)-warp.metallib"))

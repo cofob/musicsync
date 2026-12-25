@@ -1,6 +1,8 @@
 #if !canImport(Metal)
 #if os(Android)
 import Android
+#elseif os(WASI)
+import WASILibc
 #else
 import Foundation
 import VisualizerDSP
@@ -51,7 +53,7 @@ final class ClassicRenderer {
         var batch = MDDraw(primitive: 3, first: 0, count: Int32(vertices.count), additive: 0, sampling: 0,
                            offsetX: 0, offsetY: 0, pointSize: 1)
         vertices.withUnsafeBufferPointer {
-            output.geometry?(output.user, $0.baseAddress, Int32($0.count), &batch, 1)
+            output.geometry?(output.user, $0.baseAddress, Int32($0.count), nil, 0, &batch, 1)
         }
     }
 
@@ -85,7 +87,7 @@ final class ClassicRenderer {
         let count = max(1, Int((size.x - 2 * pad + gap) / (w + gap)))
         decay.barRise = config.limit != 0 ? 4 : .greatestFiniteMagnitude
         decay.barFall = config.falloff
-        #if os(Android)
+        #if os(Android) || os(WASI)
         let analyze = true
         #else
         if bands.count != count { analysisClock = AnalysisClock() }

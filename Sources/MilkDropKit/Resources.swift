@@ -17,6 +17,11 @@ public enum MilkDropResources {
     /// Folder of the textures that presets name in their shaders (`sampler_clouds` and others).
     public static var textures: URL? { folder("Textures") }
 
+    /// See `OriginalCode`.
+    static var originalShaders: URL? { folder("OriginalShaders.bin").map { URL(fileURLWithPath: $0.path) } }
+
+    static var brokenPresets: URL? { folder("BrokenPresets.json") }
+
     private static func folder(_ name: String) -> URL? {
         #if canImport(Metal)
         bundle?.resourceURL?.appendingPathComponent(name, isDirectory: true)

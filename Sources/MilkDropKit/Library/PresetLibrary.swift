@@ -9,6 +9,8 @@ public struct PresetLibrary: Sendable {
         public var isBuiltIn: Bool
         /// "Built-in", "My Presets" for files at the top of a folder, else the name of the folder they are in.
         public var category: String
+        /// Why the preset is broken; empty for a good one.
+        public var defects: [PresetDefect] = []
     }
 
     public static let builtInCategory = "Built-in", ownCategory = "My Presets"
@@ -21,11 +23,12 @@ public struct PresetLibrary: Sendable {
         for folder in folders { add(folder, isBuiltIn: false) }
     }
 
-    /// Names to show: all, or only the folder presets when `builtIn` is off and there are any. Sorted, case-insensitive.
-    public func names(includingBuiltIn builtIn: Bool, excluding failed: Set<String> = []) -> [String] {
+    /// Names to show: all, or only the folder presets when `builtIn` is off and there are any; broken ones only on
+    /// request. Sorted, case-insensitive.
+    public func names(includingBuiltIn builtIn: Bool, broken: Bool = false, excluding failed: Set<String> = []) -> [String] {
         let own = entries.values.filter { !$0.isBuiltIn }
         let shown = builtIn || own.isEmpty ? Array(entries.values) : own
-        return shown.map(\.name).filter { !failed.contains($0) }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return shown.filter { broken || $0.defects.isEmpty }.map(\.name).filter { !failed.contains($0) }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     /// Categories with presets: built-in, the user's own, then the others by name.
@@ -35,9 +38,9 @@ public struct PresetLibrary: Sendable {
         return fixed + all.subtracting(fixed).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    public func load(_ name: String) throws -> Preset {
+    public func load(_ name: String, compatibility: Compatibility = .original) throws -> Preset {
         guard let entry = entries[name] else { throw CocoaError(.fileNoSuchFile) }
-        return try PresetFile.load(entry.url)
+        return try PresetFile.load(entry.url, compatibility: compatibility)
     }
 
     private mutating func add(_ folder: URL, isBuiltIn: Bool) {
@@ -56,6 +59,6 @@ public struct PresetLibrary: Sendable {
     private mutating func add(file: URL, _ isBuiltIn: Bool, category: String) {
         guard file.pathExtension.lowercased() == "milk" else { return }
         let name = file.deletingPathExtension().lastPathComponent
-        entries[name] = Entry(name: name, url: file, isBuiltIn: isBuiltIn, category: category)
+        entries[name] = Entry(name: name, url: file, isBuiltIn: isBuiltIn, category: category, defects: BrokenPresets.bundled.defects(file))
     }
 }

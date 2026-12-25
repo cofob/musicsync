@@ -10,7 +10,7 @@ struct Targets {
     var size: SIMD2<Int> { SIMD2(target.width, target.height) }
 
     init?(device: MTLDevice, size: SIMD2<Int>) {
-        guard let a = Self.texture(device, size, mipmapped: true), let b = Self.texture(device, size, mipmapped: true) else { return nil }
+        guard let a = Self.texture(device, size), let b = Self.texture(device, size) else { return nil }
         prev = a
         target = b
     }

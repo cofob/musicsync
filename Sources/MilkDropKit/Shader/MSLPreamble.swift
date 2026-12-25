@@ -37,9 +37,10 @@ enum MSLPreamble {
     inline float4x3 md_rot(float4x4 m) { return float4x3(m[0].xyz, m[1].xyz, m[2].xyz, m[3].xyz); }
     template <int C, int R> inline matrix<float, C, R> md_mul_cw(matrix<float, C, R> a, matrix<float, C, R> b) { for (int i = 0; i < C; i++) a[i] *= b[i]; return a; }
     // D3D9's pow takes the base's absolute value (ps_2_0 `pow dst, abs(src0), src1`), so MilkDrop shows |x|^y, not NaN.
-    template <typename T> inline T md_pow(T x, T y) { return pow(abs(x), y); }
+    template <typename T> inline T md_pow(T x, T y) { return min(pow(abs(x), y), T(1e30)); }
     template <int C, int R> inline matrix<float, C, R> md_div_cw(matrix<float, C, R> a, matrix<float, C, R> b) { for (int i = 0; i < C; i++) a[i] /= b[i]; return a; }
 
+    \(ShaderMath.source(.metal))
     vertex MDVaryings md_vertex(device const MDVertex* md_v [[buffer(0)]], uint md_vid [[vertex_id]]) {
         MDVertex v = md_v[md_vid];
         MDVaryings o;
@@ -88,7 +89,11 @@ enum MSLPreamble {
     static let internalUniforms: [String: (HType, String)] = {
         var u: [String: (HType, String)] = [:]
         addScalars(&u, "comp_a", ["", "gammaAdj", "echo_zoom", "echo_alpha"])
-        addScalars(&u, "comp_b", ["echo_orientation", "fShader", "mirror_feedback"])
+        addScalars(&u, "comp_b", ["echo_orientation", "fShader", "mirror_feedback", "pass_repeats"])
+        // Its composite reads no user textures, so their sizes hold the corner colors.
+        for (i, pass) in "abcd".enumerated() {
+            for corner in 0..<4 { u["pass_\(pass)\(corner + 1)"] = (.vector(.float, 4), "texsize_user[\(i * 4 + corner)]") }
+        }
         addScalars(&u, "comp_flags", ["invert", "brighten", "darken", "solarize"])
         return u
     }()

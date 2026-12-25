@@ -48,8 +48,9 @@ import UniformTypeIdentifiers
     /// RGBA bytes, rows top first, of the frames in `keep` of a preset compiled for `format` (.rgba8Unorm or
     /// .bgra8Unorm), and the mean ms of a frame after the first (rendering and waiting for the GPU).
     nonisolated static func renderFrames(_ compiled: CompiledPreset, device: MTLDevice, keep: [Int], format: MTLPixelFormat = .rgba8Unorm,
-                                   textures: [URL] = []) throws -> (frames: [Int: [UInt8]], ms: Double) {
-        let renderer = try #require(Renderer(device: device, textureFolders: textures, random: { 0.5 }))
+                                   textures: [URL] = [], pcm: Data? = nil, seed: UInt32? = nil) throws -> (frames: [Int: [UInt8]], ms: Double) {
+        let renderer = try #require(Renderer(device: device, textureFolders: textures, random: seed.map { RandomStreams(seed: $0) } ?? RandomStreams { 0.5 }))
+        if seed != nil { renderer.prepareReference(size: SIMD2(size.w, size.h), fps: 60) }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size.w, height: size.h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
@@ -59,9 +60,15 @@ import UniformTypeIdentifiers
         for f in 0..<(keep.max() ?? 0) {
             let start = Date()
             let buffer = try #require(renderer.queue.makeCommandBuffer())
-            let a = audio(f)
+            let a: [Float]
+            if let pcm {
+                let end = (f + 1) * 735, start = end - 1024
+                guard end <= pcm.count else { throw ParityError("test PCM ended early") }
+                a = (start..<end).map { $0 < 0 ? 0 : (Float(pcm[$0]) - 128) / 128 }
+            } else { a = audio(f) }
             renderer.render(into: screen, buffer: buffer, size: SIMD2(size.w, size.h), left: a, right: a, sampleRate: 44100, now: Double(f) / 60)
             Self.finish(buffer)
+            guard buffer.status == .completed else { throw ParityError("Metal command buffer: \(String(describing: buffer.error))") }
             if f > 0 { time += Date().timeIntervalSince(start) }
             if keep.contains(f + 1) {
                 var bytes = [UInt8](repeating: 0, count: size.w * size.h * 4)
@@ -109,17 +116,6 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// The .milk text for butterchurn, with the shaders that parse printed in full parentheses (see `HLSLPrinter`).
-    static func referenceMilk(_ milk: String, _ preset: Preset) -> String {
-        var lines = milk.components(separatedBy: .newlines)
-        for (prefix, hlsl) in [("warp_", preset.warp), ("comp_", preset.comp)] {
-            guard let text = HLSLPrinter.parenthesized(hlsl) else { continue }
-            lines.removeAll { $0.lowercased().hasPrefix(prefix) }
-            lines += text.split(separator: "\n").enumerated().map { "\(prefix)\($0.offset + 1)=`\($0.element)" }
-        }
-        return lines.joined(separator: "\n")
-    }
-
     /// The first line of an error, of the JavaScript message for one from the web view.
     static func reason(_ error: Error) -> String {
         let text = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? "\(error)"
@@ -141,7 +137,7 @@ import UniformTypeIdentifiers
         var rows: [Row] = [], skipped: [String] = []
         for file in try Self.presets() {
             let preset = try PresetFile.load(file)
-            let milk = Self.referenceMilk(String(decoding: try Data(contentsOf: file), as: UTF8.self), preset)
+            let milk = HLSLPrinter.referenceMilk(String(decoding: try Data(contentsOf: file), as: UTF8.self), preset)
             let theirs: [Int: [UInt8]], ours: [Int: [UInt8]]
             do { theirs = try await reference.render(milk, width: Self.size.w, height: Self.size.h, frames: Self.frames.max()!, keep: Self.frames) }
             catch { skipped.append("\(preset.name)  (butterchurn: \(Self.reason(error)))"); continue }

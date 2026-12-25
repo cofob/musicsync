@@ -1,4 +1,4 @@
-#if !os(Android)
+#if !os(Android) && !os(WASI)
 import Foundation
 #endif
 #if canImport(Metal)
@@ -6,12 +6,12 @@ import Metal
 
 /// A preset with its warp and comp shaders translated and compiled, ready to show. Compiling takes 50–300 ms,
 /// so the next preset compiles ahead, off the main thread.
-public final class CompiledPreset: @unchecked Sendable {
+public final class CompiledPreset: @unchecked Sendable, PresetShaders {
     public let preset: Preset
     let warp: TranslatedShader, comp: TranslatedShader
     let warpPipeline: MTLRenderPipelineState, compPipeline: MTLRenderPipelineState
-    /// Highest blur level the shaders sample.
-    var blurLevel: Int { max(warp.blurLevel, comp.blurLevel) }
+    /// Metal reads the sizes from the textures it binds.
+    var sizes: [[SIMD2<Float>]] { [[], []] }
 
     private init(_ preset: Preset, _ warp: TranslatedShader, _ comp: TranslatedShader, _ wp: MTLRenderPipelineState, _ cp: MTLRenderPipelineState) {
         self.preset = preset
@@ -21,7 +21,7 @@ public final class CompiledPreset: @unchecked Sendable {
         compPipeline = cp
     }
 
-    /// A shader that does not translate or compile is replaced by the default one of its stage, as MilkDrop does when
+    /// A shader that does not translate or compile is replaced by `DefaultShaders.fallback`, as MilkDrop does when
     /// D3D rejects it; `fallbacks` says which and why. Throws only when even the default fails (no GPU).
     /// `shaders`: compiled shaders from the preset cache (`PresetCDN`), used instead of compiling when there.
     public static func compile(_ preset: Preset, device: MTLDevice, screenFormat: MTLPixelFormat,
@@ -55,7 +55,7 @@ public final class CompiledPreset: @unchecked Sendable {
             let info = shaders.flatMap { try? JSONDecoder().decode(ShaderInfo.self, from: Data(contentsOf: $0.appendingPathComponent(name + ".json"))) }
                 ?? (try? HLSLTranslator.translate(hlsl, stage: stage).info).map { save($0, name, in: shaders); return $0 }
             if let info {
-                let shader = TranslatedShader(source: "", userTextures: info.textures, blurLevel: info.blur)
+                let shader = TranslatedShader(source: "", userTextures: info.textures, blurLevel: info.blur, readsRegisters: info.registers ?? false)
                 return (shader, try await pipeline(shader, library, device: device, format: format), nil, true)
             }
         }
@@ -63,7 +63,7 @@ public final class CompiledPreset: @unchecked Sendable {
             do {
                 return try await make(try HLSLTranslator.translate(hlsl, stage: stage), hash.map { "\($0)-\(stage)" }, nil)
             } catch {
-                return try await make(HLSLTranslator.defaultShader(stage), "default-\(stage)", "\(stage): \(error)")
+                return try await make(try HLSLTranslator.translate(DefaultShaders.fallback(stage), stage: stage), nil, "\(stage): \(error)")
             }
         }
         return try await make(HLSLTranslator.defaultShader(stage), "default-\(stage)", nil)
@@ -91,9 +91,9 @@ public final class CompiledPreset: @unchecked Sendable {
         d.colorAttachments[0].pixelFormat = format
         d.colorAttachments[0].isBlendingEnabled = true
         d.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-        d.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
+        d.colorAttachments[0].sourceAlphaBlendFactor = .zero  // a frame's alpha stays 1, as in MilkDrop
         d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        d.colorAttachments[0].destinationAlphaBlendFactor = .one
         return try await device.makeRenderPipelineState(descriptor: d)
     }
 }
@@ -101,16 +101,18 @@ public final class CompiledPreset: @unchecked Sendable {
 #else
 /// The native backend owns the compiled GPU programs. The shared renderer
 /// retains the matching shader metadata while two presets blend.
-public final class CompiledPreset: Sendable {
+public final class CompiledPreset: Sendable, PresetShaders {
     public let preset: Preset
     let warp: TranslatedShader, comp: TranslatedShader
-    var blurLevel: Int { max(warp.blurLevel, comp.blurLevel) }
 
     let sizes: [[SIMD2<Float>]]
     let hasFallback: Bool
+    /// The preset in projectM's mode, which uses nothing else of this.
+    let layers: PMPrepared?
 
     init(_ preset: Preset, _ warp: TranslatedShader, _ comp: TranslatedShader,
-         sizes: [[SIMD2<Float>]], hasFallback: Bool) {
+         sizes: [[SIMD2<Float>]], hasFallback: Bool, layers: PMPrepared? = nil) {
+        self.layers = layers
         self.sizes = sizes
         self.hasFallback = hasFallback
         self.preset = preset

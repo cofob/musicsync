@@ -28,7 +28,7 @@ import Testing
     @Test func readsValuesAndCode() {
         let p = PresetFile.parse(Self.sample, name: "Test")
         #expect(p.version == 2)
-        #expect(p.values["decay"] == 0.95)
+        #expect(p.values["decay"] == Double(Float(0.95)))  // MilkDrop keeps settings in 32 bits
         #expect(p.values["wave_mode"] == 5)
         #expect(p.values["wrap"] == 0)
         #expect(p.values["mv_x"] == 12)
@@ -42,7 +42,7 @@ import Testing
         #expect(p.shapes[3].values["num_inst"] == 4)
         #expect(p.shapes[3].frameCode == "ang = instance;")
         #expect(p.warp == "shader_body {\n  ret = tex2D(sampler_main, uv).xyz;\n}")
-        #expect(p.comp.isEmpty)
+        #expect(p.comp.contains("ret = tex2D(sampler_main, uv).xyz;"))  // MilkDrop's default for a preset with shaders
     }
 
     /// As MilkDrop: `mv_a` comes from `bMotionVectorsOn` (off when missing) unless the file has `mv_a`.
@@ -56,6 +56,31 @@ import Testing
         #expect(PresetFile.number("1.5f") == 1.5)
         #expect(PresetFile.number(" -2 ") == -2)
         #expect(PresetFile.number("x") == nil)
+    }
+
+    @Test func numberedBlocksUseFirstEntryAndStopAtMissingLine() {
+        let preset = PresetFile.parse("""
+        per_frame_2=b=2;
+        per_frame_1=a=1;
+        per_frame_1=a=9;
+        per_frame_4=b=9;
+        wave_0_per_point1=x=sample;
+        wave_0_per_point3=x=0;
+        shape_0_per_frame2=ang=1;
+        """, name: "Numbered")
+        #expect(preset.frameCode == "a=1;b=2;")
+        #expect(preset.waves[0].pointCode == "x=sample;")
+        #expect(preset.shapes[0].frameCode.isEmpty)
+    }
+
+    @Test func shaderVersionControlsEachPass() {
+        let shaders = "\nwarp_1=`shader_body { ret=1; }\ncomp_1=`shader_body { ret=0; }"
+        let legacy = PresetFile.parse(shaders, name: "Legacy")
+        #expect(legacy.warp.isEmpty && legacy.comp.isEmpty)
+        let v200 = PresetFile.parse("MILKDROP_PRESET_VERSION=200\nPSVERSION=0" + shaders, name: "2.0")
+        #expect(v200.warp.isEmpty && v200.comp.isEmpty)
+        let v201 = PresetFile.parse("MILKDROP_PRESET_VERSION=201\nPSVERSION_WARP=0\nPSVERSION_COMP=2" + shaders, name: "2.1")
+        #expect(v201.warp.isEmpty && !v201.comp.isEmpty)
     }
 
     @Test func bundledPresetsParse() throws {

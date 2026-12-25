@@ -2,6 +2,8 @@
 import PackageDescription
 
 #if os(Windows) || os(Linux)
+// The access checks cost 6% of a frame on a PC. Debug builds, which the tests use, keep them.
+let fast: [SwiftSetting] = [.unsafeFlags(["-enforce-exclusivity=unchecked"], .when(configuration: .release))]
 let package = Package(
     name: "MusicSync",
     products: [.library(name: "MusicSyncCore", type: .dynamic, targets: ["Bridge"]),
@@ -12,19 +14,20 @@ let package = Package(
         .target(name: "ITunesDB", dependencies: ["Support", .product(name: "Crypto", package: "swift-crypto")]),
         .target(name: "Recommend"),
         .target(name: "MilkDropABI", path: "Renderer/ABI"),
-        .target(name: "VisualizerDSP", path: "Sources/Playback/Visualizer", sources: ["Radix2.swift", "Spectrum.swift"]),
+        .target(name: "VisualizerDSP", path: "Sources/Playback/Visualizer", sources: ["Radix2.swift", "Spectrum.swift"], swiftSettings: fast),
         .target(name: "MilkDropKit", dependencies: ["MilkDropABI", "VisualizerDSP", "Support"], sources: [
             "Portable", "Library/DemoTrack.swift", "Library/FlashReport.swift", "Library/PresetLook.swift",
-            "Library/PresetLibrary.swift", "Library/PresetMeasurer.swift", "Library/MoodMatcher.swift", "Library/PresetCycler.swift",
-            "Audio", "EEL", "Preset", "Shader", "Resources.swift", "Render/BasicWave.swift",
+            "Library/PresetLibrary.swift", "Library/PresetDefects.swift", "Library/PresetMeasurer.swift", "Library/MoodMatcher.swift", "Library/PresetCycler.swift", "Library/SongPresets.swift",
+            "Audio", "EEL", "Preset", "ProjectM", "Shader", "Resources.swift", "Render/BasicWave.swift",
             "Render/BlendPattern.swift", "Render/Blur.swift", "Render/Borders.swift", "Render/CompiledPreset.swift",
             "Render/CustomShapes.swift", "Render/CustomWaves.swift", "Render/Geometry.swift", "Render/MotionVectors.swift",
-            "Render/Noise.swift", "Render/PresetEquations.swift", "Render/Renderer.swift", "Render/TitleMesh.swift", "Render/WarpMesh.swift"
-        ]),
+            "Render/EffectClock.swift", "Render/MeshPlaces.swift", "Render/Noise.swift", "Render/RandomStreams.swift", "Render/PresetEquations.swift", "Render/Renderer.swift", "Render/SceneFrame.swift", "Render/SceneSimulation.swift", "Render/TitleMesh.swift", "Render/WarpMesh.swift"
+        ], swiftSettings: fast),
         .testTarget(name: "MilkDropKitTests", dependencies: ["MilkDropKit"], sources: [
-            "AudioLevelsTests.swift", "EELTests.swift", "NativeShaderTests.swift", "PresetEquationsTests.swift", "PresetFileTests.swift",
-            "PresetCyclerTests.swift", "MoodMatchingTests.swift", "PresetLookTests.swift", "FlashReportTests.swift"
+            "AudioLevelsTests.swift", "EELTests.swift", "NativeShaderTests.swift", "CorpusAuditTests.swift", "PresetEquationsTests.swift", "PresetFileTests.swift",
+            "PresetCyclerTests.swift", "MoodMatchingTests.swift", "PresetLookTests.swift", "FlashReportTests.swift", "GeometryTests.swift", "RandomStreamsTests.swift", "SceneCodecTests.swift", "EffectClockTests.swift", "OriginalCodeTests.swift"
         ]),
+        .testTarget(name: "MilkDropParityTests", dependencies: ["MilkDropKit"], exclude: ["ProjectM", "Reference"], sources: ["HLSLPrinter.swift", "ButterchurnTextTests.swift"]),
         .target(name: "Playback", dependencies: ["Support", "VisualizerDSP"], sources: [
             "Visualizer/ProjectorSchedule.swift", "PlayQueue.swift", "QueueSnapshot.swift", "QueueSync.swift", "ResumePoint.swift", "Transition.swift", "AutoMix/SongAnalysis.swift", "AutoMix/AutoMix.swift",
             "AutoMix/Beat.swift", "AutoMix/Loudness.swift", "AutoMix/Sections.swift", "AutoMix/SignalMath.swift",
@@ -70,7 +73,7 @@ let package = Package(
         .target(name: "Remote"),
         .target(name: "Playback", dependencies: ["Support", "Subsonic"]),
         .target(name: "Preferences", dependencies: ["Support"]),
-        .target(name: "MilkDropKit", dependencies: ["Support"], resources: [.copy("Resources/Presets"), .copy("Resources/Textures"), .copy("Resources/LICENSE.txt")]),
+        .target(name: "MilkDropKit", dependencies: ["Support"], resources: [.copy("Resources/Presets"), .copy("Resources/Textures"), .copy("Resources/BrokenPresets.json"), .copy("Resources/OriginalShaders.bin"), .copy("Resources/LICENSE.txt")]),
         .target(name: "Sync", dependencies: ["Support", "Subsonic", "ITunesDB", "Artwork", "Transcode", "Device"]),
         .executableTarget(name: "MusicSyncApp", dependencies: ["Support", "Subsonic", "ITunesDB", "Artwork", "Transcode", "Device", "Sync", "Library", "Recommend", "Integration", "Remote", "Playback", "Preferences", "MilkDropKit"]),
         .executableTarget(name: "PresetCacheTool", dependencies: ["MilkDropKit"]),

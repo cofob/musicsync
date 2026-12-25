@@ -23,11 +23,19 @@ struct HLSLPreprocessor {
 
     private var macros: [String: Macro] = [:]
 
+    /// After the macros of MilkDrop. The source is fixed, so it always works.
+    private static let start: HLSLPreprocessor = {
+        var pp = HLSLPreprocessor()
+        _ = pp.expand(try! pp.scan(builtins, firstLine: -1000))
+        pp.pendingMacros = []
+        return pp
+    }()
+
     /// Tokens of `source` after preprocessing, ending with an `.eof` token.
     static func process(_ source: String) throws -> [Token] {
-        var pp = HLSLPreprocessor()
-        let stream = try pp.scan(builtins, firstLine: -1000) + pp.scan(source, firstLine: 1)
-        pp.macros = [:]
+        var pp = start
+        let stream = try pp.scan(source, firstLine: 1)
+        pp.macros = start.macros
         var out = pp.expand(stream)
         out.append(Token(kind: .eof, text: "", line: out.last?.line ?? 0))
         return out
@@ -37,13 +45,16 @@ struct HLSLPreprocessor {
     private mutating func scan(_ source: String, firstLine: Int) throws -> [Token] {
         var out: [Token] = []
         var conditions: [(active: Bool, taken: Bool)] = []
-        let lines = Self.stripComments(source).replacingOccurrences(of: "\\\n", with: " ").split(separator: "\n", omittingEmptySubsequences: false)
-        for (index, line) in lines.enumerated() {
-            let number = firstLine + index
+        let bytes = Self.stripComments(source)
+        var number = firstLine - 1, next = 0
+        while next <= bytes.count {
+            let start = next, end = bytes[start...].firstIndex(of: 10) ?? bytes.count
+            next = end + 1
+            number += 1
             let active = conditions.allSatisfy(\.active)
-            let trimmed = line.drop { $0 == " " || $0 == "\t" }
-            guard trimmed.first == "#" else {
-                if active { out += try HLSLLexer.tokens(line, line: number) }
+            let trimmed = bytes[start..<end].drop { $0 == 32 || $0 == 9 }
+            guard trimmed.first == 35 else {
+                if active { try HLSLLexer.add(trimmed, line: number, to: &out) }
                 continue
             }
             var words = try HLSLLexer.tokens(trimmed.dropFirst(), line: number)
@@ -66,7 +77,7 @@ struct HLSLPreprocessor {
                 guard let name = words.first, name.kind == .ident else { throw HLSLError("bad #define", line: number) }
                 var macro = Macro(params: nil, body: Array(words.dropFirst()))
                 // A `(` right after the name (no space) starts a parameter list.
-                if words.count > 1, words[1].text == "(", trimmed.contains("\(name.text)(") {
+                if words.count > 1, words[1].text == "(", String(decoding: trimmed, as: UTF8.self).contains("\(name.text)(") {
                     guard let close = words.firstIndex(where: { $0.text == ")" }) else { throw HLSLError("bad #define", line: number) }
                     macro.params = words[2..<close].filter { $0.kind == .ident }.map(\.text)
                     macro.body = Array(words[(close + 1)...])
@@ -204,27 +215,41 @@ struct HLSLPreprocessor {
         return or() != 0
     }
 
-    /// Replaces `//` and `/* */` comments with spaces, keeping line breaks.
-    static func stripComments(_ source: String) -> String {
-        var out = String.UnicodeScalarView()
-        let s = Array(source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").unicodeScalars)
-        var i = 0
-        while i < s.count {
-            if s[i] == "/", i + 1 < s.count, s[i + 1] == "/" {
-                while i < s.count, s[i] != "\n" { i += 1 }
-            } else if s[i] == "/", i + 1 < s.count, s[i + 1] == "*" {
-                i += 2
-                while i < s.count, !(s[i] == "*" && i + 1 < s.count && s[i + 1] == "/") {
-                    if s[i] == "\n" { out.append("\n") }
-                    i += 1
-                }
-                i += 2
-                out.append(" ")
-            } else {
-                out.append(s[i])
-                i += 1
+    /// Replaces `//` and `/* */` comments with spaces, keeping line breaks, which all become `\n`. A `\` at the end of a line joins
+    /// it with the next one.
+    static func stripComments(_ source: String) -> [UInt8] {
+        var source = source
+        return source.withUTF8 { s in
+            var out: [UInt8] = [], i = 0
+            out.reserveCapacity(s.count)
+            /// The line break at `at`: its length, 0 for none.
+            func lineBreak(_ at: Int) -> Int {
+                guard at < s.count, s[at] == 10 || s[at] == 13 else { return 0 }
+                return s[at] == 13 && at + 1 < s.count && s[at + 1] == 10 ? 2 : 1
             }
+            func add(_ byte: UInt8) {
+                if byte == 10, out.last == 92 { out[out.count - 1] = 32 } else { out.append(byte) }
+            }
+            while i < s.count {
+                let next = i + 1 < s.count ? s[i + 1] : 0
+                if s[i] == 47, next == 47 {
+                    while i < s.count, lineBreak(i) == 0 { i += 1 }
+                } else if s[i] == 47, next == 42 {
+                    i += 2
+                    while i < s.count, !(s[i] == 42 && i + 1 < s.count && s[i + 1] == 47) {
+                        let length = lineBreak(i)
+                        if length > 0 { add(10) }
+                        i += max(length, 1)
+                    }
+                    i += 2
+                    add(32)
+                } else {
+                    let length = lineBreak(i)
+                    add(length > 0 ? 10 : s[i])
+                    i += max(length, 1)
+                }
+            }
+            return out
         }
-        return String(out)
     }
 }

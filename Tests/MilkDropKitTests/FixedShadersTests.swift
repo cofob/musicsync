@@ -18,13 +18,13 @@ import Testing
     }
 
     @Test func blurRangesStayApart() {
-        let (mins, maxs) = Blur.ranges(["b1n": 0.5, "b1x": 0.5])
+        let (mins, maxs) = Blur.ranges(["blur1_min": 0.5, "blur1_max": 0.5])
         #expect(maxs.x - mins.x >= 0 && mins.x == 0.45)
     }
 
     @Test func noiseSizes() {
-        #expect(Noise.plane(size: 8, zoom: 4).count == 8 * 8 * 4)
-        #expect(Noise.volume(size: 8, zoom: 4).count == 8 * 8 * 8 * 4)
+        #expect(Noise.plane(size: 8, zoom: 4, random: CRandom(seed: 1)).count == 8 * 8 * 4)
+        #expect(Noise.volume(size: 8, zoom: 4, random: CRandom(seed: 1)).count == 8 * 8 * 8 * 4)
     }
 
     @Test func blendPatternSharesAreInRange() {

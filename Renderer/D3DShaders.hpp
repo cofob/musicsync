@@ -4,15 +4,34 @@
 // fixed passes use the same vertex layout, blend weights and blur taps as Metal.
 namespace milk::d3d {
 inline constexpr char meshVS[] = R"(
-struct Input { float2 p:POSITION; float2 uv:TEXCOORD0; float2 original:TEXCOORD1; float4 c:COLOR0; };
-struct Output { float4 p:SV_Position; float2 uv:TEXCOORD0; float2 original:TEXCOORD1; float4 c:COLOR0; };
+struct Input { float2 p:POSITION; float2 uv:TEXCOORD0; float2 original:TEXCOORD1; float4 c:COLOR0; float2 polar:TEXCOORD2; };
+struct Output { float4 p:SV_Position; float2 uv:TEXCOORD0; float2 original:TEXCOORD1; float4 c:COLOR0; float2 polar:TEXCOORD2; };
 Output main(Input v) {
-    Output o = {float4(v.p,0,1),v.uv,v.original,v.c};
+    Output o = {float4(v.p,0,1),v.uv,v.original,v.c,v.polar};
     return o;
 })";
 
+// For the composite without a shader: the colors of the corners for its four passes (`fixedPasses` in SceneSimulation.swift).
+// The mesh is one quad then, and the GPU interpolates the colors as it does for the original. `corners`: `texsize_user`.
+inline constexpr char hueVS[] = R"(
+cbuffer Frame : register(b0) { float4 before[128]; float4 corners[16]; };
+struct Input { float2 p:POSITION; float2 uv:TEXCOORD0; float2 original:TEXCOORD1; float4 c:COLOR0; float2 polar:TEXCOORD2; };
+struct Output { float4 p:SV_Position; float2 uv:TEXCOORD0; float2 original:TEXCOORD1; float4 c:COLOR0; float2 polar:TEXCOORD2;
+    float3 hue[4]:TEXCOORD3; };
+Output main(Input v) {
+    Output o;
+    o.p = float4(v.p,0,1); o.uv = v.uv; o.original = v.original; o.c = v.c; o.polar = v.polar;
+    // The two triangles meet on the diagonal from the top left.
+    float low = min(v.uv.x,v.uv.y);
+    float4 share = float4(v.uv.y - low,low,1 - max(v.uv.x,v.uv.y),v.uv.x - low);
+    for (int i=0; i<4; ++i)
+        o.hue[i] = (share.x*corners[i*4] + share.y*corners[i*4+1] + share.z*corners[i*4+2] + share.w*corners[i*4+3]).rgb;
+    return o;
+})";
+static_assert(MD_USER_TEXSIZE_OFFSET == 128 * 16);
+
 inline constexpr char fixedPasses[] = R"(
-cbuffer DrawParameters : register(b0) { float4 params; float4 extra; };
+cbuffer DrawParameters : register(b0) { float4 params; float4 extra; float2 edgeShift; float blurScale; float unused; float4 weights, taps; };
 Texture2D<float4> image : register(t0);
 Texture2D<float4> previous : register(t1);
 Texture2D<float4> level : register(t2);
@@ -23,7 +42,27 @@ struct Output { float4 p:SV_Position; float2 uv:TEXCOORD0; float4 c:COLOR0; };
 Output geometry(Input v, uint i:SV_VertexID) {
     // Points are instanced quads. D3D11 point lists are fixed at one pixel.
     float2 corner = float2(i & 1, (i >> 1) & 1) * 2 - 1;
-    float2 p = v.p + params.xy + corner * params.zw;
+    precise float2 p = v.p + params.xy;
+    p.x = p.x - extra.y;
+    // The GPU rounds the product with half the size and then the sum with the center. Direct3D 9 adds the half pixel after
+    // that, this viewport has it in the center. Move the few vertices where that makes a difference. edgeShift: half the
+    // size of the picture, or 0 for a plain viewport.
+    if (edgeShift.x > 0) {
+        precise float2 product = p * edgeShift, once = product + (edgeShift + .5), sum = product + edgeShift, twice = sum + .5;
+        // The center of a point goes to 1/256 pixel, not its corners.
+        if (params.z > 0) twice = round(twice * 256) / 256;
+        if (extra.z == 0) {
+            // A line: this viewport is the picture itself, for the original cuts lines there, after it has added the half pixel.
+            precise float2 own = (twice - edgeShift) / edgeShift, place = own * edgeShift + edgeShift;
+            // It is on the edge when its 1/256 pixel is, although the exact place can be a little outside.
+            precise float2 step = round(twice * 256) / 256;
+            p = all(round(place * 256) == round(twice * 256)) ? own : (step - edgeShift) / edgeShift;
+            p = step >= 0 && step <= 2 * edgeShift ? clamp(p,-1,1) : p;
+            // See `isFar`: this viewport has its center at 0 and half the size params.w.
+            if (params.w > 0) p = twice / params.w;
+        } else p = once != twice ? (twice - (edgeShift + .5)) / edgeShift : p;
+    }
+    if (params.z > 0) p += corner * params.zw;
     Output o = {float4(p.x,-p.y,0,1),v.uv,v.c};
     return o;
 }
@@ -38,6 +77,9 @@ Quad quad(uint i:SV_VertexID) {
     return q;
 }
 float4 copyPixel(Quad q) : SV_Target { return image.SampleLevel(sourceSampler,q.uv,0); }
+float4 mixPixel(Quad q) : SV_Target {
+    return lerp(previous.SampleLevel(sourceSampler,q.uv,0),image.SampleLevel(sourceSampler,q.uv,0),params.y);
+}
 // The Now Playing cover sits above a soft rendering of the final image.
 // Sample a prefiltered level, keeping the preset's feedback loop untouched.
 float4 backdrop(Quad q) : SV_Target {
@@ -51,21 +93,38 @@ float4 backdrop(Quad q) : SV_Target {
     }
     return float4(col,1);
 }
-float3 pairAt(float2 uv, float2 offset) {
-    return image.SampleLevel(sourceSampler,uv+offset,0).rgb + image.SampleLevel(sourceSampler,uv-offset,0).rgb;
+// The strip of the original, with its pixel centers on whole coordinates and the image upside down.
+Quad blurQuad(uint i:SV_VertexID) {
+    float2 uv = float2(i & 1, i >> 1);
+    Quad q = {float4(uv * 2 - 1 + float2(edgeShift.x,-edgeShift.y),0,1),uv};
+    return q;
 }
-float4 blur(Quad q) : SV_Target {
-    float3 c = 0;
+// The order and the instructions of the original's shaders: many results lie on x.5.
+precise float4 blur(precise Quad q) : SV_Target {
+    precise float3 c;
+    precise float2 uv = q.uv + extra.yz;
     if (params.x > 0) {
-        const float4 w = float4(7.8, 6.4, 3.1, 1.);
-        const float4 d = float4(7.6/7.8, 2.+5.8/6.4, 4.+2.4/3.1, 6.+.6);
-        [unroll] for (int i=0; i<4; ++i) c += w[i] * pairAt(q.uv,float2(d[i] * params.x,0));
-        c = c * (.5/18.3) * params.z + params.w;
+        precise float2 a = float2(mad(taps.x,params.x,uv.x),uv.y), b = float2(mad(-taps.x,params.x,uv.x),uv.y);
+        precise float3 first = image.SampleLevel(sourceSampler,a,0).rgb + image.SampleLevel(sourceSampler,b,0).rgb;
+        a.x = mad(taps.y,params.x,uv.x); b.x = mad(-taps.y,params.x,uv.x);
+        c = (image.SampleLevel(sourceSampler,a,0).rgb + image.SampleLevel(sourceSampler,b,0).rgb) * weights.y;
+        c = mad(first,weights.x,c);
+        a.x = mad(taps.z,params.x,uv.x); b.x = mad(-taps.z,params.x,uv.x);
+        c = mad(image.SampleLevel(sourceSampler,a,0).rgb + image.SampleLevel(sourceSampler,b,0).rgb,weights.z,c);
+        a.x = mad(taps.w,params.x,uv.x); b.x = mad(-taps.w,params.x,uv.x);
+        c = mad(image.SampleLevel(sourceSampler,a,0).rgb + image.SampleLevel(sourceSampler,b,0).rgb,weights.w,c);
+        c = c * blurScale;
+        c = mad(c,params.z,params.w);
     } else {
-        c = 14.2 * pairAt(q.uv,float2(0, (12.8/14.2) * params.y))
-            + 4.1 * pairAt(q.uv,float2(0, (2.+2./4.1) * params.y));
-        float e = sqrt(max(0.,min(min(q.uv.x,q.uv.y),1.-max(q.uv.x,q.uv.y))));
-        c *= (.5/18.3) * (1.-extra.x + extra.x * saturate(5.*e));
+        precise float2 a = float2(uv.x,mad(taps.z,params.y,uv.y)), b = float2(uv.x,mad(-taps.z,params.y,uv.y));
+        precise float3 first = image.SampleLevel(sourceSampler,a,0).rgb + image.SampleLevel(sourceSampler,b,0).rgb;
+        a.y = mad(taps.w,params.y,uv.y); b.y = mad(-taps.w,params.y,uv.y);
+        c = (image.SampleLevel(sourceSampler,a,0).rgb + image.SampleLevel(sourceSampler,b,0).rgb) * weights.y;
+        c = mad(first,weights.x,c);
+        c = c * blurScale;
+        precise float e = min(1 - max(q.uv.x,q.uv.y),min(q.uv.y,q.uv.x));
+        e = rcp(rsqrt(abs(e)));
+        c = c * mad(extra.x,saturate(e * 5),1 - extra.x);
     }
     return float4(c,1);
 }

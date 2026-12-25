@@ -40,7 +40,7 @@ import Testing
     }
 
     @Test(arguments: [44100.0, 48000.0])
-    func projectorMatchesTwoDesktopTicks(rate: Double) throws {
+    func undrawnStepsKeepTheBeat(rate: Double) throws {
         let preset = PresetFile.parse("[preset00]\nper_frame_1=energy=energy+bass;", name: "Pulse")
         let shader = TranslatedShader(source: "", userTextures: [], blurLevel: 0)
         let compiled = CompiledPreset(preset, shader, shader, sizes: [[], []], hasFallback: false)
@@ -65,21 +65,41 @@ import Testing
             let sample = pulse.indices.contains(j) ? pulse[j] : 0
             return [sample, sample]
         }
-        func project(_ now: Double) throws {
-            projector.projectorStep(active, pcm: pcm, sampleRate: rate, now: now)
-            try draw(projector, silence, now)
-        }
-        try project(2.0 / 60)
+        let last = projector.run(.init(times: [1.0 / 60, 2.0 / 60]), stereo: pcm, sampleRate: rate, rate: 60, drawn: 1) { _ in }
+        #expect(last != nil)
         #expect(projector.frame == 3)
         #expect(projector.audio.bassAtt > 0)
         #expect(projector.audio.bassAtt == desktop.audio.bassAtt)
         let energy = active.equations.scope["energy"]
         #expect(energy > 0)
         #expect(energy == desktop.current?.equations.scope["energy"])
-        try project(3.0 / 60)
-        #expect(projector.frame == 4)
-        try project(1)
-        #expect(projector.frame == 5)
+    }
+
+    /// A preset that zooms in by 2% per step reaches the same size on every display.
+    @Test func effectsAreAsStrongOnEveryDisplay() throws {
+        let shader = TranslatedShader(source: "", userTextures: [], blurLevel: 0)
+        let preset = PresetFile.parse("[preset00]\nper_frame_1=zoom=1.02;", name: "Zoom")
+        let compiled = CompiledPreset(preset, shader, shader, sizes: [[], []], hasFallback: false)
+        let silence = [Float](repeating: 0, count: 4096)
+        func zoom(_ hz: Double, _ rate: Double) throws -> Double {
+            let engine = Renderer()
+            try engine.show(compiled, blend: 0)
+            var sum = 0.0
+            for i in 0..<Int(4 * hz) {
+                let steps = engine.clock.advance(to: 1 + Double(i) / hz, rate: rate, mixes: true)
+                _ = engine.run(steps, stereo: silence, sampleRate: 44100, rate: rate, drawn: 4) { _ in
+                    sum += log(engine.current?.equations.values["zoom"] ?? 1)
+                }
+            }
+            return sum
+        }
+        let usual = 240 * log(1.02)
+        for hz in [20.0, 30, 59.94, 60, 119, 120, 144] {
+            let share = try zoom(hz, 60) / usual
+            #expect(abs(share - 1) < 0.02, "\(hz) Hz")
+        }
+        #expect(abs(try zoom(60, 30) / usual - 0.5) < 0.01)
+        #expect(abs(try zoom(120, 0) / usual - 2) < 0.01)
     }
     #endif
 
@@ -87,21 +107,62 @@ import Testing
         (0..<AudioLevels.sampleCount).map { amplitude * Float(sin(2 * .pi * hz * Double($0) / rate)) }
     }
 
-    @Test func startsAtZeroWithAttenuatedOne() {
+    @Test func startsAtZeroLikeMilkDrop() {
         let audio = AudioLevels()
         #expect(audio.bass == 0 && audio.mid == 0 && audio.treb == 0)
-        #expect(audio.bassAtt == 1 && audio.midAtt == 1 && audio.trebAtt == 1)
+        #expect(audio.bassAtt == 0 && audio.midAtt == 0 && audio.trebAtt == 0)
     }
 
-    /// As in butterchurn: 0 while the long average fades, 1 once it is gone.
-    @Test func silenceIsZeroThenOne() {
+    /// Original MilkDrop reports one when its long-term average is zero.
+    @Test func silenceUsesOriginalZeroAverageRule() {
         let audio = AudioLevels()
         let silence = [Float](repeating: 0, count: 1024)
         audio.update(left: silence, right: silence, sampleRate: 44100, fps: 60, frame: 0)
-        #expect(audio.bass == 0)
+        #expect(audio.bass == 1)
         for frame in 1..<1500 { audio.update(left: silence, right: silence, sampleRate: 44100, fps: 60, frame: frame) }
         #expect(audio.bass == 1 && audio.treb == 1)
         #expect(audio.waveLeft.allSatisfy { $0 == 0 })
+    }
+
+    @Test func loudnessUsesLeftChannelAndOriginalBandEdges() {
+        let audio = AudioLevels(), silence = [Float](repeating: 0, count: 1024)
+        audio.update(left: silence, right: sine(5000), sampleRate: 44100, fps: 60, frame: 0)
+        #expect(audio.bass == 1 && audio.mid == 1 && audio.treb == 1)
+        #expect(audio.spectrumRight.max()! > 0)
+        for frame in 1...60 {
+            audio.update(left: sine(5000, amplitude: 0.2), right: silence, sampleRate: 44100, fps: 60, frame: frame)
+        }
+        let before = audio.mid
+        audio.update(left: sine(5000, amplitude: 0.8), right: silence, sampleRate: 44100, fps: 60, frame: 61)
+        #expect(audio.mid > 2 * before)
+    }
+
+    @Test func originalMilkDropAlignedAudioLevels() {
+        // Captured from MilkDrop 2.25c at 60 Hz with this synthetic PCM.
+        // The second and later buffers exercise waveform phase alignment.
+        let expected: [[Float]] = [
+            [19.4868183, 19.4868202, 19.4868202, 10.772048, 10.7720499, 10.772049],
+            [9.65345573, 10.0280113, 9.89540005, 7.898736, 8.00818157, 7.96943235],
+            [7.0178256, 7.11218834, 6.83454752, 6.2619071, 6.32880211, 6.21725273],
+            [4.82126474, 4.79299593, 5.15593958, 4.92470932, 4.96079779, 5.0055151],
+            [4.49228907, 4.59049034, 4.37973642, 4.26962519, 4.32521534, 4.25034714],
+            [3.55867314, 3.63687849, 3.63180017, 3.64353514, 3.68737102, 3.64132094]
+        ]
+        let audio = AudioLevels()
+        for frame in expected.indices {
+            let end = (frame + 1) * 735
+            let pcm = ((end - 1024)..<end).map { i -> Float in
+                if i < 0 { return 0 }
+                let phase = i * 17 + (i / 49) * 5
+                let signedByte = phase % 97 - 48
+                return Float(signedByte) / 128
+            }
+            audio.update(left: pcm, right: pcm, sampleRate: 44100, fps: 60, frame: frame)
+            let actual = [audio.bass, audio.mid, audio.treb, audio.bassAtt, audio.midAtt, audio.trebAtt]
+            for (value, reference) in zip(actual, expected[frame]) {
+                #expect(abs(value - reference) < 0.001)
+            }
+        }
     }
 
     @Test func steadyToneSettlesNearOne() {

@@ -1,5 +1,7 @@
 #if os(Android)
 import Android
+#elseif os(WASI)
+import WASILibc
 #else
 import Foundation
 #endif
@@ -10,22 +12,49 @@ public final class EELScope {
     private let globals: EELGlobals
     private let random: () -> Double
     private var slots: [String: Int] = [:]
+    /// The cells of the variables, and below the first one the constants and intermediate results of the programs, from -1 down.
     private var vars: UnsafeMutablePointer<Double>
     private var count = 0, capacity = 64
-    private var stack: UnsafeMutablePointer<Double>
-    private var stackCapacity = 64
+    private var lower = 0, lowerCapacity = 64
+    private var constants: [UInt64: Int32] = [:], numbers: [Int32: Double] = [:], intermediates: [Int32] = []
 
     public init(memory: EELMemory, globals: EELGlobals, random: @escaping () -> Double = { .random(in: 0..<1) }) {
         self.memory = memory
         self.globals = globals
         self.random = random
-        vars = .allocate(capacity: capacity)
-        stack = .allocate(capacity: stackCapacity)
+        vars = .allocate(capacity: lowerCapacity + capacity) + lowerCapacity
     }
 
-    deinit {
-        vars.deallocate()
-        stack.deallocate()
+    deinit { (vars - lowerCapacity).deallocate() }
+
+    private func grow(capacity: Int, lowerCapacity: Int) {
+        let bigger = UnsafeMutablePointer<Double>.allocate(capacity: lowerCapacity + capacity) + lowerCapacity
+        (bigger - lower).moveInitialize(from: vars - lower, count: lower + count)
+        (vars - self.lowerCapacity).deallocate()
+        (vars, self.capacity, self.lowerCapacity) = (bigger, capacity, lowerCapacity)
+    }
+
+    private func newLower(_ x: Double) -> Int32 {
+        if lower == lowerCapacity { grow(capacity: capacity, lowerCapacity: lowerCapacity * 2) }
+        lower += 1
+        vars[-lower] = x
+        return Int32(-lower)
+    }
+
+    /// The cell of a constant.
+    func constant(_ x: Double) -> Int32 {
+        if let cell = constants[x.bitPattern] { return cell }
+        let cell = newLower(x)
+        constants[x.bitPattern] = cell
+        numbers[cell] = x
+        return cell
+    }
+    func value(ofConstant cell: Int32) -> Double? { numbers[cell] }
+
+    /// The cell of the intermediate result number `n`. No program needs them after its run.
+    func intermediate(_ n: Int) -> Int32 {
+        while n >= intermediates.count { intermediates.append(newLower(0)) }
+        return intermediates[n]
     }
 
     /// Slot of a variable; names are case-insensitive. Creates the slot if new. regNN names go to the globals
@@ -34,13 +63,7 @@ public final class EELScope {
         let name = name.lowercased()
         if let slot = slots[name] { return slot }
         if name.count == 5, name.hasPrefix("reg"), let n = Int(name.dropFirst(3)), n >= 0 { return -1 - n }
-        if count == capacity {
-            let bigger = UnsafeMutablePointer<Double>.allocate(capacity: capacity * 2)
-            bigger.moveInitialize(from: vars, count: count)
-            vars.deallocate()
-            vars = bigger
-            capacity *= 2
-        }
+        if count == capacity { grow(capacity: capacity * 2, lowerCapacity: lowerCapacity) }
         vars[count] = 0
         slots[name] = count
         count += 1
@@ -62,7 +85,7 @@ public final class EELScope {
     /// Whole statements text; `;` separated, `//` and `/* */` comments allowed. Throws EELError with a message.
     public func compile(_ source: String) throws -> EELProgram {
         var parser = try EELParser(source, resolve: slot)
-        return EELCompiler.compile(try parser.parseProgram())
+        return EELCompiler.compile(try parser.parseProgram(), self)
     }
 
     /// Errors of blocks `compileOrSkip` left out.
@@ -81,11 +104,14 @@ public final class EELScope {
     /// drops each line's `//` or `\\` comment (MilkDrop takes both), trims it, and joins with no separator, since old
     /// editors wrapped long lines in the middle of names.
     public static func joinCodeLines(_ lines: [String]) -> String {
-        lines.map { line in
-            let comment = [line.range(of: "//"), line.range(of: "\\\\")].compactMap { $0?.lowerBound }.min()
-            let code = comment.map { line[..<$0] } ?? line[...]
-            return code.trimmingCharacters(in: .whitespaces)
-        }.joined()
+        var result = ""
+        for var line in lines {
+            result += line.withUTF8 { bytes in
+                let comment = [bytes.first("//", from: 0), bytes.first("\\\\", from: 0)].compactMap { $0 }.min()
+                return bytes.trimmedText(0..<(comment ?? bytes.count))
+            }
+        }
+        return result
     }
 
     /// Number of variable slots (regNN not included).
@@ -95,10 +121,10 @@ public final class EELScope {
     /// here also run there. For running independent code on other threads (`EELProgram.isIndependent`).
     func copy() -> EELScope {
         let other = EELScope(memory: memory, globals: globals, random: random)
-        other.vars.deallocate()
-        other.vars = .allocate(capacity: capacity)
-        other.vars.initialize(from: vars, count: count)
-        (other.slots, other.count, other.capacity) = (slots, count, capacity)
+        other.grow(capacity: capacity, lowerCapacity: lowerCapacity)
+        (other.vars - lower).initialize(from: vars - lower, count: lower + count)
+        (other.slots, other.count, other.lower) = (slots, count, lower)
+        (other.constants, other.numbers, other.intermediates) = (constants, numbers, intermediates)
         return other
     }
 
@@ -115,92 +141,89 @@ public final class EELScope {
     public func run(_ program: EELProgram) {
         guard !program.isEmpty else { return }
         precondition(program.slotCount <= count, "EELProgram run on a scope that did not compile it")
-        if stackCapacity < program.stackSize {
-            stack.deallocate()
-            stackCapacity = program.stackSize
-            stack = .allocate(capacity: stackCapacity)
-        }
-        program.code.withUnsafeBufferPointer { execute($0.baseAddress!, $0.count) }
+        program.code.withUnsafeBufferPointer { execute(EELMath.self, $0.baseAddress!, $0.count, from: 0) }
     }
 
-    private func execute(_ code: UnsafePointer<EELInstruction>, _ end: Int) {
-        let v = vars, s = stack, r = globals.regs, mem = memory, gmem = globals.gmegabuf
-        var pc = 0, sp = -1
+    /// `start`: where to go on after a change of the rounding.
+    private func execute<Rounding: EELRounding>(_ rounding: Rounding.Type, _ code: UnsafePointer<EELInstruction>, _ end: Int, from start: Int) {
+        let v = vars, r = globals.regs, mem = memory, gmem = globals.gmegabuf
+        var pc = start
         while pc < end {
-            let i = code[pc]
+            let i = code + pc
             pc += 1
-            switch i.op {
-            case .push: sp += 1; s[sp] = i.value
-            case .load: sp += 1; s[sp] = v[Int(i.arg)]
-            case .loadReg: sp += 1; s[sp] = r[Int(i.arg)]
-            case .loadMem: s[sp] = mem[s[sp]]
-            case .loadGMem: s[sp] = gmem[s[sp]]
-            case .dup: sp += 1; s[sp] = s[sp - 1]
-            case .store: v[Int(i.arg)] = s[sp]
-            case .storeReg: r[Int(i.arg)] = s[sp]
-            case .storeMem: sp -= 1; mem[s[sp]] = s[sp + 1]; s[sp] = s[sp + 1]
-            case .storeGMem: sp -= 1; gmem[s[sp]] = s[sp + 1]; s[sp] = s[sp + 1]
-            case .storePop: v[Int(i.arg)] = s[sp]; sp -= 1
-            case .storeRegPop: r[Int(i.arg)] = s[sp]; sp -= 1
-            case .pop: sp -= 1
-            case .neg: s[sp] = -s[sp]
-            case .not: s[sp] = EELMath.bool(!EELMath.isTrue(s[sp]))
-            case .truth: s[sp] = EELMath.bool(EELMath.isTrue(s[sp]))
-            case .sin: s[sp] = sin(s[sp])
-            case .cos: s[sp] = cos(s[sp])
-            case .tan: s[sp] = tan(s[sp])
-            case .asin: s[sp] = asin(s[sp])
-            case .acos: s[sp] = acos(s[sp])
-            case .atan: s[sp] = atan(s[sp])
-            case .exp: s[sp] = exp(s[sp])
-            case .log: s[sp] = log(s[sp])
-            case .log10: s[sp] = log10(s[sp])
-            case .sqrt: s[sp] = sqrt(Swift.abs(s[sp]))
-            case .sqr: s[sp] *= s[sp]
-            case .abs: s[sp] = Swift.abs(s[sp])
-            case .sign: s[sp] = EELMath.sign(s[sp])
-            case .floor: s[sp].round(.down)
-            case .ceil: s[sp].round(.up)
-            case .invsqrt: s[sp] = 1 / sqrt(Swift.abs(s[sp]))
-            case .rand: s[sp] = EELMath.rand(s[sp], random)
-            case .add: sp -= 1; s[sp] += s[sp + 1]
-            case .sub: sp -= 1; s[sp] -= s[sp + 1]
-            case .mul: sp -= 1; s[sp] *= s[sp + 1]
-            case .div: sp -= 1; s[sp] = EELMath.div(s[sp], s[sp + 1])
-            case .mod: sp -= 1; s[sp] = EELMath.mod(s[sp], s[sp + 1])
-            case .pow: sp -= 1; s[sp] = EELMath.pow(s[sp], s[sp + 1])
-            case .bitAnd: sp -= 1; s[sp] = Double(EELMath.int32(s[sp]) & EELMath.int32(s[sp + 1]))
-            case .bitOr: sp -= 1; s[sp] = Double(EELMath.int32(s[sp]) | EELMath.int32(s[sp + 1]))
-            case .eq: sp -= 1; s[sp] = EELMath.bool(Swift.abs(s[sp] - s[sp + 1]) < EELMath.epsilon)
-            case .ne: sp -= 1; s[sp] = EELMath.bool(Swift.abs(s[sp] - s[sp + 1]) >= EELMath.epsilon)
-            case .lt: sp -= 1; s[sp] = EELMath.bool(s[sp] < s[sp + 1])
-            case .gt: sp -= 1; s[sp] = EELMath.bool(s[sp] > s[sp + 1])
-            case .le: sp -= 1; s[sp] = EELMath.bool(s[sp] <= s[sp + 1])
-            case .ge: sp -= 1; s[sp] = EELMath.bool(s[sp] >= s[sp + 1])
-            case .min: sp -= 1; s[sp] = Swift.min(s[sp], s[sp + 1])
-            case .max: sp -= 1; s[sp] = Swift.max(s[sp], s[sp + 1])
-            case .atan2: sp -= 1; s[sp] = atan2(s[sp], s[sp + 1])
-            case .sigmoid: sp -= 1; s[sp] = EELMath.sigmoid(s[sp], s[sp + 1])
-            case .band: sp -= 1; s[sp] = EELMath.bool(EELMath.isTrue(s[sp]) && EELMath.isTrue(s[sp + 1]))
-            case .bor: sp -= 1; s[sp] = EELMath.bool(EELMath.isTrue(s[sp]) || EELMath.isTrue(s[sp + 1]))
-            case .addK: s[sp] += i.value
-            case .subK: s[sp] -= i.value
-            case .mulK: s[sp] *= i.value
-            case .divK: s[sp] = EELMath.div(s[sp], i.value)
-            case .addV: s[sp] += v[Int(i.arg)]
-            case .subV: s[sp] -= v[Int(i.arg)]
-            case .mulV: s[sp] *= v[Int(i.arg)]
-            case .divV: s[sp] = EELMath.div(s[sp], v[Int(i.arg)])
-            case .memcpy: sp -= 2; s[sp] = mem.copy(to: s[sp], from: s[sp + 1], count: s[sp + 2])
-            case .memset: sp -= 2; s[sp] = mem.fill(s[sp], value: s[sp + 1], count: s[sp + 2])
-            case .jump: pc = Int(i.arg)
-            case .jumpIfFalse: if !EELMath.isTrue(s[sp]) { pc = Int(i.arg) }; sp -= 1
-            case .jumpIfTrue: if EELMath.isTrue(s[sp]) { pc = Int(i.arg) }; sp -= 1
-            case .and: if EELMath.isTrue(s[sp]) { sp -= 1 } else { s[sp] = 0; pc = Int(i.arg) }
-            case .or: if EELMath.isTrue(s[sp]) { s[sp] = 1; pc = Int(i.arg) } else { sp -= 1 }
-            case .loopStart: s[sp] = s[sp] >= 1 ? Swift.min(s[sp].rounded(.down), EELCompiler.maxIterations) : 0
-            case .loopNext: if s[sp] >= 1 { s[sp] -= 1 } else { pc = Int(i.arg) }
-            case .zero: s[sp] = 0
+            let a = v + Int(i.pointee.a), to = v + Int(i.pointee.to)
+            var b: UnsafeMutablePointer<Double> { @inline(__always) get { v + Int(i.pointee.b) } }
+            switch i.pointee.op {
+            case .move: to.pointee = a.pointee
+            case .store: to.pointee = EELMath.stored(a.pointee)
+            case .loadReg: to.pointee = r[Int(i.pointee.a)]
+            case .loadMem: to.pointee = mem[Rounding.index(a.pointee)]
+            case .loadGMem: to.pointee = gmem[Rounding.index(a.pointee)]
+            case .storeReg: let x = EELMath.stored(b.pointee); r[Int(i.pointee.a)] = x; to.pointee = x
+            case .storeMem: let x = EELMath.stored(b.pointee); mem[Rounding.index(a.pointee)] = x; to.pointee = x
+            case .storeGMem: let x = EELMath.stored(b.pointee); gmem[Rounding.index(a.pointee)] = x; to.pointee = x
+            case .storeRegRaw: let x = b.pointee; r[Int(i.pointee.a)] = x; to.pointee = x
+            case .storeMemRaw: let x = b.pointee; mem[Rounding.index(a.pointee)] = x; to.pointee = x
+            case .storeGMemRaw: let x = b.pointee; gmem[Rounding.index(a.pointee)] = x; to.pointee = x
+            case .neg: to.pointee = -a.pointee
+            case .not: to.pointee = EELMath.bool(!EELMath.isTrue(a.pointee))
+            case .truth: to.pointee = EELMath.bool(EELMath.isTrue(a.pointee))
+            case .sin: to.pointee = Rounding.transcendental(EELMath.sine(a.pointee))
+            case .sinStore: to.pointee = EELMath.stored(Rounding.transcendental(EELMath.sine(a.pointee)))
+            case .cos: to.pointee = a.pointee == 0 ? 1 : Rounding.transcendental(EELMath.cosine(a.pointee))
+            case .cosStore: to.pointee = a.pointee == 0 ? 1 : EELMath.stored(Rounding.transcendental(EELMath.cosine(a.pointee)))
+            case .tan: to.pointee = EELMath.tangent(a.pointee)
+            case .asin: to.pointee = EELMath.asin(a.pointee)
+            case .acos: to.pointee = EELMath.acos(a.pointee)
+            case .atan: to.pointee = atan(a.pointee)
+            case .exp: to.pointee = EELMath.exponential(a.pointee)
+            case .log: to.pointee = log(a.pointee)
+            case .log10: to.pointee = Rounding.transcendental(log10(a.pointee))
+            case .sqrt: to.pointee = Rounding.sqrt(Swift.abs(a.pointee))
+            case .sqr: to.pointee = Rounding.mul(a.pointee, a.pointee)
+            case .abs: to.pointee = Swift.abs(a.pointee)
+            case .sign: to.pointee = EELMath.sign(a.pointee)
+            case .floor: to.pointee = a.pointee.rounded(.down)
+            case .ceil: to.pointee = a.pointee.rounded(.up)
+            case .invsqrt: to.pointee = Rounding.invsqrt(a.pointee)
+            case .rand: to.pointee = EELMath.rand(a.pointee, random)
+            case .add: to.pointee = Rounding.add(a.pointee, b.pointee)
+            case .sub: to.pointee = Rounding.sub(a.pointee, b.pointee)
+            case .mul: to.pointee = Rounding.mul(a.pointee, b.pointee)
+            case .div: to.pointee = Rounding.div(a.pointee, b.pointee)
+            case .addStore: to.pointee = EELMath.stored(Rounding.add(a.pointee, b.pointee))
+            case .subStore: to.pointee = EELMath.stored(Rounding.sub(a.pointee, b.pointee))
+            case .mulStore: to.pointee = EELMath.stored(Rounding.mul(a.pointee, b.pointee))
+            case .divStore: to.pointee = EELMath.stored(Rounding.div(a.pointee, b.pointee))
+            case .mod: to.pointee = Rounding.mod(a.pointee, b.pointee)
+            case .pow:
+                let changes = a.pointee.isNaN || b.pointee.isNaN
+                to.pointee = EELMath.pow(a.pointee, b.pointee)
+                if changes, Rounding.self != EELNearest.self { return execute(EELNearest.self, code, end, from: pc) }
+            case .bitAnd: to.pointee = Double(Rounding.integer(a.pointee) & Rounding.integer(b.pointee))
+            case .bitOr: to.pointee = Double(Rounding.integer(a.pointee) | Rounding.integer(b.pointee))
+            case .eq: to.pointee = EELMath.bool(Rounding.equal(a.pointee, b.pointee))
+            case .ne: to.pointee = EELMath.bool(!Rounding.equal(a.pointee, b.pointee))
+            case .lt: to.pointee = EELMath.bool(EELMath.below(a.pointee, b.pointee))
+            case .gt: to.pointee = EELMath.bool(EELMath.below(b.pointee, a.pointee))
+            case .le: to.pointee = EELMath.bool(a.pointee <= b.pointee)
+            case .ge: to.pointee = EELMath.bool(a.pointee >= b.pointee)
+            case .min: to.pointee = EELMath.below(a.pointee, b.pointee) ? a.pointee : b.pointee
+            case .max: to.pointee = EELMath.below(a.pointee, b.pointee) ? b.pointee : a.pointee
+            case .atan2: to.pointee = atan2(a.pointee, b.pointee)
+            case .sigmoid: to.pointee = EELMath.sigmoid(a.pointee, b.pointee)
+            case .band: to.pointee = EELMath.bool(EELMath.isTrue(a.pointee) && EELMath.isTrue(b.pointee))
+            case .bor: to.pointee = EELMath.bool(EELMath.isTrue(a.pointee) || EELMath.isTrue(b.pointee))
+            case .memcpy: to.pointee = mem.copy(to: a.pointee, from: b.pointee, count: v[Int(i.pointee.c)])
+            case .memset: to.pointee = mem.fill(a.pointee, value: b.pointee, count: v[Int(i.pointee.c)])
+            case .jump: pc = Int(i.pointee.to)
+            case .jumpIfFalse: if !EELMath.isTrue(a.pointee) { pc = Int(i.pointee.to) }
+            case .jumpIfTrue: if EELMath.isTrue(a.pointee) { pc = Int(i.pointee.to) }
+            case .jumpUnlessBelow: if !EELMath.below(a.pointee, b.pointee) { pc = Int(i.pointee.to) }
+            case .jumpUnlessEqual: if !Rounding.equal(a.pointee, b.pointee) { pc = Int(i.pointee.to) }
+            case .loopStart: to.pointee = Rounding.iterations(a.pointee)
+            case .loopNext: if a.pointee >= 1 { a.pointee -= 1 } else { pc = Int(i.pointee.to) }
+            case .and, .or: break
             }
         }
     }

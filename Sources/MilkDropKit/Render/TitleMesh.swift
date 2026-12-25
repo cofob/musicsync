@@ -1,5 +1,7 @@
 #if os(Android)
 import Android
+#elseif os(WASI)
+import WASILibc
 #else
 import Foundation
 #endif

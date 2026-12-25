@@ -1,76 +1,115 @@
 #if os(Android)
 import Android
+#elseif os(WASI)
+import WASILibc
 #else
 import Foundation
 #endif
 
-/// One custom shape of a preset (`shapecode_N`), as butterchurn's `drawCustomShape`: per-frame code runs once per
-/// instance, each instance starts again from the file's position, size and colors, and the other variables carry
-/// over from instance to instance and frame to frame. Drawn as a triangle fan with an optional border line.
-final class CustomShape {
-    /// Variables read after per-frame code; all but `sides` come back to the file values before each instance.
+/// One custom shape of a preset (`shapecode_N`), as MilkDrop's DrawCustomShapes: per-frame code runs once per
+/// instance, each instance starts again from the file's values, the preset's q and the t of the init code, and the
+/// other variables carry over from instance to instance and frame to frame. Drawn as a triangle fan with an optional border line.
+final class CustomShape: GeometryElement {
+    /// Variables read after per-frame code.
     private enum Key: Int, CaseIterable {
         case sides, x, y, rad, ang, r, g, b, a, r2, g2, b2, a2, border_r, border_g, border_b, border_a
-        case thickoutline, textured, tex_zoom, tex_ang, additive
+        case thick, textured, tex_zoom, tex_ang, additive
     }
 
     let eq: ElementEquations
+    let programs: [EELProgram], isIndependent: Bool
+    var scope: EELScope { eq.scope }
+    /// The code, and about what the vertices need.
+    var cost: Int { frameCode.code.count + 40 }
     private let frameCode: EELProgram
     private let slots: [Int]
-    private let resets: [(slot: Int, value: Double)]
     private let instanceSlot: Int, numInstSlot: Int
-    private var ring = [GeometryVertex](repeating: GeometryVertex(position: .zero, color: .zero), count: 102)
 
-    init(_ shape: Preset.Shape, globals: EELGlobals, frame: FrameGlobals, random: @escaping () -> Double) throws {
-        eq = try ElementEquations(values: shape.values, initCode: shape.initCode, globals: globals, frame: frame, random: random)
+    init(_ shape: Preset.Shape, globals: EELGlobals, q: [Double] = [], frame: FrameGlobals, random: @escaping () -> Double) throws {
+        let eq = try ElementEquations(values: shape.values.filter { $0.key != "enabled" && PresetKeys.shape[$0.key] != nil }, initCode: shape.initCode, globals: globals, q: q, frame: frame, random: random)
+        self.eq = eq
         let scope = eq.scope
         frameCode = scope.compileOrSkip(shape.frameCode)
+        programs = [frameCode]
         slots = Key.allCases.map { scope.slot("\($0)") }
-        resets = Key.allCases.dropFirst().map { (scope.slot("\($0)"), shape.values["\($0)"] ?? 0) }
         instanceSlot = scope.slot("instance")
         numInstSlot = scope.slot("num_inst")
+        eq.changed = frameCode.stored
+        isIndependent = frameCode.isIndependent(fresh: eq.fresh.union([instanceSlot]), results: slots)
     }
 
     /// Adds all instances. `q`: the main preset's; `wrap`: its `wrap` (textured shapes); `alpha`: the preset's share.
     func add(to batch: GeometryBatch, q: [Double], wrap: Bool, frame: FrameGlobals, alpha: Double) {
-        eq.beginFrame(q: q, frame: frame)
-        let scope = eq.scope
-        guard let count = scope[numInstSlot].clamped(1, 1024).floorInt else { return }
-        let aspect = frame.aspect.y
-        for n in 0..<count {
+        add(to: batch, ElementFrame(q: q, wrap: wrap, frame: frame, alpha: alpha))
+    }
+
+    func begin(_ now: ElementFrame) -> Int {
+        eq.beginFrame(q: now.q, frame: now.frame)
+        return scope[numInstSlot].clamped(1, 1024).truncatedInt ?? 0
+    }
+
+    func run(_ instances: Range<Int>, _ scope: EELScope, _ now: ElementFrame, to batch: GeometryBatch) {
+        let aspect = Float(now.frame.aspect.y), pi: Float = 3.1415927, alpha = now.alpha
+        let pixel = SIMD2(2 / Float(now.frame.pixels.x), 2 / Float(now.frame.pixels.y))
+        /// Cosine and sine for each side. Often all instances have the same.
+        struct Circle {
+            var sides = 0, angle: Float = 0
+            var points = [SIMD2<Float>](repeating: .zero, count: 100)
+        }
+        // 32-bit steps in MilkDrop's order: many edges lie on pixel centers, and rounding decides what they cover.
+        func turn(_ circle: inout Circle, _ sides: Int, _ angle: Float) {
+            guard sides != circle.sides || angle.bitPattern != circle.angle.bitPattern else { return }
+            (circle.sides, circle.angle) = (sides, angle)
+            for k in 0..<sides {
+                let p = Float(k) / Float(sides) * pi * 2 + angle + pi * 0.25
+                circle.points[k] = SIMD2(roundedCos(p), roundedSin(p))
+            }
+        }
+        var outline = Circle(), texture = Circle()
+        var ring = [GeometryVertex](repeating: GeometryVertex(position: .zero, color: .zero), count: 101)
+        for n in instances {
+            if n > instances.lowerBound { eq.reset(scope) }
             scope[instanceSlot] = Double(n)
-            for (slot, value) in resets { scope[slot] = value }
             scope.run(frameCode)
             let v = { (key: Key) in scope[self.slots[key.rawValue]] }
-            guard let sides = v(.sides).clamped(3, 100).floorInt else { continue }
-            let rad = v(.rad), ang = v(.ang), cx = 2 * v(.x) - 1, cy = -2 * v(.y) + 1
-            let textured = abs(v(.textured)) >= 1, thick = abs(v(.thickoutline)) >= 1, additive = abs(v(.additive)) >= 1
-            let border = SIMD4(Float(v(.border_r)), Float(v(.border_g)), Float(v(.border_b)), Float(v(.border_a) * alpha))
-            let texZoom = v(.tex_zoom), texAng = v(.tex_ang)
-            let outer = SIMD4(Float(v(.r2)), Float(v(.g2)), Float(v(.b2)), Float(v(.a2) * alpha))
-            ring[0] = GeometryVertex(position: SIMD2(Float(cx), Float(cy)), uv: SIMD2(0.5, 0.5),
-                                     color: SIMD4(Float(v(.r)), Float(v(.g)), Float(v(.b)), Float(v(.a) * alpha)))
-            for k in 1...sides + 1 {
-                let t = 2 * (Double(k - 1) / Double(sides)) * .pi, p = t + ang + 0.25 * .pi
-                var uv = SIMD2<Float>(0.5, 0.5)
-                if textured {
-                    let u = t + texAng + 0.25 * .pi
-                    uv = SIMD2(Float(0.5 + 0.5 * cos(u) / texZoom * aspect), Float(0.5 + 0.5 * sin(u) / texZoom))
+            let outer = milkDropColor(v(.r2), v(.g2), v(.b2), v(.a2) * alpha), inner = milkDropColor(v(.r), v(.g), v(.b), v(.a) * alpha)
+            let border = milkDropColor(v(.border_r), v(.border_g), v(.border_b), v(.border_a) * alpha)
+            let isFilled = inner.w > 0 || outer.w > 0, hasBorder = v(.border_a) > 0 && border.w > 0
+            guard isFilled || hasBorder else { continue }
+            let sides = v(.sides).clamped(3, 100).truncatedInt ?? 3
+            let rad = Float(v(.rad)), cx = Float(v(.x) * 2 - 1), cy = Float(v(.y) * -2 + 1)
+            let textured = abs(v(.textured)) >= 1, thick = abs(v(.thick)) >= 1, additive = abs(v(.additive)) >= 1
+            turn(&outline, sides, Float(v(.ang)))
+            for k in 0..<sides {
+                let c = outline.points[k]
+                ring[k] = GeometryVertex(position: SIMD2(cx + rad * c.x * aspect, cy + rad * c.y), uv: SIMD2(0.5, 0.5), color: outer)
+            }
+            if textured, isFilled {
+                let zoom = Float(v(.tex_zoom))
+                turn(&texture, sides, Float(v(.tex_ang)))
+                for k in 0..<sides {
+                    let c = texture.points[k]
+                    ring[k].uv = SIMD2(0.5 + 0.5 * c.x / zoom * aspect, 0.5 + 0.5 * c.y / zoom)
                 }
-                ring[k] = GeometryVertex(position: SIMD2(Float(cx + rad * cos(p) * aspect), Float(cy + rad * sin(p))), uv: uv, color: outer)
             }
-            let start = batch.vertices.count
-            for k in 1...sides {
-                batch.append(ring[0]); batch.append(ring[k]); batch.append(ring[k + 1])
+            ring[sides] = ring[0]
+            if isFilled {
+                batch.drawFan(GeometryVertex(position: SIMD2(cx, cy), uv: SIMD2(0.5, 0.5), color: inner), ring[...sides], additive: additive,
+                              sampling: textured ? (now.wrap ? .wrap : .clamp) : .none)
             }
-            batch.draw(.triangle, from: start, additive: additive, sampling: textured ? (wrap ? .wrap : .clamp) : .none)
-            if border.w > 0 {
+            #if !canImport(Metal)
+            if hasBorder, batch.joins {
+                batch.drawOutline(ring[...sides], color: border, additive: additive, thick: thick ? pixel : nil)
+                continue
+            }
+            #endif
+            if hasBorder {
                 let start = batch.vertices.count
-                for k in 1...sides + 1 { batch.append(GeometryVertex(position: ring[k].position, color: border)) }
-                // The fan's blending stays on. Butterchurn takes the border's thickOffset from the wrong program,
-                // so the four thick passes do not move.
-                batch.draw(.lineStrip, from: start, additive: additive, thick: thick ? .zero : nil)
+                for k in 0...sides { batch.append(GeometryVertex(position: ring[k].position, color: border)) }
+                batch.draw(.lineStrip, from: start, additive: additive, thick: thick ? pixel : nil)
             }
         }
     }
+
+    func end(_ now: ElementFrame, to batch: GeometryBatch) {}
 }

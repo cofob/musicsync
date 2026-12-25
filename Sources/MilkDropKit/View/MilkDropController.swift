@@ -62,9 +62,16 @@ import Observation
 
     public func configure(_ options: PresetCycler.Options) {
         let lists = options.builtIn != cycler.options.builtIn || options.reduceFlashing != cycler.options.reduceFlashing
+            || options.broken != cycler.options.broken
+        let restyle = options.compatibility != cycler.options.compatibility
         let previous = cycler.upcoming
-        cycler.setOptions(options)
-        if previous != cycler.upcoming { prepare(cycler.upcoming) }
+        let change = cycler.follow(options, now: now)
+        if restyle {
+            compiled = [:]
+            if let current { apply(.init(name: current, blend: options.blend)) }
+        }
+        apply(change)
+        if restyle || previous != cycler.upcoming { prepare(cycler.upcoming) }
         if lists || listing == nil { reload() }
     }
 
@@ -74,6 +81,7 @@ import Observation
     /// Shows a preset whose mood is close to `target` and was not shown by a mood lately; one of the closest few, at
     /// random. False (and nothing changes) when too few presets have a mood.
     @discardableResult public func random(matching target: Mood) -> Bool {
+        if let own = cycler.options.preferred, cycler.upcoming == own { advance(); return true }
         let eligible = Set(cycler.automaticNames)
         let known = entries.filter { eligible.contains($0.name) }.compactMap { entry in
             moods[entry.name].map { (name: entry.name, mood: $0) }
@@ -110,7 +118,7 @@ import Observation
             presets = cycler.names
             entries = presets.compactMap { library.entries[$0] }
             prepare(cycler.upcoming)
-            if cycler.options.reduceFlashing, let current, !cycler.names.contains(current) { advance() }
+            if cycler.options.reduceFlashing || !cycler.options.broken, let current, !cycler.names.contains(current) { advance() }
         }
     }
 
@@ -137,14 +145,14 @@ import Observation
     /// MilkDrop's song title animation; the text flies in and melts into the picture.
     public func title(_ text: String, seconds: Double = 4) {
         guard hasRenderer else { pendingTitle = (text, seconds); return }
-        let loop = loop
-        loop.queue.async { loop.renderer?.showTitle(text, seconds: seconds) }
+        let loop = loop, wrap = cycler.options.wrapTitles
+        loop.queue.async { loop.renderer?.showTitle(text, seconds: seconds, wrap: wrap) }
     }
 
     /// Names to show, how many were left out as not measured, and the moods of the measured.
     nonisolated private static func names(_ library: PresetLibrary, _ options: PresetCycler.Options, failed: Set<String>,
                                           measures: PresetMeasures?) -> (names: [String], unmeasured: Int, moods: [String: Mood]) {
-        let names = library.names(includingBuiltIn: options.builtIn, excluding: failed)
+        let names = library.names(includingBuiltIn: options.builtIn, broken: options.broken, excluding: failed)
         let measured = names.map { name in library.entries[name].flatMap { measures?.measure($0) } }
         let moods = Dictionary(uniqueKeysWithValues: zip(names, measured).compactMap { name, m in m.map { (name, $0.mood) } })
         guard options.reduceFlashing else { return (names, 0, moods) }
@@ -180,8 +188,9 @@ import Observation
         guard let name, compiled[name] == nil, !compiling.contains(name), let entry = library.entries[name],
               let device = device ?? MTLCreateSystemDefaultDevice() else { return }
         compiling.insert(name)
+        let compatibility = cycler.options.compatibility
         Task.detached(priority: .utility) {
-            let result = try? await CompiledPreset.compile(PresetFile.load(entry.url), device: device, screenFormat: Self.screenFormat)
+            let result = try? await CompiledPreset.compile(PresetFile.load(entry.url, compatibility: compatibility), device: device, screenFormat: Self.screenFormat)
             await self.compiled(name, result)
         }
     }
@@ -234,7 +243,7 @@ import Observation
         let quality = min(cycler.options.quality, scale)
         let size = Self.capped(SIMD2(Int(Double(view.drawableSize.width) / scale * quality), Int(Double(view.drawableSize.height) / scale * quality)))
         let audio = samples?() ?? (left: [], right: [], rate: 44100)
-        let time = now, first = !hasFrame, limit = cycler.options.limitBrightness
+        let time = now, first = !hasFrame, limit = cycler.options.limitBrightness, effectRate = cycler.options.effectRate
         nonisolated(unsafe) let layer = metalLayer  // only `nextDrawable()`, which any thread may call
         rendering = true
         loop.queue.async {
@@ -242,7 +251,7 @@ import Observation
             guard let renderer = loop.renderer, let drawable = layer.nextDrawable(), let buffer = renderer.queue.makeCommandBuffer() else { return }
             renderer.limitsBrightness = limit
             renderer.render(into: drawable.texture, buffer: buffer, size: size, left: audio.left, right: audio.right,
-                            sampleRate: audio.rate, now: time)
+                            sampleRate: audio.rate, now: time, effectRate: effectRate)
             buffer.present(drawable)
             if first { buffer.addCompletedHandler { _ in Task { @MainActor in self.hasFrame = true } } }
             buffer.commit()

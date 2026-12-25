@@ -44,7 +44,7 @@ import Testing
     /// As MilkDrop: a shader that does not compile runs on the default shader of its stage; the preset still shows.
     @Test func brokenShaderFallsBackToDefault() async throws {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
-        let preset = PresetFile.parse("[preset00]\nPSVERSION_COMP=2\ncomp_1=`shader_body { ret = nonsense(; }\n", name: "b")
+        let preset = PresetFile.parse("[preset00]\nMILKDROP_PRESET_VERSION=201\nPSVERSION_COMP=2\ncomp_1=`shader_body { ret = nonsense(; }\n", name: "b")
         let compiled = try await CompiledPreset.compile(preset, device: device, screenFormat: .bgra8Unorm)
         #expect(compiled.fallbacks.count == 1 && compiled.fallbacks[0].hasPrefix("comp:"))
     }

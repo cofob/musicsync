@@ -16,6 +16,7 @@ enum ScalarKind: Equatable, Sendable {
 indirect enum HType: Equatable, Sendable {
     case void
     case scalar(ScalarKind)
+    /// Size 1 only in declarations of `float1` and the like; values of it are scalars with `Value.isFloat1`.
     case vector(ScalarKind, Int)
     case matrix(ScalarKind, rows: Int, cols: Int)
     case texture2D
@@ -32,6 +33,9 @@ indirect enum HType: Equatable, Sendable {
         default: nil
         }
     }
+
+    /// A scalar for a vector of size 1.
+    var plain: HType { if case .vector(let k, 1) = self { .scalar(k) } else { self } }
 
     /// Vector size: 1 for scalars, 0 for other types.
     var size: Int {
@@ -61,7 +65,7 @@ indirect enum HType: Equatable, Sendable {
         switch self {
         case .void: "void"
         case .scalar(let k): k.msl
-        case .vector(let k, let n): "\(k.msl)\(n)"
+        case .vector(let k, let n): n == 1 ? k.msl : "\(k.msl)\(n)"
         case .matrix(let k, let r, let c): "\(k == .float ? "float" : k.msl)\(r)x\(c)"
         case .texture2D: "texture2d<float>"
         case .texture3D: "texture3d<float>"
@@ -83,7 +87,7 @@ indirect enum HType: Equatable, Sendable {
             let digits = rest.split(separator: "x").compactMap { Int($0) }
             guard digits.allSatisfy({ (1...4).contains($0) }) else { return nil }
             if digits.count == 1, !rest.contains("x") {
-                self = .make(kind, digits[0])
+                self = .vector(kind, digits[0])
             } else if digits.count == 2 {
                 self = .matrix(kind, rows: digits[0], cols: digits[1])
             } else {

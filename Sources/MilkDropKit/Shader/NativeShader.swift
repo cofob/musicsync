@@ -1,4 +1,4 @@
-#if !os(Android)
+#if !os(Android) && !os(WASI)
 import Foundation
 #endif
 
@@ -22,16 +22,30 @@ extension HLSLTranslator {
     }
     """
 
-    static func native(_ hlsl: String, stage: ShaderStage, language: ShaderLanguage) throws -> TranslatedShader {
+    /// `missing`: names of images that do not exist.
+    /// `version`: of the shader (`PSVERSION`). `original`: use the code of the original's compiler if it is known.
+    static func native(_ hlsl: String, stage: ShaderStage, language: ShaderLanguage, version: Int = 2, missing: Set<String> = [], original: Bool = true) throws -> TranslatedShader {
         let warp = language == .gles ? mobileWarp : defaultWarp
-        let source = hlsl.isEmpty ? (stage == .warp ? warp : defaultComp) : hlsl
-        let generator = MSLGenerator(allowInternal: hlsl.isEmpty, language: language)
-        let code = try generator.generate(try HLSLParser.parse(source))
-        return TranslatedShader(source: code, userTextures: generator.userTextures, blurLevel: generator.blurLevel)
+        let source = hlsl.isEmpty ? (stage == .warp ? warp : defaultComp(language)) : hlsl
+        let generator = MSLGenerator(allowInternal: hlsl.isEmpty, stage: stage, language: language)
+        generator.missing = missing
+        let code: String
+        if original, let known = OriginalCode.find(hlsl, stage, version: version) {
+            do { code = try generator.generate(known) }
+            catch { // Something unknown in the code: the text is enough.
+                return try native(hlsl, stage: stage, language: language, version: version, missing: missing, original: false)
+            }
+        } else {
+            code = try generator.generate(HLSLParser.parse(source))
+        }
+        return TranslatedShader(source: code, userTextures: generator.userTextures, blurLevel: generator.blurLevel, readsRegisters: generator.readsRegisters, missing: missing)
     }
 }
 
 extension MSLGenerator {
+    /// The default composite gets the corner colors from the vertices.
+    var hasHue: Bool { allowInternal && stage == .comp && language != .metal }
+
     func condition(_ v: Value) throws -> String {
         language == .gles ? try convert(v, to: .scalar(.bool)).code : v.code
     }
@@ -41,6 +55,8 @@ extension MSLGenerator {
     /// samples the same image with multiple different filter/address modes.
     func nativeSample(_ texture: String, _ sampler: String, _ dims: Int,
                       _ suffix: String, _ v: [Value]) throws -> Value {
+        // Direct3D 9 reads black without a texture.
+        if sampler == "md_unbound" { return Value(code: "float4(0.0, 0.0, 0.0, 1.0)", type: .vector(.float, 4)) }
         let tex = String(texture.dropFirst(3))
         let mode = sampler.hasPrefix("_c.") ? String(sampler.dropFirst(3)) : sampler
         let slot: Int
@@ -70,7 +86,7 @@ extension MSLGenerator {
             guard v.count == 4 else { throw HLSLError("expects 4 arguments") }
             direct = "SampleGrad"; gl = "textureGrad"
             args = try v.dropFirst().map { try convert($0, to: t).code }.joined(separator: ", ")
-        default: args = try convert(v[1], to: t).code
+        default: args = far(try convert(v[1], to: t).code, tex)
         }
         return Value(code: language == .d3d ? "\(tex).\(direct)(\(mode), \(args))" : "\(gl)(\(binding), \(args))", type: f4)
     }
@@ -102,7 +118,7 @@ extension MSLGenerator {
             SamplerState md_fc : register(s2);
             SamplerState md_pw : register(s3);
             SamplerState md_pc : register(s4);
-            struct MDVaryings { float4 position : SV_Position; float2 uv : TEXCOORD0; float2 uv_orig : TEXCOORD1; float4 color : COLOR0; };
+            struct MDVaryings { float4 position : SV_Position; float2 uv : TEXCOORD0; float2 uv_orig : TEXCOORD1; float4 color : COLOR0; float2 polar : TEXCOORD2; \(hasHue ? "abcd".enumerated().map { "float3 hue_\($1) : TEXCOORD\($0 + 3);" }.joined(separator: " ") : "")};
 
             """
             for (i, t) in MSLPreamble.textures.enumerated() {
@@ -115,6 +131,14 @@ extension MSLGenerator {
         } else {
             header = """
             #version 300 es
+            #ifndef MD_JOIN
+            #define MD_EXACT
+            #define MD_JOIN(a,b,c) ((a)*(b)+(c))
+            #endif
+            // GLESFixed.hpp has its own for GPUs that round in another way.
+            #ifndef MD_RCP
+            #define MD_RCP(x) (1.0 / (x))
+            #endif
             precision highp float;
             precision highp int;
             #define float2 vec2
@@ -141,18 +165,27 @@ extension MSLGenerator {
             #define atan2 atan
             #define rsqrt inversesqrt
             #define log10(a) (log(a)/log(10.0))
+            // GLES.hpp has its own for a compiler that gets this wrong.
+            #ifndef saturate
             #define saturate(a) clamp(a,0.0,1.0)
+            #endif
             #define dfdx dFdx
             #define dfdy dFdy
             #define md_mul_cw matrixCompMult
             #define md_div_cw(a,b) ((a)/(b))
             \(Self.uniformBlock)
             layout(std140) uniform Frame { ShaderUniforms md_u; };
-            struct MDVaryings { vec2 uv; vec2 uv_orig; vec4 color; };
+            \(allowInternal && stage == .comp ? FixedPart.definitions : "")
+            struct MDVaryings { vec2 uv; vec2 uv_orig; vec4 color; vec2 polar; };
             in vec2 vUV;
             in vec2 vOriginal;
             in vec4 vColor;
+            in vec2 vPolar;
+            \(hasHue ? FixedPart.hueInputs : "")
             layout(location = 0) out vec4 resultColor;
+            // The 8 bits Direct3D stores: a cut to 1/4096, then rounding, where 127.5 gives 127. Some mobile GPUs drop the fraction instead, so
+            // the value lies a quarter above the step.
+            vec3 md_stored(vec3 c) { return (floor(floor(clamp(c, 0.0, 1.0) * 4096.0) * (255.0 / 4096.0) + 0.4999) + 0.25) / 255.0; }
 
             """
             for (name, volume) in nativeSamplers.sorted(by: { $0.key < $1.key }) {
@@ -160,7 +193,6 @@ extension MSLGenerator {
             }
             for n in 1...4 {
                 let t = n == 1 ? "float" : "vec\(n)", b = n == 1 ? "bool" : "bvec\(n)"
-                header += "\(t) fmod(\(t) x, \(t) y) { return x - y * trunc(x / y); }\n"
                 header += "\(b) isfinite(\(t) x) { return "
                 if n == 1 { header += "!isnan(x) && !isinf(x); }\n" }
                 else {
@@ -170,25 +202,32 @@ extension MSLGenerator {
             }
             entry = "vec4 md_fragment(MDVaryings md_in) {"
         }
+        let names = ShaderMath.names(functions + initializers + [body]), infinity = infinityFunctions(names)
         let main = """
-        #define md_pow(x,y) pow(abs(x),y)
+        #define md_pow(x,y) min(pow(abs(x),y),1e30)
+        \(infinity)
+        \(ShaderMath.source(language, for: names.union(ShaderMath.names([infinity]))))
         float4x3 md_rot(float4x4 m) { return float4x3(m[0].xyz,m[1].xyz,m[2].xyz,m[3].xyz); }
-        struct MDContext { int padding; \(members.joined(separator: "\n")) };
+        struct MDContext { int padding; float2 md_pixel; \(members.joined(separator: "\n")) };
         \(functions.joined(separator: "\n"))
         \(entry)
             MDContext _c\(d3d ? " = (MDContext)0" : "");
             _c.padding = 0;
+            \(place)
+            _c.md_pixel = \(farPixel(d3d ? "md_in.position.xy" : "gl_FragCoord.xy"));
             \(initializers.joined(separator: "\n"))
-            float2 uv = md_in.uv;
+            float2 uv = md_place;
             float2 uv_orig = md_in.uv_orig;
-            float rad = length(uv_orig - 0.5);
-            float ang = atan2(uv_orig.x - 0.5, uv_orig.y - 0.5);
+            \(polarDeclarations.joined(separator: "\n    "))
             float3 hue_shader = md_in.color.rgb;
+            \(hasHue ? "abcd".map { "float3 hue_\($0) = \(d3d ? "md_in.hue_" : "v_hue_")\($0);" }.joined(separator: " ") : "")
             float3 ret = float3(0.0, 0.0, 0.0);
             \(body)
-            return float4(ret, md_in.color.a);
+        \(nowhereResult(names))    return float4(ret, md_in.color.a);
         }
         """
-        return header + main + (d3d ? "\n" : "\nvoid main() { resultColor = md_fragment(MDVaryings(vUV, vOriginal, vColor)); }\n")
+        // The default composite gives whole steps already.
+        let stored = allowInternal && stage == .comp ? "resultColor.rgb + 0.25 / 255.0" : "md_stored(resultColor.rgb)"
+        return header + main + (d3d ? "\n" : "\nvoid main() { resultColor = md_fragment(MDVaryings(vUV, vOriginal, vColor, vPolar)); resultColor.rgb = \(stored); }\n")
     }
 }

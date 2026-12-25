@@ -2,15 +2,19 @@
 extension MSLGenerator {
     /// One-argument float functions, HLSL name → MSL name.
     private static let unaryFloat: [String: String] = [
-        "sin": "sin", "cos": "cos", "tan": "tan", "asin": "asin", "acos": "acos", "atan": "atan", "sinh": "sinh", "cosh": "cosh",
-        "tanh": "tanh", "exp": "exp", "exp2": "exp2", "log": "log", "log2": "log2", "log10": "log10", "sqrt": "sqrt",
-        "rsqrt": "rsqrt", "floor": "floor", "ceil": "ceil", "round": "round", "trunc": "trunc", "frac": "fract",
+        "sin": "md_sin", "cos": "md_cos", "tan": "md_tan", "asin": "md_asin", "acos": "md_acos", "atan": "md_atan", "sinh": "sinh", "cosh": "cosh",
+        "tanh": "tanh", "exp": "md_exp", "exp2": "md_exp2", "log": "md_log", "log2": "md_log2", "log10": "md_log10", "sqrt": "md_sqrt",
+        "rsqrt": "md_inverseRoot", "floor": "floor", "ceil": "ceil", "round": "md_round", "trunc": "trunc", "frac": "fract",
         "saturate": "saturate", "ddx": "dfdx", "ddy": "dfdy", "fwidth": "fwidth", "sign": "sign", "abs": "abs",
     ]
 
+    /// These have no result for infinity. The test makes compilers round other terms in another way, which chaotic presets
+    /// show, so it is only there when the argument itself can be infinite.
+    private static let withoutInfinity = ["sin": "md_sinOrNone", "cos": "md_cosOrNone", "tan": "md_tanOrNone"]
+
     /// Per-component functions of several arguments of one common type, HLSL name → MSL name.
     private static let componentwise: [String: (args: Int, msl: String)] = [
-        "pow": (2, "md_pow"), "atan2": (2, "atan2"), "fmod": (2, "fmod"), "step": (2, "step"), "min": (2, "min"), "max": (2, "max"),
+        "pow": (2, "md_pow"), "atan2": (2, "md_atan2"), "fmod": (2, "md_fmod"), "step": (2, "step"), "min": (2, "min"), "max": (2, "max"),
         "lerp": (3, "mix"), "clamp": (3, "clamp"), "smoothstep": (3, "smoothstep"),
     ]
 
@@ -18,22 +22,68 @@ extension MSLGenerator {
     /// MSL does not, so such variables get renamed.
     static let mslFunctions = Set(unaryFloat.values).union(componentwise.values.map(\.msl)).union([
         "dot", "cross", "length", "normalize", "distance", "reflect", "refract", "all", "any", "isnan", "isinf", "isfinite",
-        "transpose", "determinant", "modf", "frexp", "ldexp", "pow",
+        "sin", "cos", "tan", "acos", "asin", "atan2", "exp", "exp2", "log", "log2", "log10", "rsqrt", "round", "fmod", "md_frac", "md_fraction", "md_sinOrNone", "md_cosOrNone", "md_tanOrNone", "md_sqrt", "md_length", "md_inverseLength", "md_pow0", "md_pow2", "md_pow3", "md_pow5", "md_powSigned", "md_div", "md_normalize", "transpose", "determinant", "modf", "frexp", "ldexp", "pow",
     ])
 
     func call(_ name: String, _ args: [Expr], _ line: Int) throws -> Value {
-        let values = try args.map { try expr($0) }
+        var values = try args.map { try expr($0) }
         do {
             if let type = HType(keyword: name) { return try construct(type, values) }
             if let (decl, msl) = userFunction(name, count: values.count) { return try userCall(decl, msl, values) }
+            if values.contains(where: \.isFloat1), !name.hasPrefix("tex") { values = values.map(\.first) }
+            if name == "pow", values.count == 2, let exponent = Self.constant(args[1]), let power = try constantPower(values, exponent) { return power }
             return try intrinsic(name, values)
         } catch let error as HLSLError where error.line == 0 {
             throw HLSLError("\(name)(): \(error.message)", line: line)
         }
     }
 
-    private func construct(_ type: HType, _ values: [Value]) throws -> Value {
-        if values.count == 1 { return try convert(values[0], to: type) }
+    /// The components of an expression made of literals only.
+    static func constant(_ e: Expr) -> [Double]? {
+        switch e {
+        case .number(let text, _):
+            return Double(String(text.reversed().drop { "fFhHlLuU".contains($0) }.reversed())).map { [$0] }
+        case .unary("-", let x): return constant(x)?.map { -$0 }
+        case .unary("+", let x): return constant(x)
+        case .binary(let op, let a, let b):
+            guard let a = constant(a), let b = constant(b), a.count == b.count || a.count == 1 || b.count == 1 else { return nil }
+            let pairs = (0..<max(a.count, b.count)).map { (a[a.count == 1 ? 0 : $0], b[b.count == 1 ? 0 : $0]) }
+            switch op {
+            case "+": return pairs.map { $0.0 + $0.1 }
+            case "-": return pairs.map { $0.0 - $0.1 }
+            case "*": return pairs.map { $0.0 * $0.1 }
+            default: return nil
+            }
+        case .call(let name, let args, _):
+            guard case .vector(.float, let n)? = HType(keyword: name) else { return nil }
+            var all: [Double] = []
+            for arg in args {
+                guard let part = constant(arg) else { return nil }
+                all += part
+            }
+            return all.count == n ? all : nil
+        default: return nil
+        }
+    }
+
+    /// `pow` with a constant exponent. The Direct3D 9 compiler turns the scalar exponents 1, 3 and 5 into products, which
+    /// keep the sign of the base, and in a vector only the exponent 1. Otherwise `pow` takes the absolute value.
+    private func constantPower(_ v: [Value], _ exponent: [Double]) throws -> Value? {
+        let odd = exponent.count == 1 ? [1, 3, 5].contains(abs(exponent[0])) : exponent.contains(1)
+        guard odd || exponent == [2] else { return nil }
+        let (args, t) = try converted(v)
+        guard exponent.count == 1 else { return Value(code: "md_powSigned(\(args.joined(separator: ", ")))", type: t) }
+        let n = Int(abs(exponent[0])), power = n == 1 ? "(\(args[0]))" : "md_pow\(n)(\(args[0]))"
+        guard exponent[0] < 0 else { return Value(code: power, type: t) }
+        return Value(code: "md_div(\(try convert(Value(code: "1.0", type: .float, literal: true), to: t).code), \(power))", type: t)
+    }
+
+    func construct(_ type: HType, _ values: [Value]) throws -> Value {
+        if values.count == 1 {
+            var v = try convert(values[0], to: type)
+            v.isFloat1 = type != type.plain
+            return v
+        }
         switch type {
         case .vector(let k, let n):
             if values.allSatisfy({ !$0.type.isMatrix }), values.map(\.type.size).reduce(0, +) == n {
@@ -59,7 +109,7 @@ extension MSLGenerator {
         var parts = ["_c"]
         for (param, value) in zip(decl.params, values) {
             if param.qualifiers.contains("out") || param.qualifiers.contains("inout") {
-                guard value.lvalue, value.type == param.type else { throw HLSLError("out argument must be a \(param.type.msl) variable") }
+                guard value.lvalue, value.type == param.type.plain else { throw HLSLError("out argument must be a \(param.type.msl) variable") }
                 parts.append(value.code)
             } else {
                 parts.append(try convert(value, to: param.type).code)
@@ -91,20 +141,22 @@ extension MSLGenerator {
             let keepInt = name == "abs" && v[0].type.kind == .int
             let t = try common(v, float: !keepInt)
             let argument = try convert(v[0], to: t).code
-            // Match EEL for signed coordinates. A NaN here can corrupt every later feedback frame.
-            let input = name == "sqrt" || name == "rsqrt" ? "abs(\(argument))" : argument
-            return Value(code: "\(msl)(\(input))", type: t)
+            let endless = ["md_log", "md_div(", "md_inverseRoot(", "md_inverseLength("].contains { argument.contains($0) }
+                || Self.withoutInfinity[name] != nil && argument.split { !($0.isLetter || $0.isNumber || $0 == "_") }.contains { quotients.contains(String($0)) }
+            let msl = name == "frac" ? "md_fraction" : endless ? Self.withoutInfinity[name] ?? msl : msl
+            return Value(code: "\(msl)(\(argument))", type: t)
         }
         if let (count, msl) = Self.componentwise[name] {
             try need(count)
             let (args, t) = try converted(v, float: !["min", "max", "clamp"].contains(name))
-            return Value(code: "\(msl)(\(args.joined(separator: ", ")))", type: t)
+            let function = name == "pow" && !Self.isNonzero(v[1]) ? "md_pow0" : msl
+            return Value(code: "\(function)(\(args.joined(separator: ", ")))", type: t)
         }
         switch name {
         case "atan":
             try need(2)
             let (args, t) = try converted(v)
-            return Value(code: "atan2(\(args.joined(separator: ", ")))", type: t)
+            return Value(code: "md_atan2(\(args.joined(separator: ", ")))", type: t)
         case "tex2D", "tex3D", "tex2Dlod", "tex3Dlod", "tex2Dbias", "tex3Dbias", "tex2Dproj", "tex2Dgrad":
             return try sample(name, v)
         case "mul":
@@ -121,12 +173,12 @@ extension MSLGenerator {
         case "length", "normalize":
             try need(1)
             let (args, t) = try converted(v)
-            if name == "length" { return Value(code: t.size == 1 ? "abs(\(args[0]))" : "length(\(args[0]))", type: float) }
-            return Value(code: t.size == 1 ? "sign(\(args[0]))" : "normalize(\(args[0]))", type: t)
+            if name == "length" { return Value(code: t.size == 1 ? "abs(\(args[0]))" : "md_length(\(args[0]))", type: float) }
+            return Value(code: t.size == 1 ? "sign(\(args[0]))" : "md_normalize(\(args[0]))", type: t)
         case "distance":
             try need(2)
             let (args, t) = try converted(v)
-            return Value(code: t.size == 1 ? "abs(\(args[0]) - \(args[1]))" : "distance(\(args[0]), \(args[1]))", type: float)
+            return Value(code: t.size == 1 ? "abs(\(args[0]) - \(args[1]))" : "md_length((\(args[0]) - \(args[1])))", type: float)
         case "reflect":
             try need(2)
             let (args, t) = try converted(v)
@@ -163,7 +215,7 @@ extension MSLGenerator {
             try need(3)
             guard v[1].lvalue, v[2].lvalue else { throw HLSLError("sincos needs variables") }
             let x = try convert(v[0], to: v[1].type).code
-            return Value(code: "(\(v[1].code) = sin(\(x)), \(v[2].code) = cos(\(x)))", type: .void)
+            return Value(code: "(\(v[1].code) = md_sinReduced(\(x)), \(v[2].code) = md_cosReduced(\(x)))", type: .void)
         case "modf":
             // Integer part (toward zero) to `ip`, signed fraction as the value.
             try need(2)
@@ -199,7 +251,18 @@ extension MSLGenerator {
         }
     }
 
-    private func sample(_ name: String, _ v: [Value]) throws -> Value {
+    /// A 2D coordinate that a division by 0 made infinite reads the smallest mipmap level on Direct3D 9. `md_far` gives it
+    /// large steps between pixels for that. The last frame and the blurs have one level.
+    func far(_ coordinate: String, _ texture: String) -> String {
+        guard texture.contains("md_noise_") || texture.contains("md_user") else {
+            // A missing coordinate gives the first pixel, also when the shader turned its sign.
+            return coordinate != "uv" && !texture.contains("md_noisevol") ? "md_near(\(coordinate))" : coordinate
+        }
+        samplesLevels = true
+        return "md_far(\(coordinate), _c.md_pixel)"
+    }
+
+    func sample(_ name: String, _ v: [Value]) throws -> Value {
         guard v.count >= 2, let (texture, sampler) = v[0].texture else { throw HLSLError("first argument must be a sampler") }
         let dims = is3D(texture) ? 3 : 2
         let coords = "xyz".prefix(dims)
@@ -221,7 +284,7 @@ extension MSLGenerator {
             let t = HType.vector(.float, dims)
             args = "\(try convert(v[1], to: t).code), gradient\(dims)d(\(try convert(v[2], to: t).code), \(try convert(v[3], to: t).code))"
         default:
-            args = try convert(v[1], to: .vector(.float, dims)).code
+            args = far(try convert(v[1], to: .vector(.float, dims)).code, texture)
         }
         return Value(code: "\(texture).sample(\(sampler), \(args))", type: f4)
     }

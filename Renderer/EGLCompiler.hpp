@@ -40,10 +40,17 @@ class Compiler {
         separate = true;
     }
 
+    // Receivers name preset files by the digest of the asset.
+    static uint64_t digest(const std::string& name) {
+        if (name.size() != 64 || name.find_first_not_of("0123456789abcdef") != std::string::npos) return 0;
+        return std::stoull(name.substr(0,16),nullptr,16);
+    }
+
     static Result prepare(const fs::path& path, Textures folders, const Loader& loader) {
         auto prepared = std::make_unique<Compiled>(loader);
         prepared->shaders.directories = std::move(folders);
         if (!prepared->load(path,MD_GLES)) prepared.reset();
+        else prepared->id = digest(path.stem().string());
         return prepared;
     }
 
@@ -86,7 +93,7 @@ public:
     // 0 keeps the previous frame source alive, -1 rejects a bad preset.
     // 1 and 2 have the same meaning as md_show.
     int poll(Engine& scene, const fs::path& file, double blend, const Textures& folders, const Loader& loader,
-             bool preload = false) {
+             bool preload = false, bool remote = false) {
         Result prepared;
         if (staged) {
             if (stagedFile == file) {
@@ -129,7 +136,7 @@ public:
         if (!prepared) prepared = prepare(file,folders,loader);
         if (!prepared) return -1;
         log = prepared->shaders.log;
-        auto status = scene.show(std::move(prepared),blend);
+        auto status = scene.show(std::move(prepared),blend,remote);
         return status ? status : -1;
     }
 };

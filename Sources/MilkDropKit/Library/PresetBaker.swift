@@ -26,7 +26,8 @@ public final class PresetBaker: @unchecked Sendable {
             let preset = try PresetFile.load(url)
             let equations = try PresetEquations(preset, globals: EELGlobals(), frame: FrameGlobals())
             let geometry = try PresetGeometry(preset, globals: EELGlobals(), frame: FrameGlobals())
-            let skipped = equations.scope.skipped + geometry.shapes.flatMap(\.eq.scope.skipped) + geometry.waves.flatMap(\.eq.scope.skipped)
+            let waveErrors = geometry.waves.flatMap { $0.eq.scope.skipped + $0.pointScope.skipped }
+            let skipped = equations.scope.skipped + equations.pixelScope.skipped + geometry.shapes.flatMap(\.eq.scope.skipped) + waveErrors
             let compiled = try await CompiledPreset.compile(preset, device: device, screenFormat: MilkDropController.screenFormat, shaders: nil)
             let entry = PresetLibrary.Entry(name: preset.name, url: url, isBuiltIn: false, category: "")
             let thumbnails = PresetThumbnails(folder: thumbnail.deletingLastPathComponent())

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <string>
 
 namespace milk::d3d::cache {
 // Only for the generated ps_5_0 "main" entry, compiled with optimization
@@ -48,7 +49,8 @@ struct Entry {
         } catch (...) { file.clear(); }
     }
 
-    bool read(ID3D11Device* device, ID3D11PixelShader** shader) const noexcept {
+    /// `bytes` gets the code too, for its reflection.
+    bool read(ID3D11Device* device, ID3D11PixelShader** shader, ID3DBlob** bytes = nullptr) const noexcept {
         if (file.empty()) return false;
         try {
             std::ifstream input(file,std::ios::binary | std::ios::ate);
@@ -63,6 +65,7 @@ struct Entry {
                 !input.read(data,count) || std::memcmp(data,"DXBC",4) ||
                 !digest(data,code->GetBufferSize(),observed) || saved != observed) return false;
             if (FAILED(device->CreatePixelShader(data,code->GetBufferSize(),nullptr,shader))) return false;
+            if (bytes) *bytes = code.Detach();
             hits.fetch_add(1,std::memory_order_relaxed);
             return true;
         } catch (...) { return false; }
