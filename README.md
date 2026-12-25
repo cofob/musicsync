@@ -1,97 +1,86 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="MusicSync icon"></p>
+<p align="center"><img src="docs/icon.png" width="112" alt="MusicSync icon"></p>
 
 <h1 align="center">MusicSync</h1>
 
-<p align="center">Native macOS music player for Navidrome / OpenSubsonic servers, with offline downloads and iPod classic sync.</p>
+<p align="center">A native music player for Navidrome and other OpenSubsonic servers.<br>Mac · iPad · Windows · Android projector</p>
 
-[MusicSync for Windows 11](Windows/README.md) · [Android projector receiver](Android/README.md) · [MilkDrop renderer for the web](Web/README.md)
-
-![MusicSync main window](docs/screenshot.webp)
-
-<p>
-  <img src="docs/nowplaying.webp" width="49%" alt="MusicSync Now Playing">
-  <img src="docs/visualizer.webp" width="49%" alt="MusicSync visualizer">
+<p align="center">
+  <a href="https://github.com/cofob/musicsync/releases/latest">Download</a> ·
+  <a href="Windows/README.md">Windows</a> ·
+  <a href="Android/README.md">Android projector</a> ·
+  <a href="Web/README.md">Web renderer</a>
 </p>
 
-## Features
+![MilkDrop visualizer on Windows](docs/windows-visualizer.webp)
 
-- Browse and play your server library in a native window, with lyrics and a play queue.
-- Gapless playback, crossfade and beat-matched AutoMix, a ten-band equalizer and ReplayGain.
-- Winamp-style visualizer: spectrum, oscilloscope and MilkDrop presets, with synced lyrics; imports `.milk` presets.
-- [Android projector receiver](Android/README.md) with local rendering, optional projector audio and playback scripts.
-- Save or share song files, original or converted to MP3 or AAC; share links that allow downloads.
-- Made for You mixes, stations and AutoPlay from a local recommendation engine; listening stats.
-- Smart playlists, podcasts, and offline downloads with smart download rules.
-- Play on the server's jukebox, or control playback from iPhone, iPad and Apple Watch in a browser.
-- MiniPlayer, menu bar player, Shortcuts and Siri actions, Spotlight and global shortcuts.
-- Fast local mirror of the library, so search works at once, also offline.
-- Sync albums, artists and playlists to an iPod classic with stock firmware: own iTunesDB writer with hash58, covers, playlists, gapless playback and Sound Check.
-- Converts lossless files to AAC with Apple's encoder; MP3 and AAC are copied as they are.
-- Keeps songs that iTunes or Finder put on the iPod, and does not add the same album twice.
-- Sends plays from the iPod to the server as scrobbles.
-- Rockbox presets (FLAC, Opus).
+<p>
+  <img src="docs/windows.webp" width="49%" alt="Home on Windows">
+  <img src="docs/screenshot.webp" width="49%" alt="Library on the Mac">
+</p>
 
-## Requirements
+## MilkDrop, to the pixel
 
-- macOS 15 or later, Apple silicon or Intel.
-- Swift 6 toolchain: Xcode or the Command Line Tools (`xcode-select --install`).
-- [ffmpeg](https://ffmpeg.org) for conversion: `brew install ffmpeg`.
-- For sync: an iPod classic in disk mode. In Finder, turn off automatic sync and turn on manual management of music before the first sync.
+The visualizer is our own MilkDrop engine for Direct3D 11, Metal, OpenGL ES and WebGL 2. We drew 10,347 presets with the same sound and compared 91 frames of each with the original MilkDrop 2.25c:
 
-## Build
+| Engine | Presets drawn | Presets equal in every pixel |
+|---|--:|--:|
+| **MusicSync** | **10,347** | **10,347** |
+| projectM 4.1.8 | 10,269 | 25 |
+| Butterchurn 2.6.7 | 8,923 | 31 |
 
-```sh
-swift build
-swift test
-./scripts/bundle.sh
-```
+It is the closest to the original of the engines that we tested. We did not test MilkDrop3, foo_vis_milk2 or MDropDX12.
 
-`bundle.sh` makes a release build at `build/MusicSync.app` with an ad-hoc signature. `ARCHS="arm64 x86_64" ./scripts/bundle.sh` makes a universal app.
+<sub>December 2026, 256×192, RTX 5080, Direct3D 11 and OpenGL ES in the Exact profile. On Metal, 2,096 presets were compared, all equal. The default Performance profile is faster and can differ a little. [Method and limits](Renderer/PARITY.md).</sub>
 
-The iPad app (iPadOS 26, a player without iPod sync) builds from the same sources: open `iPad/MusicSync.xcodeproj` (not `Package.swift`), pick the `MusicSync` scheme, set your team under Signing & Capabilities, and run. From the terminal:
+- A frame takes 0.49 ms at 1080p, against 1.32 ms in the original ([measurements](Renderer/PARITY.md#speed-against-the-other-engines)).
+- 550 presets are included, and 9,795 more download with their shaders already compiled.
+- Modes that follow projectM and Butterchurn.
+- Presets that fit the mood of the song, and options against flashing.
+- The picture on an [Android projector](Android/README.md), with sound if you want.
 
-```sh
-xcodebuild -project iPad/MusicSync.xcodeproj -scheme MusicSync -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ipad build
-```
+<img src="docs/windows-presets.webp" width="100%" alt="Preset browser on Windows">
+
+## Player
+
+- Gapless playback, crossfade, beat-matched AutoMix, equalizer and ReplayGain.
+- Synced lyrics, music videos, podcasts and internet radio.
+- Mixes, stations and AutoPlay that are made on your device.
+- Offline downloads, smart playlists and a remote control in the browser.
+- Sync to an iPod classic with its stock firmware (Mac and Windows).
 
 ## Install
 
-Install or update to the latest release from the terminal. The app is not notarized; a file downloaded with `curl` gets no quarantine flag, so Gatekeeper does not block it. A running copy quits first:
+All files are in the [latest release](https://github.com/cofob/musicsync/releases/latest). Update the projector and the desktop app together.
+
+| | File | Needs |
+|---|---|---|
+| Mac | `MusicSync.zip` | macOS 15, [FFmpeg](https://ffmpeg.org) for conversion |
+| iPad | `MusicSync-iPad.ipa` | iPadOS 26, a sideloading tool |
+| Windows | `MusicSync-Setup-x64.msi` or `MusicSync-win-x64.zip` | Windows 11, build 22621. Includes FFmpeg under the GPL |
+| Projector or TV | `MusicSync-Android.apk` | Android 11 |
+
+### Mac
+
+This installs or updates the app. It is not notarized, but macOS does not block a file from `curl`:
 
 ```sh
 curl -fLo /tmp/MusicSync.zip https://github.com/cofob/musicsync/releases/latest/download/MusicSync.zip && { pkill -x MusicSyncApp; while pgrep -xq MusicSyncApp; do sleep 1; done; } && rm -rf /Applications/MusicSync.app && ditto -xk /tmp/MusicSync.zip /Applications && open /Applications/MusicSync.app
 ```
 
-Or install your own build:
-
-```sh
-cp -R build/MusicSync.app /Applications/
-open /Applications/MusicSync.app
-```
-
-If you download `MusicSync.zip` from [Releases](https://github.com/cofob/musicsync/releases) in a browser and macOS blocks it, run `xattr -dr com.apple.quarantine /Applications/MusicSync.app`.
-
 ### iPad
 
-The iPad app needs iPadOS 26. `MusicSync-iPad.ipa` on [Releases](https://github.com/cofob/musicsync/releases) is not signed: sign and install it with your own Apple ID in a sideloading tool such as [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io).
+The app is not signed. Install it with [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io) and your Apple ID. Then turn on Developer Mode in Settings > Privacy & Security, and trust your Apple ID in Settings > General > VPN & Device Management. With a free Apple ID, refresh the app every 7 days.
 
-1. Download `MusicSync-iPad.ipa` from the latest release.
-2. Open it in the tool and install it on the iPad with your Apple ID.
-3. On the iPad, in Settings > Privacy & Security, turn on Developer Mode; in Settings > General > VPN & Device Management, trust your Apple ID.
+## Build
 
-With a free Apple ID, the app works for 7 days; refresh it in the tool before then. With a paid developer account, you can instead build and run it from Xcode (see Build).
+For the Mac, with Xcode:
 
-### Windows
+```sh
+swift test
+./scripts/bundle.sh   # build/MusicSync.app
+```
 
-Download `MusicSync-Setup-x64.msi` from [Releases](https://github.com/cofob/musicsync/releases) and run it. It needs Windows 11, build 22621 or later. The installer is not signed, so SmartScreen can ask you to confirm. It includes [FFmpeg](https://ffmpeg.org) under the GPL. See [MusicSync for Windows](Windows/README.md).
-
-### Android projector
-
-Install `MusicSync-Android.apk` from [Releases](https://github.com/cofob/musicsync/releases) on a projector or TV with Android 11 or later. Update it together with the app on your computer. See [the receiver](Android/README.md).
-
-### First start
-
-Open Settings, enter your server address, user name and password, and click Save. The password is kept in the Keychain.
+For the iPad, open `iPad/MusicSync.xcodeproj`. The other parts have their own instructions: [Windows](Windows/README.md), [Android](Android/README.md), [web](Web/README.md), [renderer](Renderer/README.md).
 
 ## License
 
