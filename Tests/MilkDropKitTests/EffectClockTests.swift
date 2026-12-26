@@ -24,6 +24,18 @@ struct EffectClockTests {
         #expect(abs(uneven - 600) <= 2)
     }
 
+    @Test func motionIsEvenOnEveryDisplay() {
+        for hz in [90.0, 100, 120, 144, 165, 240] {
+            var shown: [Double] = [], steps = 0
+            for frame in run(hz, 60, count: 600, jitter: 0.1) {
+                steps += frame.times.count
+                shown.append(Double(steps) + frame.phase)
+            }
+            let moves = zip(shown.dropFirst(), shown).map { $0 - $1 }
+            #expect(moves.allSatisfy { abs($0 - 60 / hz) < 0.02 }, "\(hz) Hz")
+        }
+    }
+
     @Test func slowerDisplaysRunSeveralSteps() {
         #expect(run(30, 60, count: 90, jitter: 0.1).allSatisfy { $0.times.count == 2 && !$0.mixes && $0.phase == 1 })
         #expect(run(20, 60, count: 60).allSatisfy { $0.times.count == 3 })

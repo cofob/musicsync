@@ -38,7 +38,9 @@ struct EffectClock {
         credit = min(max(credit - Double(due), 0), 1)
         let count = min(due, Self.most)
         let times = (0..<count).map { $0 == count - 1 ? now : last + (now - last) * Double($0 + 1) / Double(count) }
-        return Steps(times: times, mixes: mixes && ratio < 1, phase: mixes ? min(1, credit + ratio) : 1)
+        // At 120 Hz the newest picture can show at once. At 144 Hz the shares would then pass 1, and the motion would stop and jump.
+        let phase = ratio < 1 && parts != parts.rounded() ? credit : min(1, credit + ratio)
+        return Steps(times: times, mixes: mixes && ratio < 1, phase: mixes ? phase : 1)
     }
 
     /// Steps per display frame. Nearly whole numbers, and the inverses of them, become exact.
