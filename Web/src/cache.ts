@@ -12,10 +12,14 @@ interface Index { format: number, latest: Record<string, string>, datasets: { id
 export interface CachedPreset {
   readonly name: string
   readonly category: string
+  /// The first 16 digits of the SHA-256 of its `.milk` file.
+  readonly id: string
   /// What is wrong with its file: `code`, `shader`, `image`, `blank`. Most lists leave these presets out.
   readonly defects: readonly string[]
   /// Whether it flashes less than the rules for photosensitive epilepsy allow, on a test track. null: nobody measured it.
   readonly isSafe: boolean | null
+  /// How it looked on the test track, each from 0 to 1: calm to lively, dark to bright, relaxed to tense. null: nobody measured it.
+  readonly mood: readonly [arousal: number, valence: number, tension: number] | null
 }
 
 const unpack = async (stream: ReadableStream<Uint8Array<ArrayBuffer>>, kind: CompressionFormat): Promise<ArrayBuffer> =>
@@ -36,8 +40,10 @@ export class PresetCache {
     this.rows = new Map(catalog.presets.filter(row => row.error === undefined && row.gles).map(row => [{
       name: row.name,
       category: catalog.categories[row.category] ?? '',
+      id: row.id ?? '',
       defects: row.defects ?? [],
       isSafe: row.measure ? row.measure[6] === 1 : null,
+      mood: row.measure ? [row.measure[0]!, row.measure[1]!, row.measure[2]!] : null,
     }, row]))
     this.presets = [...this.rows.keys()]
   }
@@ -60,7 +66,10 @@ export class PresetCache {
   }
 
   private async read([chunk, start, length]: Place): Promise<Blob> {
-    const answer = await fetch(new URL(`chunks/${this.chunks[chunk]}.bin`, this.base), { headers: { Range: `bytes=${start}-${start + length - 1}` } })
+    const get = (cache: RequestCache): Promise<Response> =>
+      fetch(new URL(`chunks/${this.chunks[chunk]}.bin`, this.base), { headers: { Range: `bytes=${start}-${start + length - 1}` }, cache })
+    // Chrome's own cache sometimes refuses a part of a file while it stores another part of it (ERR_CACHE_OPERATION_NOT_SUPPORTED).
+    const answer = await get('default').catch(() => get('no-store'))
     if (!answer.ok) throw new Error(`Cannot load a preset: ${answer.status} ${answer.url}`)
     const data = await answer.blob()
     // A server may ignore the range and send all of it.
@@ -75,14 +84,17 @@ export class PresetCache {
     return row
   }
 
-  /// The preset with the same content as a `.milk` file, whatever its name. null: the cache does not have it, or the page is not
-  /// served over HTTPS, where the browser gives no hash.
-  async find(file: Blob | BufferSource): Promise<CachedPreset | null> {
+  /// The preset with the same content as a `.milk` file, whatever its name. In place of the file, its SHA-256 as hexadecimal digits
+  /// is enough. null: the cache does not have it, or the page is not served over HTTPS, where the browser gives no hash.
+  async find(file: Blob | BufferSource | string): Promise<CachedPreset | null> {
+    if (typeof file === 'string') return /^[\da-f]{16,64}$/i.test(file) ? this.named(file.slice(0, 16).toLowerCase()) : null
     if (!globalThis.crypto?.subtle) return null
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', file instanceof Blob ? await file.arrayBuffer() : file))
     const id = Array.from(hash.subarray(0, 8), byte => byte.toString(16).padStart(2, '0')).join('')
-    return this.presets.find(preset => this.rows.get(preset)!.id === id) ?? null
+    return this.named(id)
   }
+
+  private named(id: string): CachedPreset | null { return this.presets.find(preset => preset.id === id) ?? null }
 
   /// The bytes for `Renderer.loadPreset`.
   async load(preset: CachedPreset): Promise<Uint8Array> {

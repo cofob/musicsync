@@ -1,6 +1,6 @@
 /// A short loop of drums and a bass, for a page without a sound file.
 export function playBeat(context) {
-  const node = new GainNode(context, { gain: 0.5 }), step = 60 / 124 / 4
+  const node = new GainNode(context, { gain: 0.3 }), step = 60 / 124 / 4
   const noise = new AudioBuffer({ length: context.sampleRate, sampleRate: context.sampleRate }), data = noise.getChannelData(0)
   for (let i = 0; i < data.length; ++i) data[i] = Math.random() * 2 - 1
 
@@ -26,11 +26,11 @@ export function playBeat(context) {
   const fill = () => {
     for (; next < context.currentTime + 0.4; next += step, ++count) {
       const beat = count % 16
-      if (beat % 4 === 0) tone(next, 160, 45, 0.22, 1)
-      if (beat % 8 === 4) hiss(next, 0.16, 0.5, 1500)
-      if (beat % 4 === 2) hiss(next, 0.05, 0.3, 8000)
-      if (beat % 2 === 1 || beat % 8 === 6) tone(next, bass[(count >> 1) % 8] * 2, bass[(count >> 1) % 8], step * 1.6, 0.35, 'sawtooth')
-      if (beat % 16 === 0) for (const f of [220, 277.2, 329.6]) tone(next, f * (count % 64 < 32 ? 1 : 0.89), f * (count % 64 < 32 ? 1 : 0.89), step * 12, 0.07, 'triangle')
+      if (beat % 4 === 0) tone(next, 130, 50, 0.22, 0.28)
+      if (beat % 8 === 4) hiss(next, 0.16, 0.1, 1500)
+      if (beat % 4 === 2) hiss(next, 0.05, 0.07, 8000)
+      if (beat % 2 === 1 || beat % 8 === 6) tone(next, bass[(count >> 1) % 8] * 2, bass[(count >> 1) % 8], step * 1.6, 0.22, 'sawtooth')
+      if (beat % 16 === 0) for (const f of [220, 277.2, 329.6]) tone(next, f * (count % 64 < 32 ? 1 : 0.89), f * (count % 64 < 32 ? 1 : 0.89), step * 18, 0.12, 'triangle')
     }
   }
   fill()

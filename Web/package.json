@@ -25,9 +25,11 @@
   "scripts": {
     "build:module": "bash scripts/build-module.sh",
     "build": "tsc -p tsconfig.json && node scripts/bundle.mjs && node scripts/assets.mjs",
-    "check": "tsc -p tsconfig.json --noEmit"
+    "check": "tsc -p tsconfig.json --noEmit",
+    "build:visualizer": "npm run build && node scripts/visualizer.mjs"
   },
   "devDependencies": {
+    "@cofob2/design-system-css": "0.6.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   },

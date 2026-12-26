@@ -48,7 +48,7 @@ image.src = URL.createObjectURL(await cache.picture(preset))
 - The pixels are the same as those of the `.milk` file: 80 of 80 random presets on the frames 1, 10 and 60. The median of a load is 12.5 ms in place of 64 ms.
 - `defects` names what is wrong with the file of a preset. `isSafe` is false for presets that flashed too much with a test track, and null for those without a measurement.
 - The files work in every `mode`, and none of them needs the translator there.
-- `await cache.find(file)` gives the preset with the same content as a `.milk` file, whatever its name, or null. Pass the bytes of the file or a `File`, not its text, because old presets are not UTF-8.
+- `await cache.find(file)` gives the preset with the same content as a `.milk` file, whatever its name, or null. Pass the bytes of the file or a `File`, not its text, because old presets are not UTF-8. The SHA-256 of the file as text works too.
 - `PresetCache.open(address)` takes a copy on your own server. `scripts/preset-cache.sh` makes the files.
 
 ## In place of butterchurn
@@ -108,6 +108,14 @@ A load here does not stop the page for that time. The page works for about 3 ms,
 
 ```js
 renderer.useOriginalShaders(new Uint8Array(await (await fetch('original-shaders.bin')).arrayBuffer()))
+```
+
+## Visualizer
+
+`visualizer/` is the site https://visualizer.cfb.wtf. It draws one preset in the whole window, from the preset cache. `?hash=<SHA-256 of the .milk file>` names the preset. If the cache does not have it, the page loads `&url=<address of the file>`, and `&pack=` and `&name=` are its labels. `&mode=projectm` or `&mode=butterchurn` changes the engine.
+
+```bash
+npm run build:visualizer   # build/visualizer, a folder of static files
 ```
 
 ## Build

@@ -1,4 +1,5 @@
 // The API of the library: one renderer on one canvas.
+import { SteadyClock } from './pace.ts'
 import { AudioInput } from './audio.ts'
 import { type ImageSource, Images } from './images.ts'
 import { Module, type Pixels } from './module.ts'
@@ -88,6 +89,7 @@ export class Renderer {
   private height = 1
   private loads = 0
   private readonly started = performance.now()
+  private readonly clock = new SteadyClock()
 
   private constructor(canvas: HTMLCanvasElement | OffscreenCanvas, gl: WebGL2RenderingContext, code: WebAssembly.Module, options: Options) {
     this.canvas = canvas
@@ -197,7 +199,7 @@ export class Renderer {
   disconnectAudio(node?: AudioNode): void { this.audio.disconnect(node) }
 
   /// Draws a picture. Call it from `requestAnimationFrame`. Returns false without a preset.
-  render({ samples = this.audio.read(), now = (performance.now() - this.started) / 1000 }: Frame = {}): boolean {
+  render({ samples = this.audio.read(), now = this.clock.tick((performance.now() - this.started) / 1000) }: Frame = {}): boolean {
     const { live } = this, { left, right, rate = 44100 } = samples
     if (!live) return false
     const out = new Float32Array(live.module.memory.buffer, live.stereo, 2 * frames)

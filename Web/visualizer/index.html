@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" data-theme="dark" style="color-scheme: dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>MilkDrop visualizer</title>
+    <meta name="description" content="MilkDrop presets in the browser with your music, YouTube or a microphone. Drawn by the engine of MusicSync." />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://musicsync-cache.cfb.wtf" crossorigin />
+    <link rel="stylesheet" href="STYLE" />
+    <script type="module" src="SCRIPT"></script>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div class="wait" id="wait">
+      <span class="cf-spinner" id="spinner" aria-hidden="true"></span>
+      <p class="cf-text" id="status" role="status">…</p>
+      <button class="cf-button" id="retry" type="button" data-t="random" hidden></button>
+    </div>
+
+    <aside class="video" id="video" data-label="player" hidden><div id="frame"></div><button class="cf-button" id="stop" type="button" data-size="sm" data-variant="secondary" data-t="stop"></button></aside>
+
+    <main class="bar" id="bar">
+      <div class="sources" role="group" data-label="sources">
+        <button class="cf-button" type="button" data-size="sm" data-variant="secondary" aria-pressed="false" data-source="file" data-t="file"></button>
+        <button class="cf-button" type="button" data-size="sm" data-variant="secondary" aria-pressed="false" data-source="link" data-t="link"></button>
+        <button class="cf-button" type="button" data-size="sm" data-variant="secondary" aria-pressed="false" data-source="microphone" data-t="microphone"></button>
+        <button class="cf-button" type="button" data-size="sm" data-variant="secondary" aria-pressed="false" data-source="screen" data-t="screen"></button>
+        <button class="cf-button" type="button" data-size="sm" data-variant="secondary" aria-pressed="false" data-source="beat" data-t="beat"></button>
+      </div>
+      <div class="names">
+        <h1 id="name">MilkDrop</h1>
+        <p id="about">&nbsp;</p>
+      </div>
+      <div id="sound"></div>
+      <div class="row">
+        <div>
+          <button class="cf-icon-button" id="star" type="button" data-variant="ghost" aria-pressed="false" data-label="star">
+            <svg class="cf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z" /></svg>
+          </button>
+        </div>
+        <div>
+          <button class="cf-icon-button" id="back" type="button" data-variant="ghost" data-label="back"><svg class="cf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></button>
+          <button class="cf-button" id="menu-button" type="button" data-variant="ghost" aria-haspopup="menu" data-cf-menu-trigger="menu" data-t="presets"></button>
+          <button class="cf-icon-button" id="next" type="button" data-variant="ghost" data-label="next"><svg class="cf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>
+        </div>
+        <div>
+          <button class="cf-icon-button" type="button" data-variant="ghost" data-label="settings" aria-haspopup="dialog" data-cf-dialog-trigger="settings"><svg class="cf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg></button>
+          <button class="cf-icon-button" id="full" type="button" data-variant="ghost" data-label="full"><svg class="cf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></svg></button>
+        </div>
+      </div>
+    </main>
+
+    <div class="cf-menu" id="menu" role="menu" data-label="presets" popover="auto" data-cf-menu>
+      <button class="cf-menu__item" id="browse" type="button" role="menuitem" data-t="browse"></button>
+      <button class="cf-menu__item" id="random" type="button" role="menuitem" data-t="random"></button>
+      <button class="cf-menu__item" id="rotate" type="button" role="menuitemcheckbox" aria-checked="false" data-t="rotate"></button>
+      <div class="cf-menu__separator" role="separator"></div>
+      <div role="group" aria-labelledby="menu-change" id="menu-changes">
+        <div class="cf-menu__group-label" id="menu-change" data-t="change"></div>
+        <button class="cf-menu__item" type="button" role="menuitemradio" aria-checked="false" value="never" data-t="never"></button>
+        <button class="cf-menu__item" type="button" role="menuitemradio" aria-checked="false" value="timer" data-t="timer"></button>
+        <button class="cf-menu__item" type="button" role="menuitemradio" aria-checked="false" value="parts" data-t="parts"></button>
+        <button class="cf-menu__item" type="button" role="menuitemradio" aria-checked="false" value="mood" data-t="mood"></button>
+      </div>
+      <div class="cf-menu__separator" role="separator"></div>
+      <button class="cf-menu__item" id="import" type="button" role="menuitem" data-t="import"></button>
+      <button class="cf-menu__item" id="copy" type="button" role="menuitem" data-t="copy"></button>
+    </div>
+    <input id="audio" type="file" accept="audio/*,video/*" hidden />
+    <input id="milk" type="file" accept=".milk" multiple hidden />
+
+    <dialog class="cf-dialog" id="links" aria-labelledby="links-title">
+      <form class="cf-dialog__surface" id="links-form" method="dialog" novalidate>
+        <header class="cf-dialog__header">
+          <h2 class="cf-dialog__title" id="links-title" data-t="link"></h2>
+          <button class="cf-dialog__close" type="button" data-label="close" data-cf-dialog-close><span aria-hidden="true">×</span></button>
+        </header>
+        <div class="cf-dialog__body">
+          <div class="cf-field" id="links-field">
+            <label class="cf-field__label" for="address" data-t="linkLabel"></label>
+            <span class="cf-input"><input type="url" inputmode="url" id="address" autocomplete="off" aria-describedby="links-hint links-error" /></span>
+            <p class="cf-field__hint" id="links-hint" data-t="linkHint"></p>
+            <div class="cf-field__error" id="links-error" role="alert"></div>
+          </div>
+        </div>
+        <footer class="cf-dialog__footer"><button class="cf-button" type="submit" data-t="play"></button></footer>
+      </form>
+    </dialog>
+
+    <dialog class="cf-dialog browser" id="browser" data-label="presets">
+      <div class="cf-dialog__surface">
+        <nav class="categories" id="categories" data-label="category"></nav>
+        <div class="results">
+          <header>
+            <span class="cf-select narrow"><select id="category" data-label="category"></select></span>
+            <span class="cf-input cf-search-field" data-cf-search-field>
+              <span class="cf-search-field__icon" aria-hidden="true"></span>
+              <input type="search" enterkeyhint="search" placeholder=" " id="query" data-label="search" />
+              <button class="cf-input__action" type="button" data-label="clear" data-cf-search-clear></button>
+            </span>
+            <button class="cf-dialog__close" type="button" data-label="close" data-cf-dialog-close><span aria-hidden="true">×</span></button>
+          </header>
+          <div class="view" id="view"><div class="grid" id="grid"></div><p class="none" id="none" hidden></p></div>
+          <p class="summary" id="summary" aria-live="polite"></p>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="cf-drawer" id="settings" data-side="right" aria-labelledby="settings-title">
+      <div class="cf-drawer__surface">
+        <header class="cf-drawer__header">
+          <h2 class="cf-drawer__title" id="settings-title" data-t="settings"></h2>
+          <button class="cf-drawer__close" type="button" data-label="close" data-cf-dialog-close><span aria-hidden="true">×</span></button>
+        </header>
+        <div class="cf-drawer__body">
+          <div class="cf-stack" data-gap="lg">
+            <section class="cf-stack">
+              <h3 class="cf-heading" data-level="3" data-size="sm" data-t="sectionChange"></h3>
+              <div class="cf-field">
+                <label class="cf-field__label" for="change" data-t="change"></label>
+                <span class="cf-select"><select id="change" aria-describedby="change-hint"><option value="never" data-t="never"></option><option value="timer" data-t="timer"></option><option value="parts" data-t="parts"></option><option value="mood" data-t="mood"></option></select></span>
+                <p class="cf-field__hint" id="change-hint" data-t="changeHint"></p>
+              </div>
+              <div class="cf-field" id="seconds-field">
+                <label class="cf-field__label" for="seconds" id="seconds-label" data-t="every"></label>
+                <span class="cf-select"><select id="seconds"><option value="10" data-t="seconds" data-n="10"></option><option value="20" data-t="seconds" data-n="20"></option><option value="30" data-t="seconds" data-n="30"></option><option value="60" data-t="seconds" data-n="60"></option><option value="120" data-t="seconds" data-n="120"></option></select></span>
+              </div>
+              <div class="cf-field">
+                <label class="cf-field__label" for="order" data-t="order"></label>
+                <span class="cf-select"><select id="order"><option value="random" data-t="shuffled"></option><option value="name" data-t="alphabetical"></option></select></span>
+              </div>
+              <div class="cf-slider">
+                <div class="cf-slider__header"><label class="cf-slider__label" for="blend" data-t="blend"></label><output class="cf-slider__value" for="blend" id="blend-value"></output></div>
+                <input class="cf-slider__control" id="blend" type="range" min="0" max="10" step="0.1" />
+              </div>
+            </section>
+            <section class="cf-stack">
+              <h3 class="cf-heading" data-level="3" data-size="sm" data-t="sectionFlash"></h3>
+              <label class="cf-switch"><input class="cf-switch__control" id="flashing" type="checkbox" role="switch" /><span class="cf-switch__track" aria-hidden="true"><span class="cf-switch__thumb"></span></span><span class="cf-switch__content"><span data-t="flashing"></span><span class="cf-switch__description" data-t="flashingHint"></span></span></label>
+              <label class="cf-switch"><input class="cf-switch__control" id="limit" type="checkbox" role="switch" /><span class="cf-switch__track" aria-hidden="true"><span class="cf-switch__thumb"></span></span><span class="cf-switch__content"><span data-t="limit"></span><span class="cf-switch__description" data-t="limitHint"></span></span></label>
+            </section>
+            <section class="cf-stack">
+              <h3 class="cf-heading" data-level="3" data-size="sm" data-t="sectionPicture"></h3>
+              <div class="cf-field">
+                <label class="cf-field__label" for="mode" data-t="mode"></label>
+                <span class="cf-select"><select id="mode"><option value="milkdrop">MilkDrop 2.25c</option><option value="projectm">projectM 4.1.8</option><option value="butterchurn">Butterchurn 2.6.7</option></select></span>
+              </div>
+              <div class="cf-field">
+                <label class="cf-field__label" for="profile" data-t="profile"></label>
+                <span class="cf-select"><select id="profile"><option value="performance" data-t="performance"></option><option value="original" data-t="original"></option><option value="exact" data-t="exact"></option></select></span>
+              </div>
+              <div class="cf-field">
+                <label class="cf-field__label" for="quality" data-t="quality"></label>
+                <span class="cf-select"><select id="quality"><option value="0.5" data-t="low"></option><option value="1" data-t="normal"></option><option value="2" data-t="retina"></option></select></span>
+              </div>
+              <div class="cf-field">
+                <label class="cf-field__label" for="rate" data-t="rate"></label>
+                <span class="cf-select"><select id="rate"><option value="30" data-t="rateValue" data-n="30"></option><option value="60" data-t="rateValue" data-n="60"></option><option value="120" data-t="rateValue" data-n="120"></option></select></span>
+              </div>
+            </section>
+            <section class="cf-stack">
+              <h3 class="cf-heading" data-level="3" data-size="sm" data-t="presets"></h3>
+              <label class="cf-switch"><input class="cf-switch__control" id="builtIn" type="checkbox" role="switch" /><span class="cf-switch__track" aria-hidden="true"><span class="cf-switch__thumb"></span></span><span class="cf-switch__content"><span data-t="builtIn"></span></span></label>
+              <label class="cf-switch"><input class="cf-switch__control" id="broken" type="checkbox" role="switch" /><span class="cf-switch__track" aria-hidden="true"><span class="cf-switch__thumb"></span></span><span class="cf-switch__content"><span data-t="broken"></span></span></label>
+            </section>
+            <p class="cf-text" data-size="sm" data-tone="muted" data-t="keys"></p>
+            <p class="cf-text"><a class="cf-link" id="compare" href="https://milkdrop.cfb.wtf/" data-t="compare"></a> · <a class="cf-link" href="https://github.com/cofob/musicsync">MusicSync</a></p>
+          </div>
+        </div>
+      </div>
+    </dialog>
+    <div class="cf-toast-viewport" data-cf-toast-viewport></div>
+  </body>
+</html>
