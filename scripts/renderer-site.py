@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from urllib.parse import quote, urlencode
 
 from PIL import Image, ImageStat
 
@@ -28,6 +29,8 @@ ENGINES = {ORIGINAL: ("MilkDrop 2.25c", "MilkDrop 2.25c"), "d3d": ("MusicSync, D
 OURS = ("d3d", "gles")
 OTHERS = ("projectm", "butterchurn")
 LANGUAGES = ("en", "ru")
+VISUALIZER = "https://visualizer.cfb.wtf/"  # draws one preset in the browser: ?hash=<SHA-256 of the file>&pack=<collection>&name=<preset>&url=<the .milk file>
+SITE = "https://milkdrop.cfb.wtf/"  # where these pages are
 
 
 # ---------------------------------------------------------------------------- the preset file
@@ -349,6 +352,9 @@ def prepare(entry, slug, file, data, out, broken, textures):
                 os.link(folder / "comparison.webm", target)
             except OSError:
                 shutil.copyfile(folder / "comparison.webm", target)
+    target = out / "milk" / f"{slug}.milk"
+    if not target.is_file() or target.read_bytes() != file.read_bytes():
+        shutil.copyfile(file, target)
     record = {k: row[k] for k in ("slug", "path", "sha256", "category", "broken")}
     record["original_uses_plain_shader"] = row["plain"]
     record["engines"] = {n: {"drawn": row["results"][n]["drawn"], "repeat_verified": row["results"][n]["repeat"],
@@ -374,7 +380,12 @@ STYLE = """.compare{display:block;width:100%;height:auto;aspect-ratio:1280/212;b
 .item img{display:block;width:100%;height:auto;aspect-ratio:4/3;background:#000;border-radius:var(--cf-radius-md)}
 .item .cf-heading{overflow-wrap:anywhere}.filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:var(--cf-space-4);align-items:end}
 h1{overflow-wrap:anywhere}.prose-width{max-width:76ch}.cf-table{font-variant-numeric:tabular-nums}
-@media(max-width:48rem){.filters{grid-template-columns:1fr}.order{display:none}}"""
+.bars{display:grid;grid-template-columns:max-content 1fr;gap:var(--cf-space-3) var(--cf-space-4);align-items:center;margin:0;max-width:52rem}
+.bars dt{color:var(--cf-color-text)}.bars dd{margin:0;display:flex;align-items:center;gap:var(--cf-space-3);font-variant-numeric:tabular-nums;color:var(--cf-color-text-strong)}
+.bars dd::before{content:"";flex:0 0 calc(var(--part)*(100% - 6rem));height:20px;border-radius:0 4px 4px 0;background:var(--cf-color-text-subtle)}
+.bars .own{font-weight:600}.bars dd.own::before{background:var(--cf-color-accent)}
+@media(forced-colors:active){.bars dd::before{background:CanvasText}}
+@media(max-width:48rem){.bars{grid-template-columns:1fr;gap:var(--cf-space-1)}.bars dd{margin-bottom:var(--cf-space-3)}.filters{grid-template-columns:1fr}.order{display:none}}"""
 
 
 def page(lang, depth, title, body, here, other):
@@ -437,6 +448,8 @@ def preset_page(row, before, after, lang):
     body = f'<section class="cf-section"><div class="cf-stack"><h1 class="cf-heading" data-level="1" data-size="2xl">{h(row["name"])}</h1><div class="cf-inline" data-gap="sm">{badges(row, lang)}</div>'
     body += text(h(facts(p, row["category"], lang) + (" " + look_text(row["look"], lang) if "look" in row and row["reference"] else "")))
     up = "../" if en else "../../"
+    live = VISUALIZER + "?" + urlencode({"hash": row["sha256"], "pack": row["category"], "name": row["name"], "url": f"{SITE}milk/{slug}.milk"}, quote_via=quote)
+    body += f'<div class="cf-inline" data-gap="sm"><a class="cf-button" href="{h(live)}">{"Open in the web visualizer" if en else "Открыть в веб-визуализаторе"}</a><a class="cf-button" data-variant="secondary" href="{up}milk/{slug}.milk" download="{h(row["path"].split("/")[-1])}">{"Download the preset (.milk)" if en else "Скачать пресет (.milk)"}</a></div>'
     order = "".join(f'<span class="cf-text" data-size="sm" data-tone="muted">{h(ENGINES[n][LANGUAGES.index(lang)])}</span>' for n in ENGINES)
     label = "The five renderers side by side" if en else "Пять рендереров рядом"
     if row["video"]:
@@ -497,69 +510,114 @@ def share(part, whole, lang):
     return number(min(100 * part / whole, 99.99) if whole else 0, lang, 2) + "%"
 
 
+# Medians in milliseconds for one frame: 60 random presets, 1920×1088, RTX 5080. From "Speed against the other engines" in Renderer/PARITY.md.
+# The columns: median, 90 % of the presets are not slower, the slowest preset.
+SPEED = (("MusicSync", 0.49, 0.90, 1.22), ("projectM 4.1.8", 1.25, 7.89, 12.94), ("MilkDrop 2.25c", 1.32, 3.18, 6.75), ("Butterchurn 2.6.7", 1.40, 3.80, 9.20))
+
+
+def details(title, body):
+    return (f'<details class="cf-disclosure"><summary class="cf-disclosure__trigger">{title}<span class="cf-disclosure__icon" aria-hidden="true"></span></summary>'
+            f'<div class="cf-disclosure__content"><div class="cf-stack">{body}</div></div></details>')
+
+
 def overview(rows, total, config, lang):
     en = lang == "en"
+    say = lambda english, russian: english if en else russian
+    num = lambda value, digits=0: number(value, lang, digits)
     compared = [r for r in rows if r["reference"]]
     count, frames, plain = len(compared), sum(r["frames"] for r in compared), sum(r["plain"] for r in rows)
-    head = ["Renderer" if en else "Рендерер", Number("Equal presets" if en else "Равных пресетов"), Number("Equal frames" if en else "Равных кадров"),
-            Number("Frame 1" if en else "Кадр 1"), Number("Frame 10" if en else "Кадр 10"), Number(f"Frame {config['frames']}" if en else f"Кадр {config['frames']}"), Number("No picture" if en else "Нет картинки")]
-    lines = []
-    for n in OURS + OTHERS:
-        rs = [r["results"][n] for r in compared]
-        near = [sum(len(r["errors"]) > i and r["errors"][i] <= 1 for r in rs) for i in range(3)]
-        lines.append([h(ENGINES[n][not en]), Number(f"{number(sum(r['equal'] == x['frames'] for r, x in zip(rs, compared)), lang)} ({share(sum(r['equal'] == x['frames'] for r, x in zip(rs, compared)), count, lang)})"),
-                      Number(share(sum(r["equal"] for r in rs), frames, lang))] + [Number(share(x, count, lang)) for x in near] + [Number(number(sum(not r["drawn"] for r in rs), lang))])
-    broken = collections.Counter(reason for r in rows for reason in r["broken"])
-    seconds = config["frames"] // config["fps"]
-    body = f'<section class="cf-section"><div class="cf-stack"><h1 class="cf-heading" data-level="1" data-size="2xl">{"MilkDrop renderers compared" if en else "Сравнение рендереров MilkDrop"}</h1>'
-    body += text(f"Four renderers draw the same {number(total, lang)} presets as the original MilkDrop, with the same sound and the same random seed. Each preset has a page with a video, numbers and a description." if en
-                 else f"Четыре рендерера рисуют те же {number(total, lang)} пресетов, что и оригинальный MilkDrop, под один и тот же звук и с одним начальным числом для случайных значений. У каждого пресета своя страница с роликом, числами и описанием.")
+    equal = {n: sum(r["results"][n]["equal"] == r["frames"] for r in compared) for n in OURS + OTHERS}
+    empty = {n: sum(not r["results"][n]["drawn"] for r in compared) for n in OURS + OTHERS}
+    ours = sum(all(r["results"][n]["equal"] == r["frames"] for n in OURS) for r in compared)
+    per_preset, seconds = max(r["frames"] for r in rows), config["frames"] // config["fps"]
+    title = say("MusicSync matches the original MilkDrop", "MusicSync совпадает с оригинальным MilkDrop")
+    if ours == count:
+        title = say("MusicSync matches the original MilkDrop 100%", "MusicSync на 100% совпадает с оригинальным MilkDrop")
+    stat = lambda label, value, meta: f'<div class="cf-stat"><div class="cf-stat__label">{label}</div><div class="cf-stat__value">{value}</div><div class="cf-stat__meta"><span>{meta}</span></div></div>'
+
+    body = f'<section class="cf-section"><div class="cf-stack"><h1 class="cf-heading" data-level="1" data-size="2xl">{title}</h1>'
+    body += text(say(f"MilkDrop is the music visualizer from Winamp. A preset is a small file that tells it what to draw. We played the same music to MilkDrop, MusicSync, projectM and Butterchurn, and compared their pictures on {num(count)} presets, pixel by pixel.",
+                     f"MilkDrop – визуализатор музыки из Winamp. Пресет – небольшой файл, который говорит ему, что рисовать. Мы включили одну и ту же музыку в MilkDrop, MusicSync, projectM и Butterchurn и сравнили картинки на {num(count)} пресетах, пиксель за пикселем."))
     if len(rows) < total:
-        body += f'<div class="cf-alert" data-tone="warning" role="status"><div class="cf-alert__content"><p class="cf-alert__title">{"The work is not finished" if en else "Работа не закончена"}</p><div class="cf-alert__description">' + (
-            f"{number(len(rows), lang)} of {number(total, lang)} presets are ready." if en else f"Готово {number(len(rows), lang)} из {number(total, lang)} пресетов.") + "</div></div></div>"
-    body += f'<p><a class="cf-button" href="presets.html">{"All presets" if en else "Все пресеты"}</a></p></div></section>'
-    body += section("Result" if en else "Результат", table("Result" if en else "Результат", head, lines, "52rem")
-                    + text(f"An equal frame has the same value in each pixel as the frame of the original. The columns of frames 1, 10 and {config['frames']} show the share of presets with a mean error of not more than 1 of 255. A preset without a picture counts as different." if en
-                           else f"У равного кадра каждый пиксель такой же, как у оригинала. В столбцах кадров 1, 10 и {config['frames']} доля пресетов со средней ошибкой не больше 1 из 255. Пресет без картинки считается расхождением.", "muted")
-                    + text(f"The original gave a picture for {number(count, lang)} of the {number(len(rows), lang)} presets." if en else f"Оригинал дал картинку для {number(count, lang)} из {number(len(rows), lang)} пресетов.")
-                    + (text(f"It refuses a shader of {number(plain, lang)} presets and draws its plain shader there." if en
-                            else f"В {number(plain, lang)} {plural(plain, 'пресете', 'пресетах', 'пресетах')} он не принял шейдер и нарисовал вместо него простой.") if plain else ""))
-    body += section("Why the others differ" if en else "Почему другие расходятся", text(
-        "projectM and Butterchurn are renderers of their own, not copies of MilkDrop. Many differences come back in most presets, and feedback between frames makes them larger with time." if en
-        else "projectM и Butterchurn написаны заново, а не скопированы с MilkDrop. Одни и те же отличия встречаются в большинстве пресетов, а обратная связь между кадрами со временем их увеличивает.")
-        + '<div class="cf-prose"><h3>projectM</h3>' + "<ul>" + "".join(f"<li>{x}</li>" for x in ((
-            "Gamma, echo and the filters come from the file. Changes that the code makes during the preset have no effect.", "The shape and the style of the wave also come only from the file.",
-            "Moving colours always tint a preset without a composite shader.", "One syntax error in the code rejects the whole preset. MilkDrop drops only the bad block.",
-            "The composite shader reads the frame half a pixel off.") if en else (
-            "Гамма, эхо и фильтры берутся из файла. Если код меняет их по ходу пресета, это не действует.", "Форма и стиль волны тоже берутся только из файла.",
-            "Пресет без шейдера вывода всегда подкрашен переливами.", "Одна ошибка в коде отменяет весь пресет, а MilkDrop пропускает только неверный блок.",
-            "Шейдер вывода читает кадр со сдвигом на полпикселя."))) + "</ul><h3>Butterchurn</h3><ul>" + "".join(f"<li>{x}</li>" for x in ((
-            "Blur works on the new frame, before the waves and shapes are drawn. MilkDrop uses the previous complete frame.", "Old presets show motion vectors that their file switches off.",
-            "The warp shader gets other values for the distance and the angle from the centre.", "The sound is 1,024 samples of 8 bits, with other limits of the bands.",
-            "Its converter cannot read the code or the shaders of some presets.") if en else (
-            "Размытие делается по новому кадру, на котором ещё нет волн и фигур. MilkDrop берёт прошлый готовый кадр.", "В старых пресетах видны векторы движения, которые файл выключает.",
-            "Шейдер искажения получает другие расстояние и угол от центра.", "Звук берётся по 1024 отсчётам в 8 бит, границы частот другие.",
-            "Код или шейдеры части пресетов его конвертер прочитать не может."))) + "</ul></div>")
+        body += '<div class="cf-alert" data-tone="warning" role="status"><div class="cf-alert__content"><p class="cf-alert__title">' + say("The work is not finished", "Работа не закончена") + '</p><div class="cf-alert__description">' + (
+            say(f"{num(len(rows))} of {num(total)} presets are ready.", f"Готово {num(len(rows))} из {num(total)} пресетов.")) + "</div></div></div>"
+    body += '<div class="cf-grid" data-columns="3" style="--cf-grid-min-column: 14rem">'
+    body += stat(say("Same as MilkDrop", "Совпадает с MilkDrop"), share(ours, count, lang), say(f"{num(ours)} of {num(count)} presets", f"{num(ours)} из {num(count)} пресетов"))
+    for name, value, *_ in SPEED[1:]:
+        if name != "MilkDrop 2.25c":
+            body += stat(say(f"Faster than {name.rsplit(' ', 1)[0]}", f"Быстрее, чем {name.rsplit(' ', 1)[0]}"), say(f"{num(value / SPEED[0][1], 1)} times", f"в {num(value / SPEED[0][1], 1)} раза"), say("time of a typical frame", "время обычного кадра"))
+    body += f'</div><p><a class="cf-button" href="presets.html">{say("See all presets", "Посмотреть все пресеты")}</a></p></div></section>'
+
+    # The two builds of MusicSync are one line while they agree.
+    lines = [["MusicSync", ours, sum(min(r["results"][n]["equal"] for n in OURS) for r in compared), max(empty[n] for n in OURS)]]
+    lines += [[ENGINES[n][not en], equal[n], sum(r["results"][n]["equal"] for r in compared), empty[n]] for n in OTHERS]
+    body += section(say("Who draws the same as MilkDrop", "Кто рисует так же, как MilkDrop"),
+                    text(say("A preset counts only if every pixel of every compared frame is the same as in MilkDrop. MusicSync does that for "
+                             + ("all presets" if ours == count else f"{num(ours)} presets") + f". projectM does it for {num(equal['projectm'])} and Butterchurn for {num(equal['butterchurn'])}.",
+                             "Пресет засчитан, только если во всех сравнённых кадрах каждый пиксель такой же, как у MilkDrop. У MusicSync так "
+                             + ("во всех пресетах" if ours == count else f"в {num(ours)} пресетах") + f", у projectM – в {num(equal['projectm'])}, у Butterchurn – в {num(equal['butterchurn'])}."))
+                    + table(say("Match with MilkDrop", "Совпадение с MilkDrop"), [say("Engine", "Движок"), Number(say("Presets that match", "Совпавшие пресеты")), Number(say("Frames that match", "Совпавшие кадры")), Number(say("Presets not drawn", "Не нарисовано"))],
+                            [[h(name), Number(f"{num(a)} ({share(a, count, lang)})"), Number(share(b, frames, lang)), Number(num(c))] for name, a, b, c in lines])
+                    + text(say("This does not make the other pictures bad. Many look similar, but they are not the same. Each preset has a video where you can see it.",
+                               "Это не значит, что у других картинка плохая. Часто она похожа, но не та же самая. У каждого пресета есть видео, где это видно."), "muted"))
+    body += section(say("MusicSync can also draw like projectM and Butterchurn", "MusicSync умеет рисовать и как projectM, и как Butterchurn"),
+                    text(say("If you are used to one of these engines, choose its mode in the settings. We checked the modes on a part of the presets, against the engines themselves:",
+                             "Если вы привыкли к одному из этих движков, выберите его режим в настройках. Режимы мы проверили на части пресетов, сравнив с самими движками:"))
+                    + table(say("Modes", "Режимы"), [say("Mode", "Режим"), Number(say("Checked presets", "Проверено пресетов")), Number(say("Match", "Совпало"))],
+                            [["projectM 4.1.8", Number(num(722)), Number("722 (100%)")], ["Butterchurn 2.6.7", Number(num(530)), Number("530 (100%)")]])
+                    + text(say("Every pixel of frames 1, 2, 3, 10 and 60 was compared: projectM with OpenGL, Butterchurn in Chrome and on Direct3D 11. projectM itself could not load 5 more presets. On other graphics systems small differences are possible.",
+                               "Сравнивали каждый пиксель кадров 1, 2, 3, 10 и 60: projectM на OpenGL, Butterchurn в Chrome и на Direct3D 11. Ещё 5 пресетов сам projectM не загрузил. На других графических системах возможны небольшие отличия."), "muted"))
+    longest = max(row[1] for row in SPEED)
+    bars = "".join(f'<dt{" class=own" if i == 0 else ""}>{name}</dt><dd{" class=own" if i == 0 else ""} style="--part:{value / longest:.4f}">{num(value, 2)} {say("ms", "мс")}</dd>' for i, (name, value, *_) in enumerate(SPEED))
+    body += section(say("MusicSync is faster", "MusicSync быстрее"),
+                    text(say("Time to draw one frame of a typical preset in Full HD. A shorter bar is better.", "Сколько времени уходит на один кадр обычного пресета в Full HD. Чем короче полоса, тем лучше."))
+                    + f'<dl class="bars">{bars}</dl>'
+                    + table(say("Time of one frame", "Время одного кадра"), [say("Milliseconds", "Миллисекунды"), Number(say("Typical preset", "Обычный пресет")), Number(say("90% of presets are under", "90% пресетов не дольше")), Number(say("Slowest preset", "Самый медленный"))],
+                            [[name] + [Number(num(v, 2)) for v in values] for name, *values in SPEED])
+                    + text(say("Medians of 60 random presets on one computer with an RTX 5080, MusicSync on Direct3D 11 with its exact picture. projectM and Butterchurn were measured in a separate run on the same day, on 57 of these presets. Results on other computers will differ.",
+                               "Медианы по 60 случайным пресетам на одном компьютере с RTX 5080, MusicSync на Direct3D 11 с точной картинкой. projectM и Butterchurn измерены отдельным запуском в тот же день, на 57 из этих пресетов. На других компьютерах числа будут другими."), "muted"))
+
+    reasons_ = "<h3>projectM</h3><ul>" + "".join(f"<li>{x}</li>" for x in ((
+        "Some settings, such as brightness, echo and the shape of the wave, stay as they are in the file, even if the preset changes them while it plays.",
+        "Presets without a shader for the final picture always get a colour tint.", "One mistake in the code of a preset stops the whole preset. MilkDrop skips only the bad part.",
+        "The final picture is read half a pixel off.") if en else (
+        "Некоторые настройки, например яркость, эхо и форма волны, остаются такими, как в файле, даже если пресет меняет их на ходу.",
+        "Пресеты без шейдера итоговой картинки всегда получают цветной оттенок.", "Одна ошибка в коде останавливает весь пресет. MilkDrop пропускает только неверную часть.",
+        "Итоговая картинка читается со сдвигом на полпикселя."))) + "</ul><h3>Butterchurn</h3><ul>" + "".join(f"<li>{x}</li>" for x in ((
+        "It blurs the new frame before the waves and shapes are on it. MilkDrop blurs the previous, finished frame.", "Some old presets show motion lines that their file turns off.",
+        "It hears the sound with less precision and splits it into other bands.", "It cannot read the code or the shaders of some presets.") if en else (
+        "Он размывает новый кадр, на котором ещё нет волн и фигур. MilkDrop размывает предыдущий, готовый.", "В некоторых старых пресетах видны линии движения, которые файл выключает.",
+        "Он слышит звук с меньшей точностью и иначе делит его на частоты.", "Код или шейдеры некоторых пресетов он прочитать не может."))) + "</ul>"
+    fold = details(say("Why projectM and Butterchurn look different", "Почему projectM и Butterchurn рисуют иначе"),
+                   text(say("Both were written anew and are not copies of MilkDrop. Each frame is built on the previous one, so a small difference grows with time.",
+                            "Оба написаны заново и не являются копиями MilkDrop. Каждый кадр строится на предыдущем, поэтому маленькое отличие со временем растёт.")) + f'<div class="cf-prose">{reasons_}</div>')
+    broken = collections.Counter(reason for r in rows for reason in r["broken"])
     if broken:
-        body += section("Broken presets" if en else "Сломанные пресеты", text(
-            f"{number(sum(bool(r['broken']) for r in rows), lang)} presets of the collection are broken. The MusicSync applications do not load them unless an option is on. One preset can have several reasons." if en
-            else f"Сломанных пресетов в наборе {number(sum(bool(r['broken']) for r in rows), lang)}. Приложения MusicSync не загружают их, пока это не включено в настройках. У пресета может быть несколько причин.")
-            + table("Broken presets" if en else "Сломанные пресеты", ["Reason" if en else "Причина", Number("Presets" if en else "Пресетов")], [[h(BROKEN[k][not en]), Number(number(n, lang))] for k, n in broken.most_common()], "24rem"))
-    size = f"{config['size'][0]} × {config['size'][1]}"
-    pairs = [("Reference" if en else "Эталон", "MilkDrop 2.25c, Direct3D 9"), ("Presets" if en else "Пресеты", "Cream of the Crop, MusicSync"),
-             ("Picture" if en else "Картинка", f"{size}, {config['fps']} " + ("frames per second" if en else "кадров в секунду")),
-             ("Length" if en else "Длина", f"{config['frames']} " + (f"frames, {seconds} seconds" if en else f"кадров, {seconds} секунды")),
-             ("Compared frames" if en else "Сравниваются", f"{max(r['frames'] for r in rows)} " + ("per preset: frame 1 and every second one" if en else "кадр на пресет: первый и каждый второй")),
-             ("Sound" if en else "Звук", (f"“Never Gonna Give You Up”, {config['audio_offset']:g} s from the start, mono, 8 bits, 44,100 Hz" if en else f"«Never Gonna Give You Up», с {config['audio_offset']:g}-й секунды, моно, 8 бит, 44 100 Гц")),
-             ("Random seed" if en else "Начальное число", str(config["seed"])), ("Runs" if en else "Запусков", "2" if config["verify_repeat"] else "1")]
-    body += section("Method" if en else "Как это сделано", text(
-        "Each renderer runs without a window and saves its frames before they reach the screen. The clock moves by exactly 1/60 of a second for each frame, so the speed of the computer does not matter. Each preset runs twice, and both runs must give the same frames." if en
-        else "Каждый рендерер работает без окна и сохраняет кадры до вывода на экран. Время сдвигается ровно на 1/60 секунды за кадр, поэтому скорость компьютера ни на что не влияет. Каждый пресет запускается дважды, и оба раза кадры должны совпасть.")
-        + '<dl class="cf-description-list" data-layout="side-by-side">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in pairs) + "</dl>"
-        + (text(f"{number(again, lang)} presets were captured again with a newer version of MusicSync. The first run found errors of the renderer or a failed repeat in them." if en
-                else f"{number(again, lang)} {plural(again, 'пресет снят', 'пресета сняты', 'пресетов сняты')} ещё раз с более новой версией MusicSync: в первый раз в них нашлись ошибки рендерера или не удался повторный запуск.") if (again := config.get("recaptured", 0)) else "")
-        + text(f'{"The frames come from" if en else "Снято программой"} <code class="cf-code">scripts/compare-renderers.py</code>. ' + (f'<a class="cf-link" href="{"" if en else "../"}data/config.json">{"The settings with the hashes of all programs" if en else "Настройки и хеши всех программ"}</a>')))
-    return page(lang, 0 if en else 1, "MilkDrop renderers compared" if en else "Сравнение рендереров MilkDrop", body, "overview", "ru/index.html" if en else "index.html")
+        amount = sum(bool(r["broken"]) for r in rows)
+        fold += details(say(f"Broken presets: {num(amount)}", f"Сломанные пресеты: {num(amount)}"),
+                        text(say("These presets have mistakes in their files. The MusicSync apps skip them unless you turn them on in the settings. One preset can have several reasons.",
+                                 "В файлах этих пресетов есть ошибки. Приложения MusicSync пропускают их, пока вы не включите их в настройках. У пресета может быть несколько причин."))
+                        + table(say("Broken presets", "Сломанные пресеты"), [say("Reason", "Причина"), Number(say("Presets", "Пресетов"))], [[h(BROKEN[k][not en]), Number(num(n))] for k, n in broken.most_common()], "24rem")
+                        + (text(say(f"MilkDrop itself refuses a shader in {num(plain)} presets and draws a plain one. MusicSync does the same there.", f"Сам MilkDrop не принимает шейдер в {num(plain)} {plural(plain, 'пресете', 'пресетах', 'пресетах')} и рисует вместо него простой. MusicSync делает так же."), "muted") if plain else ""))
+    pairs = [(say("Compared with", "С чем сравнивали"), "MilkDrop 2.25c, Direct3D 9"), ("MusicSync", say("Direct3D 11 and OpenGL ES, profile Exact", "Direct3D 11 и OpenGL ES, профиль Exact")),
+             (say("Presets", "Пресеты"), "Cream of the Crop, MusicSync"),
+             (say("Picture", "Картинка"), f"{config['size'][0]} × {config['size'][1]}, {config['fps']} " + say("frames per second", "кадров в секунду")),
+             (say("Length", "Длина"), say(f"{seconds} seconds, {config['frames']} frames", f"{seconds} секунды, {config['frames']} кадров")),
+             (say("Compared frames", "Сравнили кадров"), say(f"{per_preset} per preset, {num(frames)} in total for each engine", f"{per_preset} на пресет, всего {num(frames)} у каждого движка")),
+             (say("Music", "Музыка"), say(f"“Never Gonna Give You Up”, from second {config['audio_offset']:g}", f"«Never Gonna Give You Up», с {config['audio_offset']:g}-й секунды")),
+             (say("Random seed", "Начальное число"), str(config["seed"]))]
+    fold += details(say("How we compared", "Как мы сравнивали"),
+                    text(say("Every engine got the same sound, the same clock and the same random numbers, and saved its frames without a window. The speed of the computer does not change the picture. We ran each preset twice to see that the result repeats.",
+                             "Каждый движок получил одинаковый звук, одинаковое время и одинаковые случайные числа и сохранял кадры без окна. Скорость компьютера на картинку не влияет. Каждый пресет запускали дважды, чтобы убедиться, что результат повторяется."))
+                    + '<dl class="cf-description-list" data-layout="side-by-side">' + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in pairs) + "</dl>"
+                    + text(say("In the apps the profile Performance is on by default. It is faster and can differ a little. Choose Exact for the picture of this comparison. On the Mac (Metal) we checked 2,096 presets on frames 1, 10 and 60, and all matched.",
+                               f"В приложениях по умолчанию включён профиль Performance: он быстрее, но может немного отличаться. Картинку из этого сравнения даёт профиль Exact. На Mac (Metal) мы проверили {num(2096)} пресетов на кадрах 1, 10 и 60, совпали все."))
+                    + text(say("Other programs based on MilkDrop, such as MilkDrop3, foo_vis_milk2 and MDropDX12, were not tested.", "Другие программы на основе MilkDrop, например MilkDrop3, foo_vis_milk2 и MDropDX12, мы не проверяли."))
+                    + (text(say(f"{num(again)} presets were captured again with a newer version of MusicSync, after we fixed mistakes in it or the second run gave another result.",
+                                f"{num(again)} {plural(again, 'пресет снят', 'пресета сняты', 'пресетов сняты')} ещё раз с более новой версией MusicSync: мы исправили в ней ошибки, или второй запуск дал другой результат.")) if (again := config.get("recaptured", 0)) else "")
+                    + text(f'<a class="cf-link" href="{"" if en else "../"}data/config.json">{say("Settings and hashes of all programs", "Настройки и хеши всех программ")}</a> · <a class="cf-link" href="https://github.com/cofob/musicsync">{say("MusicSync on GitHub", "MusicSync на GitHub")}</a>'))
+    body += section(say("Details", "Подробнее"), fold)
+    return page(lang, 0 if en else 1, title, body, "overview", "ru/index.html" if en else "index.html")
 
 
 def list_page(rows, lang):
@@ -652,7 +710,7 @@ def main():
     corpus = json.loads((args.data / "corpus.json").read_text(encoding="utf-8"))
     config = json.loads((args.data / "config.json").read_text(encoding="utf-8"))
     broken = json.loads(args.broken.read_text(encoding="utf-8"))["presets"] if args.broken else {}
-    for name in ("media", "data", "presets", "ru/presets"):
+    for name in ("media", "milk", "data", "presets", "ru/presets"):
         (args.out / name).mkdir(parents=True, exist_ok=True)
     design(args.design, args.esbuild, args.out)
     # The packs number their files. The other presets get the letter m and their place.
