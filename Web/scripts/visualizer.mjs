@@ -9,16 +9,16 @@ import { fileURLToPath } from 'node:url'
 const path = name => fileURLToPath(new URL(`../${name}`, import.meta.url)), out = path('../build/visualizer')
 rmSync(out, { recursive: true, force: true })
 mkdirSync(`${out}/assets`, { recursive: true })
-const keep = (name, extension) => {
-  const file = `assets/${name}-${createHash('sha256').update(readFileSync(path(`dist/${name}.${extension}`))).digest('hex').slice(0, 10)}.${extension}`
-  cpSync(path(`dist/${name}.${extension}`), `${out}/${file}`)
-  return JSON.stringify(`/${file}`)
+const keep = (name, extension, folder = 'dist') => {
+  const file = `assets/${name}-${createHash('sha256').update(readFileSync(path(`${folder}/${name}.${extension}`))).digest('hex').slice(0, 10)}.${extension}`
+  cpSync(path(`${folder}/${name}.${extension}`), `${out}/${file}`)
+  return `/${file}`
 }
 const { metafile } = await build({
   entryPoints: [path('visualizer/app.js')], outdir: `${out}/assets`, entryNames: '[name]-[hash]', assetNames: '[name]-[hash]', publicPath: '/assets',
   bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'linked', metafile: true, logLevel: 'warning', loader: { '.woff2': 'file' },
-  define: { MODULE: keep('milkdrop', 'wasm'), SHADERS: keep('original-shaders', 'bin') },
+  define: { MODULE: JSON.stringify(keep('milkdrop', 'wasm')), SHADERS: JSON.stringify(keep('original-shaders', 'bin')) },
 })
 cpSync(path('dist/textures'), `${out}/textures`, { recursive: true })
 const names = Object.keys(metafile.outputs).map(name => basename(name)), find = end => `/assets/${names.find(name => name.startsWith('app-') && name.endsWith(end))}`
-writeFileSync(`${out}/index.html`, readFileSync(path('visualizer/index.html'), 'utf8').replace('SCRIPT', find('.js')).replace('STYLE', find('.css')))
+writeFileSync(`${out}/index.html`, readFileSync(path('visualizer/index.html'), 'utf8').replace('SCRIPT', find('.js')).replace('STYLE', find('.css')).replace('PREVIEW', keep('preview', 'jpg', 'visualizer')))
